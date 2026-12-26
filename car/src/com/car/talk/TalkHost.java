@@ -340,7 +340,7 @@ public class TalkHost {
         new Thread(new Runnable() {
             @Override public void run() {
                 try { ExtPlayer.get().play(j, pcm); }
-                catch (IOException e) { notice(e.getMessage()); }
+                catch (IOException e) { notice(plain(e, "和车外的连接断了，再点一次试试")); }
             }
         }, "ext-play").start();
     }
@@ -1007,8 +1007,12 @@ public class TalkHost {
         catch (Exception e) { return new JSONObject(); }
     }
 
-    private static String msg(Exception e) {
-        return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+    private static String msg(Exception e) { return plain(e, "没成功，再试一次"); }
+
+    /** 能给人看的原因。系统自己抛的是英文，只留在日志里 */
+    static String plain(Throwable e, String other) {
+        String m = e.getMessage();
+        return m != null && m.matches("(?s).*[\\u4e00-\\u9fa5].*") ? m : other;
     }
 
     private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }

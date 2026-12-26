@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
  * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
- * 场景: clip pull nopull hang stream stall crowd again overlay piece selftest long kill full late
+ * 场景: clip pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late
  */
 public class ExtHarness {
     static Path play;
@@ -56,30 +56,54 @@ public class ExtHarness {
     public static void main(String[] a) throws Exception {
         play = Paths.get(a[0], ".play");
         ChannelConfig.set("127.0.0.1", Integer.parseInt(a[1]), "root", "");
+        guard(240);
         for (int i = 2; i < a.length; i++) {
             System.out.println("== " + a[i]);
-            switch (a[i]) {
-                case "clip": clip(); break;
-                case "kill": kill(); break;
-                case "pull": pull(); break;
-                case "nopull": nopull(); break;
-                case "hang": hang(); break;
-                case "long": longClip(); break;
-                case "stream": stream(); break;
-                case "stall": stall(); break;
-                case "crowd": crowd(); break;
-                case "again": again(); break;
-                case "overlay": overlay(); break;
-                case "piece": piece(); break;
-                case "full": full(); break;
-                case "late": late(); break;
-                case "selftest": self(true); break;
-                case "selftest-stale": self(false); break;
-                default: throw new IllegalArgumentException(a[i]);
-            }
+            /* 抛了异常也要走到最后的 exit：播放用的线程还活着，不退出就永远挂在那儿 */
+            try { scene(a[i]); }
+            catch (Throwable e) { check(false, "没跑完：" + e); e.printStackTrace(System.out); }
         }
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
+    }
+
+    /** 太久没跑完：打出每个线程卡在哪，然后强行退出 */
+    static void guard(final int sec) {
+        Thread t = new Thread(() -> {
+            try { Thread.sleep(sec * 1000L); } catch (InterruptedException e) { return; }
+            System.out.println("  失败  " + sec + " 秒还没跑完，各线程停在：");
+            for (Map.Entry<Thread, StackTraceElement[]> x : Thread.getAllStackTraces().entrySet()) {
+                System.out.println("    " + x.getKey().getName());
+                for (StackTraceElement s : x.getValue()) System.out.println("      " + s);
+            }
+            System.out.flush();
+            Runtime.getRuntime().halt(1);
+        });
+        t.setDaemon(true);
+        t.start();
+    }
+
+    static void scene(String s) throws Exception {
+        switch (s) {
+            case "clip": clip(); break;
+            case "kill": kill(); break;
+            case "pull": pull(); break;
+            case "nopull": nopull(); break;
+            case "hang": hang(); break;
+            case "jam": jam(); break;
+            case "long": longClip(); break;
+            case "stream": stream(); break;
+            case "stall": stall(); break;
+            case "crowd": crowd(); break;
+            case "again": again(); break;
+            case "overlay": overlay(); break;
+            case "piece": piece(); break;
+            case "full": full(); break;
+            case "late": late(); break;
+            case "selftest": self(true); break;
+            case "selftest-stale": self(false); break;
+            default: throw new IllegalArgumentException(s);
+        }
     }
 
     static void clip() throws Exception {
@@ -163,6 +187,15 @@ public class ExtHarness {
         p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
         check(Arrays.equals((byte[]) last(0)[0], pcm), "取文件卡死时改用普通音质，还是响了（" + ((Long) last(0)[1] - t0) + "ms 出声）");
         check(p.keepAlive() && p.canPull(), "下次待命会再试，好了就接着用");
+    }
+
+    /** 假系统带 --jam-up 1：第一次整段上传到一半，车外不收了，连接又没断 */
+    static void jam() throws Exception {
+        final byte[] pcm = tone(14000, 440, 20000);
+        long t0 = System.currentTimeMillis();
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "14 秒"), src(pcm));
+        long first = (Long) last(0)[1] - t0;
+        check(Arrays.equals((byte[]) last(0)[0], pcm) && first < 25000, "传到一半车外不收了，换一条连接重传，照样响（" + first + "ms 出声）");
     }
 
     static void kill() throws Exception {
@@ -252,7 +285,7 @@ public class ExtHarness {
                 if (firstBad < 0) firstBad = i;
             }
         }
-        check(late == 0 && bad == 0, "前 " + n / 8 + "ms 每个采样点都是伴奏+人声，没有断点" + (bad == 0 ? "" : "（" + bad + " 个不符，首个在 " + firstBad / 8 + "ms）"));
+        check(late == 0 && bad == 0 && n > 32000, "前 " + n / 8 + "ms 每个采样点都是伴奏+人声，没有断点" + (bad == 0 ? "" : "（" + bad + " 个不符，首个在 " + firstBad / 8 + "ms）"));
     }
 
     /** 假系统带 --stall：写到一半有连接卡死。音乐一刻不能断，人声最多少两三秒 */

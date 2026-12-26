@@ -29,6 +29,8 @@ public final class Wire implements Closeable {
     public static final int HELLO = 'H', JSON = 'J', AUDIO = 'A', FILE = 'F';
 
     private static final int MAX = 4 << 20, TAG = 16;
+    /** 一帧最多 64 KB，这么久还发不出去，对方已经不在了 */
+    private static final int STUCK_MS = 20000;
 
     /** 一帧 */
     public static final class Msg {
@@ -84,8 +86,7 @@ public final class Wire implements Closeable {
         f[3] = (byte) n;
         if (writeKey == null) System.arraycopy(data, 0, f, 4, len);
         else crypt(Cipher.ENCRYPT_MODE, writeKey, writeNo++, f, data, 0, len, f, 4);
-        out.write(f);
-        out.flush();
+        Guard.write(sock, out, f, 0, f.length, STUCK_MS);
     }
 
     /** 等下一帧。对方断开会抛异常 */

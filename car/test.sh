@@ -7,19 +7,19 @@ set -uo pipefail
 cd "$(dirname "$0")"
 : "${JAVA_HOME:?}" "${JAR:?}"
 NODE=${NODE:-node}; rc=0; T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+. ../tools/twice.sh
 export JAVA_TOOL_OPTIONS="${JAVA_TOOL_OPTIONS:--Xmx220m -XX:+UseSerialGC}"
 
 logic() {
   "$NODE" test/contract_test.js || rc=1
-  bash test/pure_test.sh > "$T/pure.txt" 2>&1 || rc=1
-  grep -v "Picked up" "$T/pure.txt"
+  twice 计算 bash test/pure_test.sh
 }
 
 channel() {   # 第几份 一共几份
   echo "== 车外通道（假的车外系统）$1/$2"
   # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来
   local port=2331 i=0 x a f pids=() names=() again=()
-  for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
+  for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
            "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2"; do
     [ $((i++ % $2)) = $(($1 - 1)) ] || continue
@@ -44,7 +44,7 @@ ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T}"
   for g in talk,rec sound,song scene,setup light size phone; do
-    "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g || rc=1
+    twice "车机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
   done
 }
 

@@ -105,7 +105,7 @@ final class RecShout {
                 all.write(buf, 0, n);
             }
         } catch (Exception e) {
-            error = e.getMessage() == null ? "录音出错" : e.getMessage();
+            error = TalkHost.plain(e, "录音出错");
             Log.w(TAG, "录音失败: " + e);
         } finally {
             if (rec != null) {

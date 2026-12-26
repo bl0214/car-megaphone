@@ -382,7 +382,7 @@ final class MusicEngine {
                     Log.w(TAG, "车外放歌失败: " + e.getMessage());
                     /* 整首放不下就一片一片放，每片只占几十 KB */
                     if (e instanceof QnxClient.NotWritten && !Boolean.FALSE.equals(ExtStream.rewriteOk)) ExtStream.rewriteOk = Boolean.FALSE;
-                    else if (g == gen && tries >= 1) { outError = "车外没有声音：" + e.getMessage(); return; }
+                    else if (g == gen && tries >= 1) { outError = "车外没有声音：" + TalkHost.plain(e, "连接断了"); return; }
                 } finally {
                     outOn = false;
                     out = null;

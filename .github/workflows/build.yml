@@ -22,7 +22,7 @@ jobs:
     name: ${{ matrix.name }}
     # 脚本是按 Windows 的 Git Bash 写的，和开发用的电脑一样
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

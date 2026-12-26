@@ -7,7 +7,6 @@ import android.content.pm.PackageManager;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
@@ -328,7 +327,7 @@ final class BallTalk {
             else if (acc.size() > 2) emit(tail(acc, pieces), frames - acc.size() / 2, mic, frames);
         } catch (Exception e) {
             Log.w(TAG, "录音异常 " + e);
-            fail = e instanceof IOException ? e.getMessage() : "录音出错";
+            fail = TalkHost.plain(e, "录音出错");
             end();
         } finally {
             if (mic != null) mic.close();

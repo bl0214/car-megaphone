@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 打包手机端。在 Git Bash 里跑：
 #   BT=<build-tools 目录> JAR34=<android-34/android.jar> JAVA_HOME=<jdk17> tools/build-phone.sh [输出.apk]
-# 不写输出就放进 car/assets/phone/，车机端打包时会带上它，手机扫车机上的码就能装。签名和车机端用同一把密钥
+# 总会放一份进 car/assets/phone/，车机端打包时带上它，手机扫车机上的码就能装；写了输出就再复制一份过去。
+# 签名和车机端用同一把密钥
 set -euo pipefail
-TOP="$(cd "$(dirname "$0")/.." && pwd -W)"; ROOT="$TOP/phone"; KEYS="${KEYS:-$TOP/keys}"; OUT="${1:-$TOP/car/assets/phone/CarTalkPhone.apk}"
+TOP="$(cd "$(dirname "$0")/.." && pwd -W)"; ROOT="$TOP/phone"; KEYS="${KEYS:-$TOP/keys}"; OUT="$TOP/car/assets/phone/CarTalkPhone.apk"
 : "${BT:?}" "${JAR34:?}" "${JAVA_HOME:?}"
 export JAVA_HOME
 JB="$(cygpath -u "$JAVA_HOME")/bin"
@@ -31,4 +32,5 @@ with zipfile.ZipFile(src) as a, zipfile.ZipFile(out, 'w') as b:
     --min-sdk-version 26 --out "$OUT" "$B/aligned.apk"
 "$JB/java" -jar "$BT/lib/apksigner.jar" verify --print-certs "$OUT" | head -2
 rm -f "$OUT.idsig"
-ls -l "$OUT"
+[ $# = 0 ] || cp "$OUT" "$1"
+ls -l "${1:-$OUT}"

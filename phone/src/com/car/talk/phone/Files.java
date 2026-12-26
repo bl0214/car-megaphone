@@ -52,6 +52,8 @@ final class Files {
     private final List<Job> jobs = new ArrayList<Job>();
     private final List<Job> picked = new ArrayList<Job>();
     private Thread worker;
+    /** 正在传的那条连接 */
+    private volatile Wire wire;
     private int no;
 
     Files(Context c, CarLink link, Ear ear) { app = c; this.link = link; this.ear = ear; }
@@ -110,7 +112,10 @@ final class Files {
         for (int i = jobs.size() - 1; i >= 0; i--) {
             Job j = jobs.get(i);
             if (j.id != id) continue;
-            if ("run".equals(j.state)) j.quit = true; else jobs.remove(i);
+            if (!"run".equals(j.state)) { jobs.remove(i); continue; }
+            j.quit = true;
+            Wire w = wire;
+            if (w != null) w.close();           // 可能正卡在发送或者等车机答话上，断开才停得下来
         }
         ear.changed();
     }
@@ -142,10 +147,11 @@ final class Files {
 
     private void work() {
         Wire w = null;
-        for (Job j; (j = next()) != null; ) {
+        for (Job j, was = null; (j = next()) != null; was = j) {
+            if (was != null && was.quit && w != null) { w.close(); w = null; }      // 上一个刚好传完时被取消，连接已经断了
             ear.changed();
             try {
-                if (w == null) { w = link.second("file"); w.timeout(60000); }
+                if (w == null) { wire = w = link.second("file"); w.timeout(60000); }
                 if (j.up) put(w, j); else fetch(w, j);
                 j.state = "ok";
                 j.done = j.size;
@@ -158,6 +164,7 @@ final class Files {
             ear.changed();
         }
         if (w != null) w.close();
+        wire = null;
         MicService.files(app, false);
         ear.changed();
     }

@@ -7,7 +7,7 @@
 终端按最不讲情面的情况来：命令回显；一行最多 255 字节，多的丢掉；
 接收程序没说「可以发了」之前到的音频数据全部丢掉。
 
-用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2]
+用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2] [--jam-up 1]
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -28,6 +28,7 @@ ap.add_argument("--slow-go", action="store_true", help="第一次传东西时「
 ap.add_argument("--no-cksum", action="store_true", help="没有 cksum 这个命令")
 ap.add_argument("--no-ftp", action="store_true", help="没有 ftp 这个命令")
 ap.add_argument("--ftp-hang", type=int, default=0, help="第几次用 ftp 取文件时卡死")
+ap.add_argument("--jam-up", default="", help="第几次整段上传时，收到一半就不收了，连接也不断")
 ap.add_argument("--lose-up", default="", help="第几次整段上传时丢一个字节")
 ap.add_argument("--login-ms", type=int, default=1200, help="登录耗时")
 a = ap.parse_args()
@@ -128,12 +129,15 @@ def serve(c, peer):
         threading.Thread(target=pump, daemon=True).start()
 
         buf = buf.split(b"\n", 1)[1]
-        rows, asks, lose = 0, False, False       # rows > 0：正在收音频数据
+        rows, asks, lose, jam = 0, False, False, False       # rows > 0：正在收音频数据
         while True:
             while b"\n" in buf:
                 line, buf = buf.split(b"\n", 1)
                 if rows:
                     rows += 1
+                    if jam and rows == 40:
+                        print("jam", peer, flush=True)
+                        time.sleep(60)
                     if line == b"CTEND":
                         rows = 0
                     elif asks and not go.is_set():
@@ -148,7 +152,7 @@ def serve(c, peer):
                     c.sendall(line + b"\r\n")
                     asks = b'"$CTA"' in line
                     if asks or b"; awk '/^CTEND" in line:
-                        rows, lose = 1, False
+                        rows, lose, jam = 1, False, False
                         go.clear()
                     line = line.replace(b"/bin/wave", b"fakewave").replace(b"/usr/nfs_share/common/", posix(SHARE).encode() + b"/").replace(b"/etc/nobo_audio/", posix(SHARE).encode() + b"/nobo/")
                     if a.no_go:
@@ -162,6 +166,7 @@ def serve(c, peer):
                             n = writes if part else ups
                             n[0] += 1
                             lose = str(n[0]) in (a.lose if part else a.lose_up).split(",")
+                            jam = not part and str(n[0]) in a.jam_up.split(",")
                             if str(n[0]) in (a.stall if part else a.stall_up).split(","):
                                 line = line.replace(b"| dd of=", b"| hang dd of=") if part else line.replace(b"; awk ", b"; hang; awk ", 1)
                     if a.stale and b"conv=notrunc" in line:
@@ -188,6 +193,8 @@ def serve(c, peer):
 
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+if a.jam_up:
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8192)      # 电脑的缓冲大得能装下整段，那样发的一头感觉不到卡
 s.bind((a.host, a.port))
 s.listen(16)
 print("fake qnx on", a.host, a.port, "share", SHARE, flush=True)

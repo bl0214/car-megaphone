@@ -2,6 +2,8 @@ package com.car.talk;
 
 import android.util.Log;
 
+import com.car.talk.link.Guard;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -176,9 +178,7 @@ public class QnxClient {
                     if (i + 2 >= n) break;
                     int opt = buf[i + 2] & 0xFF;
                     // 全部拒绝：DO/DONT -> WONT, WILL/WONT -> DONT
-                    if (cmd == DO || cmd == DONT) out.write(new byte[]{(byte) IAC, (byte) WONT, (byte) opt});
-                    else out.write(new byte[]{(byte) IAC, (byte) DONT, (byte) opt});
-                    out.flush();
+                    put(new byte[]{(byte) IAC, (byte) (cmd == DO || cmd == DONT ? WONT : DONT), (byte) opt});
                     i += 3;
                 } else if (cmd == IAC) {
                     plain.write(IAC); i += 2;
@@ -219,9 +219,13 @@ public class QnxClient {
         }
     }
 
+    /** 车外这么久一个字都不收，就是卡死了。断开，上层会换一条连接重来 */
+    private static final int STUCK_MS = 8000;
+    private void put(byte[] b) throws IOException { put(b, 0, b.length, STUCK_MS); }
+    private void put(byte[] b, int off, int len, int ms) throws IOException { Guard.write(sock, out, b, off, len, ms); }
+
     public void sendLine(String line) throws IOException {
-        out.write((line + "\n").getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
+        put((line + "\n").getBytes(StandardCharsets.ISO_8859_1));
     }
 
     /** 持续读，直到明文缓冲出现匹配正则的内容（返回全部明文） */
@@ -272,8 +276,7 @@ public class QnxClient {
 
     /** 向当前 dd 写原始字节（调用方负责编码；不多发任何余量） */
     public void writeRaw(byte[] data, int off, int len) throws IOException {
-        out.write(data, off, len);
-        out.flush();
+        put(data, off, len, STUCK_MS);
     }
 
     /** 等 dd 收完并恢复 tty，之后才能下普通 shell 命令 */
@@ -389,8 +392,7 @@ public class QnxClient {
         while (true) {
             if (!keep.on()) {
                 /* Ctrl+C：让那条命令自己收场，别在车外留个没人听的进程 */
-                out.write(3);
-                out.flush();
+                put(new byte[]{3});
                 return;
             }
             sock.setSoTimeout(500);
@@ -512,15 +514,13 @@ public class QnxClient {
         }
         byte[] hex = toHex(data);
         for (int i = 0; i < hex.length; i += 2048) {
-            out.write(hex, i, Math.min(2048, hex.length - i));
-            out.flush();
+            put(hex, i, Math.min(2048, hex.length - i), Math.min(STUCK_MS, timeoutMs));
             sleep(gapMs);
         }
         byte[] pad = new byte[64];
         java.util.Arrays.fill(pad, (byte) 0x20);
-        out.write(pad);
-        out.write(("\n" + HEX_END + "\n").getBytes(StandardCharsets.ISO_8859_1));
-        out.flush();
+        put(pad);
+        put(("\n" + HEX_END + "\n").getBytes(StandardCharsets.ISO_8859_1));
         if (!waitFor(okMark(n), timeoutMs)) throw new IOException("车外写入超时");
         String said = said();
         plain.reset();

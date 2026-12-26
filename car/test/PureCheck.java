@@ -90,7 +90,7 @@ public class PureCheck {
 
         meet(car, phone, null);
         check(car.peer != null && phone.peer != null && !car.peer.fresh && phone.code.isEmpty(), "第二次直接认出来，不用再点");
-        /* 传文件的速度：加解密不能拖后腿 */
+        /* 传文件的速度：加解密不能拖后腿。车里的 Wi-Fi 也就每秒几 MB */
         final Wire up = phone.wire;
         final byte[] piece = new byte[65536];
         long t0 = System.nanoTime();
@@ -98,7 +98,7 @@ public class PureCheck {
         long n = 0;
         while (n < 640L * 65536) n += car.wire.read().data.length;
         double mb = 40 / ((System.nanoTime() - t0) / 1e9);
-        check(mb > 20, String.format("传文件 40 MB，每秒 %.0f MB", mb));
+        check(mb > 6, String.format("传文件 40 MB，每秒 %.0f MB", mb));
 
         Side forgot = new Side(1, 0);
         meet(forgot, phone, null);

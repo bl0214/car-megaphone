@@ -5,19 +5,20 @@ set -uo pipefail
 cd "$(dirname "$0")"
 : "${JAVA_HOME:?}"
 NODE=${NODE:-node}; rc=0; T="$(cygpath -m "$(mktemp -d)")"; trap 'rm -rf "$T"' EXIT
+. ../tools/twice.sh
 
 logic() {
   local jb="$(cygpath -u "$JAVA_HOME")/bin"
   "$NODE" test/contract_test.js || rc=1
   "$jb/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -d "$T/obj" src/com/car/talk/phone/Gate.java test/GateCheck.java \
-    && "$jb/java" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$T/obj" com.car.talk.phone.GateCheck ../car/test || rc=1
+    && twice 喊话判断 "$jb/java" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$T/obj" com.car.talk.phone.GateCheck ../car/test || rc=1
 }
 
 ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T/shots}"
   for g in join,hold open,sound file,setup size; do
-    "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g || rc=1
+    twice "手机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
   done
 }
 
