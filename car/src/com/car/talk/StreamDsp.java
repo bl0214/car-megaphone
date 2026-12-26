@@ -18,13 +18,25 @@ public class StreamDsp {
 
     private final int frameLen;
     private final int fadeLen;
-    private final double[] hp, hpB, notch, body, pres, lp;
+    private final double[] hp, hpB, hpMusic, notch, body, pres, lp;
     private final double[] hz = new double[2];
     private final double[] hzB = new double[2];
+    private final double[] hzM = new double[2];
     private final double[] nz = new double[2];
     private final double[] bz = new double[2];
     private final double[] prz = new double[2];
     private final double[] lz = new double[2];
+    /** K歌/伴奏唱歌模式：保留低频胸腔共鸣、放宽静音门限，防止长音尾韵与背景音乐被语音门切断 */
+    private boolean musicMode = false;
+    public void setMusicMode(boolean on) { this.musicMode = on; }
+    public boolean isMusicMode() { return musicMode; }
+    /**
+     * 人声要接连不断地叠进一首歌里时打开：片与片首尾相接，不需要边缘渐变；
+     * 车外的声音两秒多以后才回来，回声抵消的参考对不上，关掉以免越抵越糊；
+     * 没在唱的时候把麦克风拾到的车内音乐压低，不然会盖住原来的伴奏。
+     */
+    private boolean continuous = false;
+    public void setContinuous(boolean on) { this.continuous = on; }
 
     private double agc = 1.0;
     private double frameSum = 0;
@@ -491,6 +503,7 @@ public class StreamDsp {
         fadeLen = Math.max(1, sampleRate * 25 / 1000);   // 25ms 片级淡入淡出
         hp = hpCoef(sampleRate, HP_FC);
         hpB = hpCoef(sampleRate, HP_FC);
+        hpMusic = hpCoef(sampleRate, 110.0);
         notch = peakCoef(sampleRate, NOTCH_FC, NOTCH_GAIN_DB, NOTCH_Q);
         body = peakCoef(sampleRate, BODY_FC, BODY_GAIN_DB, BODY_Q);
         pres = peakCoef(sampleRate, PRES_FC, PRES_GAIN_DB, PRES_Q);
@@ -526,7 +539,7 @@ public class StreamDsp {
      */
     private double aecStep(int s, int w, double lo, double hi) {
         double hit = s;
-        if (AEC_ON && ecDelay > 0 && w >= ecDelay) {
+        if (AEC_ON && !continuous && ecDelay > 0 && w >= ecDelay) {
             double ref = ecY[(w - ecDelay) & EC_MASK];
             double err = s - ecG * ref;
             double r2 = ref * ref;
@@ -551,7 +564,7 @@ public class StreamDsp {
         int n = pcm.length / 2;
         byte[] out = new byte[pcm.length];
         /* 每片开始时重新标定一次回声往返延迟（片内 960ms 延迟不会变） */
-        tuneDelay();
+        if (!continuous) tuneDelay();
         /* 声学路径的相位是物理常数，一场会话里不会从反相翻到正相。
            实车 loop2 里 g 曾被多频点激发音的自相关旁瓣从 -0.10 一路带到
            +0.35（上限），抵消变成造声。限制单片变化幅度，让权重只能慢收敛。 */
@@ -584,13 +597,21 @@ public class StreamDsp {
                 hit = aecStep(s, w0 + i, ecGLo, ecGHi);
             }
 
-            // 1+2. 带通（两级高通切掉自激频段 + 临界区浅坑 + 中频加厚 + 临场峰 + 低通）
-            double v = biquad(hit, hp, hz);
-            v = biquad(v, hpB, hzB);
-            v = biquad(v, notch, nz);
-            v = biquad(v, body, bz);
-            v = biquad(v, pres, prz);
-            v = biquad(v, lp, lz);
+            // 1+2. 带通（K歌模式下改用 110Hz 单级高通保留人声胸腔与音乐厚度；默认语音模式保持定稿逐字节不变）
+            double v;
+            if (musicMode) {
+                v = biquad(hit, hpMusic, hzM);
+                v = biquad(v, body, bz);
+                v = biquad(v, pres, prz);
+                v = biquad(v, lp, lz);
+            } else {
+                v = biquad(hit, hp, hz);
+                v = biquad(v, hpB, hzB);
+                v = biquad(v, notch, nz);
+                v = biquad(v, body, bz);
+                v = biquad(v, pres, prz);
+                v = biquad(v, lp, lz);
+            }
             /* 虚拟低音只补 200~400Hz 谐波，不抬高耦合最强的 100~200Hz */
             if (bass != null) v += bass[i];
 
@@ -632,7 +653,7 @@ public class StreamDsp {
                    真有人接着说话，门会照常打开、AGC 也照常工作（见下面 cap）。 */
                 if (quietFrames == GATE_QUIET + 1) echoWin = ECHO_WIN_FRAMES;
                 if (echoWin > 0) echoWin--;
-                double low = (echoWin > 0) ? GATE_ECHO : GATE_MIN;
+                double low = continuous ? 0.22 : musicMode ? 0.78 : ((echoWin > 0) ? GATE_ECHO : GATE_MIN);
                 double gateWant = (GATE_ON && peakEnv > GATE_ARM && quietFrames > GATE_QUIET)
                         ? low : 1.0;
                 /* 关门要**快**、开门也快：
@@ -657,7 +678,7 @@ public class StreamDsp {
                    可闻音量 —— 用户说的「重复的回音」正是这个。
                    只锁增益上限、不静音，所以绝不吞字；判据只看标量能量，
                    不受混响/反相/谱重塑影响（波形与谱指纹判据在实车都为 0）。 */
-                boolean echoTail = ECHO_TAIL_ON && !muteEcho && prevFrameRms > 0
+                boolean echoTail = !musicMode && ECHO_TAIL_ON && !muteEcho && prevFrameRms > 0
                         && rms < peakEnv * 0.25
                         && rms < prevFrameRms * 1.4;
                 double cap = (muteEcho || echoTail) ? 1.0 : AGC_MAX;
@@ -686,10 +707,10 @@ public class StreamDsp {
             //    尾巴叠在一起（听感就是「重复的回音」）。两端各 25ms 余弦渐变，
             //    重叠区变成等功率交叉，既不留缝也不会听出重复。
             double g = 1.0;
-            if (i < fadeLen) {
+            if (!continuous && i < fadeLen) {
                 if (!firstPiece) g = sinRamp(i, fadeLen);
             }
-            if (i >= n - fadeLen) {
+            if (!continuous && i >= n - fadeLen) {
                 double gOut = sinRamp(n - 1 - i, fadeLen);
                 if (gOut < g) g = gOut;
             }

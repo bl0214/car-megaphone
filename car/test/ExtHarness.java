@@ -1,0 +1,408 @@
+package com.car.talk;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.*;
+
+/**
+ * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
+ * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
+ * 场景: clip stream stall crowd again overlay piece selftest long kill full late
+ */
+public class ExtHarness {
+    static Path play;
+    static int fails = 0;
+
+    static void check(boolean ok, String what) {
+        System.out.println((ok ? "  通过  " : "  失败  ") + what);
+        if (!ok) fails++;
+    }
+
+    static byte[] tone(int ms, double hz, double amp) {
+        byte[] b = new byte[ms * 16];
+        for (int i = 0; i < b.length / 2; i++) put(b, i, amp * Math.sin(2 * Math.PI * hz * i / 8000));
+        return b;
+    }
+
+    static void put(byte[] b, int i, double v) {
+        int s = (int) Math.round(v);
+        b[i * 2] = (byte) s;
+        b[i * 2 + 1] = (byte) (s >> 8);
+    }
+
+    static int s16(byte[] b, int i) { return (short) ((b[i * 2] & 0xFF) | (b[i * 2 + 1] << 8)); }
+
+    /** 最近一次真正出声的播放：{pcm, 开始时刻, 结束时刻或 -1} */
+    static Object[] last(int back) throws IOException {
+        File[] fs = play.toFile().listFiles((d, n) -> n.endsWith(".txt"));
+        Arrays.sort(fs, Comparator.comparing(File::getName));
+        List<Object[]> ok = new ArrayList<>();
+        for (File f : fs) {
+            double st = -1, end = -1;
+            for (String l : Files.readAllLines(f.toPath())) {
+                if (l.startsWith("start ")) st = Double.parseDouble(l.split(" ")[1]);
+                if (l.startsWith("end ")) end = Double.parseDouble(l.split(" ")[1]);
+            }
+            if (st > 0) {
+                File p = new File(f.getPath().replace(".txt", ".pcm"));
+                ok.add(new Object[]{Files.readAllBytes(p.toPath()), (long) (st * 1000), end < 0 ? -1L : (long) (end * 1000), p.lastModified()});
+            }
+        }
+        return ok.size() > back ? ok.get(ok.size() - 1 - back) : null;
+    }
+
+    static int count() { File[] f = play.toFile().listFiles((d, n) -> n.endsWith(".pcm")); return f == null ? 0 : f.length; }
+
+    public static void main(String[] a) throws Exception {
+        play = Paths.get(a[0], ".play");
+        ChannelConfig.set("127.0.0.1", Integer.parseInt(a[1]), "root", "");
+        for (int i = 2; i < a.length; i++) {
+            System.out.println("== " + a[i]);
+            switch (a[i]) {
+                case "clip": clip(); break;
+                case "kill": kill(); break;
+                case "long": longClip(); break;
+                case "stream": stream(); break;
+                case "stall": stall(); break;
+                case "crowd": crowd(); break;
+                case "again": again(); break;
+                case "overlay": overlay(); break;
+                case "piece": piece(); break;
+                case "full": full(); break;
+                case "late": late(); break;
+                case "selftest": self(true); break;
+                case "selftest-stale": self(false); break;
+                default: throw new IllegalArgumentException(a[i]);
+            }
+        }
+        System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
+        System.exit(fails == 0 ? 0 : 1);
+    }
+
+    static void clip() throws Exception {
+        final byte[] pcm = tone(700, 440, 20000);
+        ExtPlayer p = ExtPlayer.get();
+        long t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), () -> pcm);
+        Object[] r = last(0);
+        long first = (Long) r[1] - t0;
+        check(Arrays.equals((byte[]) r[0], pcm), "车外听到的内容与原声完全一致（首次，含登录与上传，" + first + "ms 出声）");
+        t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), () -> pcm);
+        r = last(0);
+        long again = (Long) r[1] - t0;
+        check(Arrays.equals((byte[]) r[0], pcm) && again < 900, "第二次不再上传，" + again + "ms 出声");
+        final int[] n = {0};
+        ExtPlayer.Job loop = new ExtPlayer.Job(ExtPlayer.SCENE, "reverse", "倒车");
+        loop.rounds = 0;
+        loop.hold = () -> n[0] < 1;
+        new Thread(() -> { try { Thread.sleep(2300); } catch (InterruptedException e) { } n[0] = 1; }).start();
+        t0 = System.currentTimeMillis();
+        p.play(loop, () -> pcm);
+        long d = System.currentTimeMillis() - t0;
+        check(loop.round >= 2 && d < 2700, "循环播放在条件消失后停下（播了 " + loop.round + " 遍，" + d + "ms）");
+    }
+
+    static void kill() throws Exception {
+        final byte[] pcm = tone(5000, 500, 20000);
+        final ExtPlayer p = ExtPlayer.get();
+        p.prepare(pcm);
+        final long[] at = {0};
+        Thread t = new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException e) { } at[0] = System.currentTimeMillis(); p.stop(1000); });
+        t.start();
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "长"), () -> pcm);
+        t.join();
+        long took = System.currentTimeMillis() - at[0];
+        Thread.sleep(200);
+        int before = count();
+        Object[] r = last(0);
+        check(took < 500 && ((byte[]) r[0]).length < pcm.length + 1, "按停止后 " + took + "ms 内结束");
+        /* 喇叭要真的空出来：紧接着播另一段必须成功 */
+        final byte[] q = tone(400, 700, 20000);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "b", "短"), () -> q);
+        check(count() == before + 1 && Arrays.equals((byte[]) last(0)[0], q), "停止后马上能播下一段");
+        /* 正在播时点另一个：旧的停、新的响 */
+        Thread t2 = new Thread(() -> { try { p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "长"), () -> pcm); } catch (IOException e) { e.printStackTrace(); } });
+        t2.start();
+        Thread.sleep(1200);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "b", "短"), () -> q);
+        t2.join(2000);
+        check(!t2.isAlive() && Arrays.equals((byte[]) last(0)[0], q), "播放中直接切到另一个音效");
+    }
+
+    static void longClip() throws Exception {
+        final byte[] pcm = new byte[20000 * 16];
+        Random rnd = new Random(1);
+        for (int i = 0; i < pcm.length / 2; i++) put(pcm, i, rnd.nextGaussian() * 3000);
+        long t0 = System.currentTimeMillis();
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "20秒"), () -> pcm);
+        Object[] r = last(0);
+        byte[] got = (byte[]) r[0];
+        check(got.length >= pcm.length && Arrays.equals(Arrays.copyOf(got, pcm.length), pcm),
+                "20 秒长音频边传边播，内容完整（" + ((Long) r[1] - t0) + "ms 出声）");
+    }
+
+    static void self(boolean want) throws Exception {
+        QnxClient q = new QnxClient();
+        q.connect();
+        q.drainInput();
+        boolean ok = ExtStream.selfTest(q);
+        q.close();
+        check(ok == want, want ? "边放边改自检通过" : "共享目录读到旧内容时，自检能识别出来");
+    }
+
+    /** 音乐是低频小声，人声是高频大声；按「车内比车外早 LEAD 毫秒」的节奏一段段叠进去 */
+    static void run(MusicOut out, MixTrack track, byte[] music, int lead, int seconds, boolean stream) throws Exception {
+        out.open();
+        final long cabin0 = System.currentTimeMillis();
+        final int leadMs = lead;
+        Thread go = new Thread(() -> {
+            try { Thread.sleep(leadMs); out.launch(); }
+            catch (Exception e) { check(false, "启动失败 " + e); }
+        });
+        go.start();
+        final int CH = 480 * 16;
+        byte[] voice = new byte[seconds * 16000];
+        for (int i = 0; i < voice.length / 2; i++) put(voice, i, 9000 * Math.sin(2 * Math.PI * 1500 * i / 8000));
+        Random rnd = new Random(7);
+        int late = 0;
+        int firstVoice = 0;
+        for (int off = 0; off + CH <= voice.length; off += CH) {
+            /* 这一片的声音在车内录完的时刻，再加上处理和抖动 */
+            long due = cabin0 + (off + CH) / 16 + 90 + rnd.nextInt(120);
+            long w = due - System.currentTimeMillis();
+            if (w > 0) Thread.sleep(w);
+            late += out.overlay(Arrays.copyOfRange(voice, off, off + CH), off, false);
+        }
+        Thread.sleep(1200);
+        int heard = out.heardByte();
+        out.stop();
+        System.out.println("  车外听到第 " + heard / 16 + "ms，来不及的人声 " + late + "ms");
+        if (!stream) { check(late == 0, "人声全部赶上"); return; }
+        Object[] r = last(0);
+        byte[] got = (byte[]) r[0];
+        int n = Math.min(Math.min(got.length, heard), voice.length - CH) / 2;
+        int bad = 0, firstBad = -1;
+        for (int i = 0; i < n; i++) {
+            int want = MixTrack.limit(s16(music, i) * track.gain() + s16(voice, i));
+            if (Math.abs(want - s16(got, i)) > 1) {
+                bad++;
+                if (firstBad < 0) firstBad = i;
+            }
+        }
+        check(late == 0 && bad == 0, "前 " + n / 8 + "ms 每个采样点都是伴奏+人声，没有断点" + (bad == 0 ? "" : "（" + bad + " 个不符，首个在 " + firstBad / 8 + "ms）"));
+    }
+
+    /** 假系统带 --stall：写到一半有连接卡死。音乐一刻不能断，人声最多少两三秒 */
+    static void stall() throws Exception {
+        byte[] m = music(60);
+        MixTrack t = new MixTrack(new MixTrack.Mem(m), 0.8);
+        ExtStream s = new ExtStream(t, 0);
+        s.open();
+        Thread.sleep(2400);
+        s.launch();
+        final int CH = 480 * 16, SEC = 24;
+        byte[] voice = new byte[SEC * 16000];
+        for (int i = 0; i < voice.length / 2; i++) put(voice, i, 9000 * Math.sin(2 * Math.PI * 1500 * i / 8000 + 0.4));
+        int from = -1, last = 0;
+        for (int off = (s.earliestByte() / CH + 1) * CH; off + CH <= voice.length; off += CH) {
+            while (s.heardByte() < off - 1700 * 16) Thread.sleep(5);
+            s.overlay(Arrays.copyOfRange(voice, off, off + CH), off, false);
+            if (from < 0) from = off;
+            last = off + CH;
+        }
+        while (s.heardByte() < last) Thread.sleep(20);
+        s.stop();
+        byte[] got = (byte[]) last(0)[0];
+        int broken = 0, bare = 0, at = -1;
+        for (int i = 0; i < Math.min(got.length, last) / 2; i++) {
+            double base = s16(m, i) * 0.8;
+            boolean sung = Math.abs(MixTrack.limit(base + s16(voice, i)) - s16(got, i)) <= 1;
+            boolean only = Math.abs(MixTrack.limit(base) - s16(got, i)) <= 1;
+            if (!sung && !only) { broken++; if (at < 0) at = i; }
+            if (!sung && i * 2 >= from) bare++;
+        }
+        File f = new File(play.getParent().toFile(), ".stalls");
+        int n = f.exists() ? Files.readAllLines(f.toPath()).size() : 0;
+        check(n > 0 && broken == 0, "写入卡死 " + n + " 次，音乐一直没断" + (broken == 0 ? "" : "（坏了 " + broken + " 个采样点，首个在 " + at / 8 + "ms）"));
+        check(bare / 8 < n * 2600, "人声一共只少了 " + bare / 8 + "ms");
+    }
+
+    /** 假系统带 --max 3：先让待命的三条把名额占满，音效、喊话、唱歌都还得照常出声 */
+    static void crowd() throws Exception {
+        LiveTalk.warmup();
+        Thread.sleep(2500);
+        final byte[] pcm = tone(700, 440, 20000);
+        long t0 = System.currentTimeMillis();
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), () -> pcm);
+        check(Arrays.equals((byte[]) last(0)[0], pcm), "登录名额满了，音效拿一条待命的连接照样响（" + ((Long) last(0)[1] - t0) + "ms 出声）");
+        LiveTalk.warmup();
+        Thread.sleep(300);
+        t0 = System.currentTimeMillis();
+        LiveTalk live = new LiveTalk();
+        live.start();
+        long ready = System.currentTimeMillis() - t0;
+        for (int i = 0; i < 4; i++) live.push(tone(960, 500, 9000));
+        Thread.sleep(4500);
+        live.stop();
+        check(ready < 900 && live.playedCount() == 4, "少一条连接也能喊话（" + ready + "ms 就绪，播了 " + live.playedCount() + " 片）");
+        byte[] m = music(60);
+        MixTrack t = new MixTrack(new MixTrack.Mem(m), 0.8);
+        run(new ExtStream(t, 0), t, m, 2400, 8, true);
+        check(ExtPlayer.get().linked(), "音效自己那条连接一直在");
+        System.out.println("  同时登录最多 " + users() + " 个");
+    }
+
+    static int users() throws IOException {
+        return Integer.parseInt(new String(Files.readAllBytes(play.getParent().resolve(".users"))).trim());
+    }
+
+    /** 松手马上又按，连着三次：每次都要出声，车外的登录数不能越攒越多 */
+    static void again() throws Exception {
+        LiveTalk.warmup();
+        Thread.sleep(2000);
+        final int[] sounded = {0};
+        final long[] slow = {0};
+        List<Thread> old = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            long t0 = System.currentTimeMillis();
+            final LiveTalk t = new LiveTalk();
+            t.start();
+            t.push(tone(480, 500, 9000));
+            slow[0] = Math.max(slow[0], System.currentTimeMillis() - t0);
+            t.push(tone(960, 700, 9000));
+            Thread end = new Thread(() -> { t.stop(); synchronized (sounded) { sounded[0] += t.playedCount(); } });
+            end.start();
+            old.add(end);
+            Thread.sleep(150);
+        }
+        for (Thread x : old) x.join();
+        check(sounded[0] >= 5 && slow[0] < 3300, "松手马上又按三次都出声（共 " + sounded[0] + " 片，最慢 " + slow[0] + "ms 送出第一片）");
+        check(users() == 3, "同时登录一直没超过 3 个（最多 " + users() + " 个）");
+        LiveTalk.warmup();
+        Thread.sleep(400);
+        long t0 = System.currentTimeMillis();
+        LiveTalk t = new LiveTalk();
+        t.start();
+        check(System.currentTimeMillis() - t0 < 400 && users() == 3, "歇一会儿再按，连接现成的（" + (System.currentTimeMillis() - t0) + "ms）");
+        t.stop();
+    }
+
+    static byte[] music(int seconds) {
+        byte[] m = new byte[seconds * 16000];
+        for (int i = 0; i < m.length / 2; i++) put(m, i, 6000 * Math.sin(2 * Math.PI * 200 * i / 8000) + 2500 * Math.sin(2 * Math.PI * 331 * i / 8000));
+        return m;
+    }
+
+    static void stream() throws Exception {
+        byte[] m = music(60);
+        MixTrack t = new MixTrack(new MixTrack.Mem(m), 0.8);
+        ExtStream s = new ExtStream(t, 0);
+        QnxClient q = new QnxClient();
+        q.connect();
+        q.drainInput();
+        boolean isShort = ExtStream.probeShortBuffer(q);
+        q.close();
+        run(s, t, m, isShort ? 2400 : 4600, 14, true);
+        System.out.println("  声卡缓冲: " + (ExtStream.shortBuffer ? "短" : "默认"));
+        /* 改音量 + 提示音压低音乐 */
+        MixTrack t2 = new MixTrack(new MixTrack.Mem(m), 0.8);
+        ExtStream s2 = new ExtStream(t2, 16000 * 10);
+        s2.open();
+        s2.launch();
+        Thread.sleep(2500);
+        s2.setGain(0.2);
+        Thread.sleep(3500);
+        byte[] ding = tone(800, 1200, 15000);
+        int at = s2.earliestByte();
+        int late = s2.overlay(ding, at, true);
+        Thread.sleep(3000);
+        s2.stop();
+        byte[] got = (byte[]) last(0)[0];
+        int base = 16000 * 10;
+        double loud = rms(got, 0, 8000), quiet = rms(got, (at - base) / 2 - 12000, (at - base) / 2 - 4000);
+        check(Math.abs(quiet / loud - 0.25) < 0.02, String.format("放到一半调低音乐音量会生效（前 %.0f 后 %.0f）", loud, quiet));
+        double err = 0;
+        for (int i = 1024; i < ding.length / 2 - 1024; i++) {
+            int pos = at / 2 + i;
+            int want = MixTrack.limit(s16(m, pos) * 0.2 * MixTrack.DUCK + s16(ding, i));
+            err = Math.max(err, Math.abs(want - s16(got, pos - base / 2)));
+        }
+        check(late == 0 && err <= 2, "音乐播放中插播提示音，音乐自动压低（最大误差 " + err + "）");
+    }
+
+    /** 歌上叠一段 6 秒的音效，放到 2 秒时停掉：之后只剩歌，而且音量恢复 */
+    static void overlay() throws Exception {
+        byte[] m = music(60);
+        MixTrack t = new MixTrack(new MixTrack.Mem(m), 0.8);
+        ExtStream s = new ExtStream(t, 0);
+        s.open();
+        s.launch();
+        Thread.sleep(1500);
+        byte[] clip = tone(6000, 1200, 12000);
+        int at = s.earliestByte() + 640;
+        int late = s.overlay(clip, at, true);
+        while (s.heardByte() < at + 2000 * 16) Thread.sleep(10);
+        int cut = s.earliestByte();
+        s.clearOverlay();
+        while (s.heardByte() < at + 8000 * 16) Thread.sleep(20);
+        int heard = s.heardByte();
+        s.stop();
+        byte[] got = (byte[]) last(0)[0];
+        int bad = 0;
+        for (int i = at / 2 + 1024; i < cut / 2; i++) {
+            if (Math.abs(MixTrack.limit(s16(m, i) * 0.8 * MixTrack.DUCK + s16(clip, i - at / 2)) - s16(got, i)) > 1) bad++;
+        }
+        check(late == 0 && bad == 0, "音效叠在歌上，停之前每个采样点都对" + (bad == 0 ? "" : "（" + bad + " 个不符）"));
+        int lastOver = cut / 2;
+        for (int i = cut / 2; i < Math.min(got.length, heard) / 2; i++) {
+            if (Math.abs(MixTrack.limit(s16(m, i) * 0.8) - s16(got, i)) > 1) lastOver = i;
+        }
+        check((lastOver - cut / 2) / 8 < 400, "停掉以后只剩歌、音量恢复（再过 " + (lastOver - cut / 2) / 8 + "ms 完全干净，之后 "
+                + (heard / 2 - lastOver) / 8 + "ms 没有残留）");
+    }
+
+    static double rms(byte[] b, int from, int to) {
+        double s = 0;
+        for (int i = from; i < to; i++) s += (double) s16(b, i) * s16(b, i);
+        return Math.sqrt(s / (to - from));
+    }
+
+    /** 假系统带 --full（存储快满了）或 --no-go（只认老写法）：整首放不进去，得改成一片一片放 */
+    static void full() throws Exception {
+        ExtPlayer.get().prepare(tone(300, 440, 9000));      // 和真的一样，第一次传东西时弄清楚车外认哪种写法
+        MixTrack t = new MixTrack(new MixTrack.Mem(music(40)), 0.8);
+        ExtStream s = new ExtStream(t, 0);
+        String said = "";
+        try { s.open(); } catch (QnxClient.NotWritten e) { said = e.getMessage(); }
+        s.stop();
+        check(said.length() > 0, "车外存储放不下整首歌时说得出来（" + said + "）");
+        piece();
+        final byte[] pcm = tone(16000, 440, 9000);
+        int n0 = count();
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "16秒"), () -> pcm);
+        check(count() - n0 == 17, "16 秒长音频也改成一片一片放（" + (count() - n0) + " 片）");
+    }
+
+    /** 假系统带 --slow-go：第一次「可以发了」报得晚，不能就此认定车外不会报 */
+    static void late() throws Exception {
+        ExtPlayer.get().prepare(tone(300, 440, 9000));
+        QnxClient q = new QnxClient();
+        q.connect();
+        q.drainInput();
+        boolean ok = true;
+        String f = QnxClient.SHARE_DIR + "ctlate";
+        q.writeBlocks(new byte[1536], f, -1, 4000);
+        try { q.writeBlocks(new byte[768], f, 1, 4000); } catch (QnxClient.NotWritten e) { ok = false; }
+        q.close();
+        check(ok, "车外刚开机反应慢，照样用新写法（唱歌不会降级成一片一片放）");
+    }
+
+    static void piece() throws Exception {
+        byte[] m = music(40);
+        MixTrack t = new MixTrack(new MixTrack.Mem(m), 0.8);
+        int n0 = count();
+        run(new PieceOut(t, 0), t, m, 2400, 8, false);
+        check(count() - n0 >= 7, "分片方式播出 " + (count() - n0) + " 片");
+    }
+}

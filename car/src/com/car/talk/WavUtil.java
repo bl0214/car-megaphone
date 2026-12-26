@@ -20,13 +20,21 @@ public class WavUtil {
     /** 增强档位：0=原始直出 1=温和 2=标准 3=激进降噪 —— 用于对比试听挑最优 */
     public static final int LEVEL_RAW = 0, LEVEL_MILD = 1, LEVEL_STD = 2, LEVEL_AGG = 3;
 
+    /** 标准 44 字节 WAV 头（16bit 单声道） */
+    public static byte[] wavHeader(int dataLen, int sampleRate) {
+        return java.util.Arrays.copyOf(pcmToWav(new byte[0], sampleRate, dataLen), 44);
+    }
+
     /** 把 PCM 16bit 单声道封成标准 44 字节 WAV */
     public static byte[] pcmToWav(byte[] pcm, int sampleRate) {
+        return pcmToWav(pcm, sampleRate, pcm.length);
+    }
+
+    private static byte[] pcmToWav(byte[] pcm, int sampleRate, int dataLen) {
         int channels = 1, bits = 16;
         int byteRate = sampleRate * channels * bits / 8;
         int blockAlign = channels * bits / 8;
-        int dataLen = pcm.length;
-        ByteBuffer bb = ByteBuffer.allocate(44 + dataLen).order(ByteOrder.LITTLE_ENDIAN);
+        ByteBuffer bb = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
         putAscii(bb, "RIFF");
         bb.putInt(36 + dataLen);
         putAscii(bb, "WAVE");
@@ -317,14 +325,29 @@ public class WavUtil {
        TalkHost.normalize(pcm, level/10) 峰值归一化，两条链 10 档峰值一致。
        ================================================================ */
     public static final int VOLUME_DEFAULT = 7;
+    /** 预设音效独立默认音量（0~10 档）：与实时喊话分开调节，避免音效过响或喊话过轻 */
+    public static final int SFX_VOLUME_DEFAULT = 7;
     /** 0~10 档 → 线性增益 0~8.0。10 档正好是上限，不留「后几档没变化」的死区。 */
     public static final double VOLUME_MAX_GAIN = 8.0;
-    /** 0~10 档。TalkHost 在 loadSettings()/api/volume 里读写，其它链只读。 */
+    /** 0~10 档（实时喊话音量）。TalkHost 在 loadSettings()/api/volume 里读写，其它链只读。 */
     public static volatile int volumeLevel = VOLUME_DEFAULT;
+    /** 0~10 档（音效库/TTS 播放音量），与喊话音量独立可调。 */
+    public static volatile int sfxVolumeLevel = SFX_VOLUME_DEFAULT;
+    /** 实时喊话声线模式：0=原声（默认） 1=扩音穿透 2=电台对讲 3=低沉男声 4=K歌混响 */
+    public static final int VOICE_NORMAL = 0;
+    public static final int VOICE_MEGAPHONE = 1;
+    public static final int VOICE_RADIO = 2;
+    public static final int VOICE_DEEP = 3;
+    public static final int VOICE_KTV = 4;
+    public static volatile int voiceMode = VOICE_NORMAL;
+
+    public static int effectiveLiveLevel() { return volumeLevel; }
+    public static int effectiveSfxLevel() { return sfxVolumeLevel; }
 
     /** 0~10 档 → 线性增益 0~8.0 */
     public static double outputGain() {
-        double g = VOLUME_MAX_GAIN * volumeLevel / 10.0;
+        int lv = effectiveLiveLevel();
+        double g = VOLUME_MAX_GAIN * lv / 10.0;
         if (g < 0) return 0;
         return g > VOLUME_MAX_GAIN ? VOLUME_MAX_GAIN : g;
     }
@@ -340,7 +363,8 @@ public class WavUtil {
     public static byte[] applyOutputVolume(byte[] pcm) {
         int n = pcm.length / 2;
         if (n <= 0) return pcm;
-        if (volumeLevel <= 0) return new byte[pcm.length];
+        int lv = effectiveLiveLevel();
+        if (lv <= 0) return new byte[pcm.length];
 
         int peak = 0;
         for (int i = 0; i < n; i++) {
@@ -350,7 +374,7 @@ public class WavUtil {
         }
         if (peak < 64) return pcm;      // 纯静音/底噪片：原样，绝不抬起来
 
-        double frac = volumeLevel / 10.0;
+        double frac = lv / 10.0;
         double g = outputGain();
         // 允许放大后的峰值（×满幅）随档位 0.55→1.5；大声片自动回落，防压成方波
         double ceil = 0.55 + 0.95 * frac;

@@ -1,0 +1,208 @@
+package com.car.talk;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.media.AudioFormat;
+import android.media.AudioRecord;
+import android.media.MediaRecorder;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+
+/**
+ * 录音试听：先录下来，在车里听一遍，满意再播给车外；也可以存成音效反复用。
+ *
+ * 整段录完再处理，比实时喊话干净：可以先看完整段再估计底噪、去掉头尾空白。
+ * 声音效果在播放时才加，所以录一次可以换着效果试听。
+ */
+final class RecShout {
+    private static final String TAG = "RecShout";
+    private static final int REC_RATE = TalkHost.PAGE_RATE, RATE = TalkHost.RATE;
+    static final int MAX_MS = 60000;
+    static final int IDLE = 0, RECORDING = 1, READY = 2;
+
+    private static volatile RecShout I;
+    static RecShout get(Context c) {
+        synchronized (RecShout.class) {
+            if (I == null) I = new RecShout(c.getApplicationContext());
+            return I;
+        }
+    }
+    /** 实时喊话要用麦克风：正在录的就停在这里 */
+    static void interrupt() {
+        RecShout r = I;
+        if (r != null && r.state == RECORDING) r.stop();
+    }
+
+    private final Context app;
+    private volatile int state = IDLE;
+    private volatile long startAt;
+    private volatile String error = "";
+    private volatile byte[] voice;
+    private volatile int[] outline = new int[0];
+    private volatile int takeId = 0;
+    private volatile Thread recThread;
+    private volatile boolean recording;
+    private volatile boolean previewing;
+    private volatile long previewAt;
+    private volatile int previewSeq = 0;
+
+    private RecShout(Context c) { app = c; }
+
+    int state() { return state; }
+    String error() { return error; }
+    boolean previewing() { return previewing; }
+    byte[] voice() { return voice; }
+    int durMs() { byte[] v = voice; return v == null ? 0 : v.length / 16; }
+
+    synchronized void start() throws Exception {
+        if (state == RECORDING) return;
+        if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            throw new Exception("没有麦克风权限");
+        }
+        if (BallTalk.isLive()) BallTalk.endCurrent();
+        stopPreview();
+        error = "";
+        voice = null;
+        startAt = System.currentTimeMillis();
+        recording = true;
+        state = RECORDING;
+        Thread t = new Thread(new Runnable() {
+            @Override public void run() { loop(); }
+        }, "rec-shout");
+        recThread = t;
+        t.start();
+    }
+
+    private void loop() {
+        ByteArrayOutputStream all = new ByteArrayOutputStream(REC_RATE * 2 * 12);
+        AudioRecord rec = null;
+        try {
+            int min = Math.max(1280, AudioRecord.getMinBufferSize(REC_RATE,
+                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT));
+            /* 上一次喊话刚松手时麦克风可能还没放开，等一下再试 */
+            for (int i = 0; i < 10 && recording; i++) {
+                rec = new AudioRecord(MediaRecorder.AudioSource.MIC, REC_RATE,
+                        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, min * 4);
+                if (rec.getState() == AudioRecord.STATE_INITIALIZED) break;
+                rec.release();
+                rec = null;
+                Thread.sleep(100);
+            }
+            if (rec == null) throw new Exception("麦克风正被别的软件占用");
+            rec.startRecording();
+            startAt = System.currentTimeMillis();
+            byte[] buf = new byte[REC_RATE / 50 * 2];
+            while (recording && System.currentTimeMillis() - startAt < MAX_MS) {
+                int n = rec.read(buf, 0, buf.length);
+                if (n < 0) throw new Exception("麦克风中断了");
+                if (n == 0) continue;
+                LiveMeter.push(buf, n, REC_RATE);
+                all.write(buf, 0, n);
+            }
+        } catch (Exception e) {
+            error = e.getMessage() == null ? "录音出错" : e.getMessage();
+            Log.w(TAG, "录音失败: " + e);
+        } finally {
+            if (rec != null) {
+                try { rec.stop(); } catch (Exception ignore) { }
+                rec.release();
+            }
+            recording = false;
+            if (state == RECORDING) finish(all.toByteArray());
+        }
+    }
+
+    private void finish(byte[] raw16k) {
+        if (raw16k.length < REC_RATE * 2 * 4 / 10) {
+            if (error.length() == 0) error = "太短了，按住多说一会儿";
+            state = IDLE;
+            return;
+        }
+        byte[] p = TalkHost.resample(raw16k, REC_RATE, RATE);
+        p = WavUtil.enhance(p, RATE, WavUtil.LEVEL_STD);
+        p = AudioDecoder.trimSilence(p, RATE);
+        voice = p;
+        outline = LiveMeter.outline(p, 120);
+        takeId++;
+        state = READY;
+    }
+
+    /** 停止录音，等处理完才返回 */
+    void stop() {
+        recording = false;
+        Thread t = recThread;
+        if (t != null && t != Thread.currentThread()) {
+            try { t.join(5000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }
+    }
+
+    void discard() {
+        if (state == RECORDING) {
+            state = IDLE;
+            stop();
+        }
+        stopPreview();
+        voice = null;
+        error = "";
+        state = IDLE;
+    }
+
+    /** 车外会听到的样子：加上当前选的声音效果和音量 */
+    byte[] rendered() {
+        byte[] v = voice;
+        if (v == null) return null;
+        return WavUtil.applyOutputVolume(new VoiceFx(RATE, WavUtil.voiceMode).process(v));
+    }
+
+    /** 在车里放一遍；再调一次停止 */
+    void togglePreview() {
+        if (previewing) { stopPreview(); return; }
+        final byte[] pcm = rendered();
+        if (pcm == null) return;
+        final int seq = ++previewSeq;
+        previewing = true;
+        previewAt = System.currentTimeMillis();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    LocalSpeaker.playOnce(pcm, RATE, new LocalSpeaker.CancelCheck() {
+                        @Override public boolean isCancelled() { return seq != previewSeq; }
+                    });
+                } finally {
+                    if (seq == previewSeq) previewing = false;
+                }
+            }
+        }, "rec-preview").start();
+    }
+
+    void stopPreview() {
+        previewSeq++;
+        previewing = false;
+    }
+
+    JSONObject json() {
+        JSONObject o = new JSONObject();
+        try {
+            int s = state;
+            o.put("state", s == RECORDING ? "rec" : s == READY ? "ready" : "idle");
+            o.put("ms", s == RECORDING ? Math.min(MAX_MS, System.currentTimeMillis() - startAt) : 0);
+            o.put("max", MAX_MS);
+            o.put("dur", durMs());
+            o.put("take", takeId);
+            o.put("error", error);
+            o.put("preview", previewing);
+            o.put("preview_ms", previewing ? Math.min(durMs(), System.currentTimeMillis() - previewAt) : 0);
+            if (s == READY) {
+                JSONArray a = new JSONArray();
+                for (int v : outline) a.put(v);
+                o.put("outline", a);
+            }
+        } catch (Exception ignore) { }
+        return o;
+    }
+}

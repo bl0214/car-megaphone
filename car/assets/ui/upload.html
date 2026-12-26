@@ -1,259 +1,110 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-<title>喊话音效 · 上传</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>传到车机</title>
 <style>
-  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-  :root{
-    --bg:#0a1114; --panel:#111d22; --line:#1e343c;
-    --accent:#33e6b0; --text:#e2f1ee; --muted:#7e9d99; --red:#ff7a7a;
-  }
-  body{
-    background:radial-gradient(600px 400px at 80% -10%, rgba(51,230,176,.10), transparent 60%), var(--bg);
-    color:var(--text);
-    font:15px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;
-    padding:18px 16px calc(28px + env(safe-area-inset-bottom));
-    min-height:100vh;
-  }
-  h1{font-size:19px;font-weight:600;letter-spacing:.02em;margin-bottom:4px}
-  .sub{font-size:13px;color:var(--muted);margin-bottom:18px}
-  .sub b{color:var(--accent);font-weight:600}
-
-  .drop{
-    border:1.5px dashed #2c525c;border-radius:14px;padding:26px 16px;text-align:center;
-    background:rgba(17,29,34,.8);transition:.18s;margin-bottom:14px;
-  }
-  .drop.hot{border-color:var(--accent);background:rgba(51,230,176,.09)}
-  .drop .ico{font-size:30px;line-height:1;color:var(--accent);margin-bottom:8px}
-  .drop .t{font-size:15px;font-weight:600;margin-bottom:4px}
-  .drop .s{font-size:12px;color:var(--muted)}
-  .drop input{display:none}
-
-  .btn{
-    display:block;width:100%;padding:14px;border-radius:12px;border:none;
-    background:var(--accent);color:#04120f;font-size:16px;font-weight:600;
-    font-family:inherit;margin-bottom:18px;
-  }
-  .btn:active{opacity:.85}
-  .btn[disabled]{background:#2a444a;color:#7e9d99}
-
-  .target{
-    display:flex;align-items:center;gap:10px;padding:11px 13px;border-radius:12px;
-    background:var(--panel);border:1px solid var(--line);margin-bottom:16px;
-  }
-  .target label{font-size:13.5px;color:var(--muted);flex:none}
-  .target select{
-    flex:1;min-width:0;background:#0d1a1f;color:var(--text);font:inherit;font-size:14px;
-    border:1px solid #2c525c;border-radius:9px;padding:8px 10px;
-  }
-
-  .sec{font-size:12px;letter-spacing:.14em;color:var(--muted);margin:0 0 8px 2px}
-  .item{
-    display:flex;align-items:center;gap:10px;padding:12px 13px;border-radius:12px;
-    background:var(--panel);border:1px solid var(--line);margin-bottom:8px;
-  }
-  .item .nm{flex:1;min-width:0;font-size:14.5px;font-weight:600;
-             white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .item .mt{font-size:11.5px;color:var(--muted);margin-top:2px}
-  .item .del{
-    flex:none;width:34px;height:34px;border-radius:9px;border:1px solid #4a2b2b;
-    background:rgba(255,122,122,.08);color:var(--red);font-size:16px;
-    font-family:inherit;line-height:1;
-  }
-  .item .del:active{background:rgba(255,122,122,.2)}
-  .empty{padding:22px;text-align:center;color:var(--muted);font-size:13px}
-
-  .prog{position:fixed;left:0;top:0;height:3px;width:0;background:var(--accent);
-        transition:width .2s;z-index:20;box-shadow:0 0 10px var(--accent)}
-  .toast{
-    position:fixed;left:50%;bottom:26px;transform:translate(-50%,16px);opacity:0;
-    padding:11px 18px;border-radius:10px;font-size:13.5px;pointer-events:none;
-    background:#12262c;border:1px solid var(--line);transition:.22s;z-index:30;
-    max-width:86vw;text-align:center;
-  }
-  .toast.show{opacity:1;transform:translate(-50%,0)}
-  .toast.bad{border-color:rgba(255,122,122,.5);color:#ffb3b3}
-  .tip{margin-top:16px;font-size:12px;color:var(--muted);line-height:1.7;
-       border-top:1px solid var(--line);padding-top:14px}
-  .tip b{color:#a8c9c3;font-weight:600}
+:root{--bg:#E9EBEE;--s1:#FFF;--s2:#DFE2E6;--t1:#14171A;--t2:#545C66;--on:#14171A;--onT:#FFF;--bad:#B8340F}
+@media (prefers-color-scheme:dark){:root{--bg:#101214;--s1:#1A1D21;--s2:#2B3037;--t1:#F2F3F5;--t2:#A3A9B2;--on:#F2F3F5;--onT:#101214;--bad:#FF8A5C}}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--t1);font:16px/1.5 -apple-system,"PingFang SC",sans-serif;padding:20px 16px 48px;max-width:640px;margin:0 auto}
+section{background:var(--s1);border-radius:14px;padding:18px 16px 8px;margin-bottom:14px}
+h1{font-size:24px;line-height:1.3}
+p{color:var(--t2);font-size:14px;margin:2px 0 14px}
+.pick{position:relative;display:block;height:56px;line-height:56px;border-radius:10px;background:var(--on);color:var(--onT);font-size:18px;font-weight:600;text-align:center;overflow:hidden}
+.pick input{position:absolute;left:0;top:0;width:100%;height:100%;opacity:0;font-size:0}
+.pick:active{opacity:.6}
+ul{list-style:none;margin-top:10px}
+li{position:relative;display:flex;align-items:center;min-height:56px;border-top:1px solid var(--s2)}
+ul:first-of-type li:first-child{border:0}
+li div{flex:1;min-width:0;padding:8px 0}
+li b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+li small{color:var(--t2);font-size:13px}
+li.bad small{color:var(--bad)}
+li i{position:absolute;left:0;bottom:-1px;height:3px;background:var(--on)}
+li a,li button{flex:none;font:inherit;font-size:15px;color:var(--t2);background:none;border:0;text-decoration:none;height:56px;line-height:56px;padding:0 0 0 18px}
 </style>
 </head>
 <body>
-<div class="prog" id="prog"></div>
-
-<h1>上传喊话音效</h1>
-<div class="sub">文件直接存到车机 <b id="host">—</b>，不用数据线，也不用 U 盘。</div>
-
-<div class="drop" id="drop">
-  <div class="ico">↑</div>
-  <div class="t">选择 WAV 文件</div>
-  <div class="s">可以一次选多个 · 手机里的录音、下载的音效都行</div>
-  <input type="file" id="file" accept=".wav,audio/wav,audio/x-wav" multiple>
-</div>
-<div class="target">
-  <label for="slotSel">上传后</label>
-  <select id="slotSel">
-    <option value="-1" selected>仅入库（回到车机再手动绑定）</option>
-    <option value="auto">自动依次填入空格子</option>
-  </select>
-</div>
-<button class="btn" id="pick">从手机里选文件</button>
-
-<div class="sec">车机上已有的音效</div>
-<div id="list"><div class="empty">读取中…</div></div>
-
-<div class="tip">
-  在上方选「自动依次填入空格子」或指定某一格，<b>传完即自动绑好</b>，回到车机点格子就能车外播放；<br>
-  选「仅入库」则回到车机后手动绑定。支持 16-bit PCM 的 WAV，采样率不限（自动转成 8 kHz），单条上限 60 秒。
-</div>
-
-<div class="toast" id="toast"></div>
-
+<section>
+  <h1>音效</h1>
+  <p>几秒到一分钟的短音频。传完就出现在车机的「音效」里，点一下播到车外，也能设成锁车、倒车的提示音。</p>
+  <label class="pick">选音频文件<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up"></label>
+  <ul id="q_up"></ul><ul id="sounds"></ul>
+</section>
+<section>
+  <h1>歌曲</h1>
+  <p>整首歌，按原音质保存，出现在车机的「唱歌」里。音乐软件里下载的加密格式（ncm、mflac 等）放不了。</p>
+  <label class="pick">选歌曲文件<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up_song"></label>
+  <ul id="q_up_song"></ul><ul id="songs"></ul>
+</section>
 <script>
-const $ = s => document.querySelector(s);
-document.getElementById("host").textContent = location.host;
+'use strict';
+var MAX = {up: 40, up_song: 400}, queue = [], busy = null;
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 
-let tTimer;
-function toast(msg, bad) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.className = "toast show" + (bad ? " bad" : "");
-  clearTimeout(tTimer);
-  tTimer = setTimeout(() => t.className = "toast", 2600);
+function ask(method, url, body, done, moving) {
+  var x = new XMLHttpRequest();
+  x.open(method, url);
+  if (moving) x.upload.onprogress = function (e) { if (e.lengthComputable) moving(e.loaded / e.total); };
+  x.onload = function () {
+    var d;
+    try { d = JSON.parse(x.responseText); } catch (e) { d = {ok: false, error: x.responseText || '车机没有回应'}; }
+    done(d);
+  };
+  x.onerror = function () { done({ok: false, error: '连不上车机。看看手机还连着车机热点没有，车机上「手机传音频」那一页是不是还开着'}); };
+  x.send(body || null);
 }
 
-function fmtSize(n) {
-  if (n > 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + " MB";
-  return Math.round(n / 1024) + " KB";
+function list() {
+  ask('GET', '/api/list', null, function (d) {
+    if (!d.ok) return;
+    $('sounds').innerHTML = d.sounds.map(function (s) {
+      return '<li><div><b>' + esc(s.name) + '</b><small>' + s.sec + ' 秒</small></div><a href="/dl?id=' + encodeURIComponent(s.id) + '" download>存回手机</a><button data-del="/del?id=' + encodeURIComponent(s.id) + '" data-name="' + esc(s.name) + '">删除</button></li>';
+    }).join('');
+    $('songs').innerHTML = d.songs.map(function (s) {
+      return '<li><div><b>' + esc(s.name) + '</b><small>' + s.mb + ' MB</small></div><button data-del="/del_song?name=' + encodeURIComponent(s.name) + '" data-name="' + esc(s.name) + '">删除</button></li>';
+    }).join('');
+  });
 }
 
-let curSlots = [];
-function renderSlotOptions(items) {
-  const sel = $("#slotSel");
-  const keep = sel.value;
-  let html = '<option value="-1">仅入库（回到车机再手动绑定）</option>'
-           + '<option value="auto">自动依次填入空格子</option>';
-  const idToName = {};
-  items.forEach(it => { idToName[it.id] = it.name; });
-  for (let i = 0; i < 9; i++) {
-    const sid = curSlots[i];
-    const nm = sid && idToName[sid] ? (" · " + idToName[sid]) : " · 空";
-    html += `<option value="${i}">直接绑定到第 ${i + 1} 格${escapeHtml(nm)}</option>`;
+/* 一个一个传，前一个好了再传下一个 */
+function next() {
+  if (busy || !(busy = queue.shift())) return;
+  var li = busy.li, note = li.querySelector('small'), bar = li.querySelector('i');
+  function finish(d) {
+    bar.style.width = 0;
+    if (d.ok) li.remove(); else { li.className = 'bad'; note.textContent = d.error || '没传成功'; }
+    busy = null;
+    list();
+    next();
   }
-  sel.innerHTML = html;
-  sel.value = keep;
+  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB 了，长的请当歌曲传' : '超过 400 MB 了'}); return; }
+  ask('POST', '/' + busy.to + '?name=' + encodeURIComponent(busy.file.name), busy.file, finish, function (v) {
+    bar.style.width = v * 100 + '%';
+    note.textContent = v < 1 ? '正在传 ' + Math.floor(v * 100) + '%，先别锁屏' : '车机正在处理';
+  });
 }
 
-async function loadList() {
-  try {
-    const r = await fetch("/api/list", { cache: "no-store" });
-    const d = await r.json();
-    const items = d.items || [];
-    curSlots = d.slots || [];
-    renderSlotOptions(items);
-    if (!items.length) {
-      $("#list").innerHTML = '<div class="empty">还没有音效，先在上面选一个 WAV 上传</div>';
-      return;
-    }
-    $("#list").innerHTML = items.map(it => `
-      <div class="item" data-id="${it.id}">
-        <div class="nm">${escapeHtml(it.name)}
-          <div class="mt">${it.duration.toFixed(2)} 秒 · ${fmtSize(it.size)}</div>
-        </div>
-        <button class="del" data-del="${it.id}">×</button>
-      </div>`).join("");
-    $("#list").querySelectorAll("[data-del]").forEach(b => {
-      b.onclick = async () => {
-        if (!confirm("删除这条音效？车机上占着它的格子会一起变空。")) return;
-        b.disabled = true;
-        await fetch("/del?id=" + encodeURIComponent(b.dataset.del), { method: "POST" });
-        toast("已删除");
-        loadList();
-      };
-    });
-  } catch (e) {
-    $("#list").innerHTML = '<div class="empty">读取失败：' + e.message + "</div>";
-  }
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, c => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
-  }[c]));
-}
-
-async function uploadFiles(files) {
-  const arr = Array.from(files).filter(f => /\.wav$/i.test(f.name) || /wav/i.test(f.type));
-  if (!arr.length) { toast("只支持 WAV 文件", true); return; }
-  $("#pick").disabled = true;
-  const mode = $("#slotSel").value;
-  let nextSlot = -1;
-  if (mode === "auto") {
-    nextSlot = curSlots.findIndex(x => !x);
-    if (nextSlot < 0) nextSlot = 0;   // 九格全满时从第 1 格起覆盖
-  } else if (mode !== "-1") {
-    nextSlot = parseInt(mode, 10);
-  }
-  let ok = 0, fail = 0, bound = 0;
-  for (let i = 0; i < arr.length; i++) {
-    const f = arr[i];
-    $("#prog").style.width = Math.round(i / arr.length * 100) + "%";
-    try {
-      const buf = await f.arrayBuffer();
-      let url = "/up?name=" + encodeURIComponent(f.name);
-      if (nextSlot >= 0 && nextSlot < 9) url += "&slot=" + nextSlot;
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: buf
-      });
-      const d = await r.json();
-      if (d.ok) {
-        ok++;
-        if (d.slot >= 0) {
-          bound++;
-          curSlots[d.slot] = d.id;
-          if (mode === "auto") {
-            let k = -1;
-            for (let j = d.slot + 1; j < 9; j++) if (!curSlots[j]) { k = j; break; }
-            nextSlot = k;
-          } else {
-            nextSlot = d.slot + 1 < 9 ? d.slot + 1 : -1;
-          }
-        }
-      } else { fail++; toast(f.name + "：" + (d.error || "失败"), true); }
-    } catch (e) {
-      fail++;
-      toast(f.name + "：" + e.message, true);
-    }
-  }
-  $("#prog").style.width = "100%";
-  setTimeout(() => { $("#prog").style.width = "0"; }, 400);
-  $("#pick").disabled = false;
-  if (ok) toast("已上传 " + ok + " 条" + (bound ? " · 已绑定 " + bound + " 格" : "")
-                + (fail ? "，" + fail + " 条失败" : ""));
-  loadList();
-}
-
-/* 选择文件 */
-$("#pick").onclick = () => $("#file").click();
-$("#drop").onclick = e => { if (e.target.tagName !== "INPUT") $("#file").click(); };
-$("#file").onchange = e => { uploadFiles(e.target.files); e.target.value = ""; };
-
-/* 拖拽（手机浏览器一般用不到，桌面调试时方便） */
-["dragenter", "dragover"].forEach(ev => $("#drop").addEventListener(ev, e => {
-  e.preventDefault(); $("#drop").classList.add("hot");
-}));
-["dragleave", "drop"].forEach(ev => $("#drop").addEventListener(ev, e => {
-  e.preventDefault(); $("#drop").classList.remove("hot");
-}));
-$("#drop").addEventListener("drop", e => {
-  if (e.dataTransfer && e.dataTransfer.files) uploadFiles(e.dataTransfer.files);
+document.addEventListener('change', function (e) {
+  var to = e.target.dataset.to;
+  [].forEach.call(e.target.files, function (f) {
+    var li = document.createElement('li');
+    li.innerHTML = '<div><b>' + esc(f.name) + '</b><small>排队中</small></div><i style="width:0"></i>';
+    $('q_' + to).appendChild(li);
+    queue.push({file: f, to: to, li: li});
+  });
+  e.target.value = '';
+  next();
 });
-
-loadList();
+document.addEventListener('click', function (e) {
+  var url = e.target.dataset && e.target.dataset.del;
+  if (url && confirm('从车机里删掉「' + e.target.dataset.name + '」？')) ask('POST', url, null, function (d) { if (!d.ok) alert(d.error); list(); });
+});
+window.onbeforeunload = function () { return busy ? '还没传完' : undefined; };
+list();
 </script>
 </body>
 </html>

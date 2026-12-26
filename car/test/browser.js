@@ -1,0 +1,347 @@
+/*
+ * 用车机同版本的 Chromium 66 打开界面，像手指一样去点，并截图。
+ * 用法: node --experimental-websocket test/browser.js <chrome.exe> <输出目录> [只跑某几步,逗号分隔]
+ */
+const {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
+const [chrome, out, only] = process.argv.slice(2);
+const HTTP = 8100 + process.pid % 700, CDP = HTTP + 1000;
+const W = +process.env.W || 2736, HH = +process.env.H || 980;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ws, id = 0, fails = 0;
+const wait = {};
+function send(method, params) {
+  return new Promise((ok, no) => { wait[++id] = [ok, no]; ws.send(JSON.stringify({id, method, params: params || {}})); });
+}
+async function js(code) {
+  const r = await send('Runtime.evaluate', {expression: code, awaitPromise: true, returnByValue: true});
+  if (r.exceptionDetails) throw new Error(code.slice(0, 80) + ' → ' + JSON.stringify(r.exceptionDetails.exception || r.exceptionDetails).slice(0, 400));
+  return r.result.value;
+}
+const touch = (type, x, y) => send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x, y}]});
+async function at(sel, n) {
+  const p = await js(`(function(){var e=document.querySelectorAll(${JSON.stringify(sel)})[${n || 0}];if(!e)return null;e.scrollIntoView({block:'nearest'});var r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+  if (!p) throw new Error('页面上没有 ' + sel);
+  return p;
+}
+async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(160); }
+async function shot(name) {
+  const r = await send('Page.captureScreenshot', {format: 'png'});
+  fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(r.data, 'base64'));
+}
+function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
+const doing = d => `[data-do="${d}"]`;
+
+const STEPS = {
+  async talk() {
+    await shot('talk-idle');
+    let [x, y] = await at('#stage');
+    await touch('touchStart', x, y);
+    await sleep(450);
+    check(await js('__mock.d.talk.on && __mock.d.talk.kind') === 'hold', '按下去立刻开始喊话');
+    await shot('talk-wait');
+    await sleep(3200);
+    check(await js(`document.querySelector('#stage').dataset.s`) === 'air', '接通后整块变橙色');
+    await shot('talk-air');
+    await touch('touchMove', x + 300, y + 100);
+    await sleep(100);
+    check(await js('__mock.d.talk.on'), '手指滑动不会中断');
+    await touch('touchEnd');
+    await sleep(250);
+    check(!await js('__mock.d.talk.on') && await js(`document.querySelector('#stage').dataset.s`) === 'idle', '松手就停');
+    await tap('#stage');
+    await sleep(300);
+    check(await js('__mock.d.talk.on && __mock.d.talk.kind') === 'latch', '点一下 = 一直开着');
+    await tap('#stage');
+    check(!await js('__mock.d.talk.on'), '再点一下关');
+    await tap('.lvl');
+    check(await js('__mock.d.vol.talk') === 5, '点音量条中间 = 5');
+    [x, y] = await at('.lvl');
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', x + i * 25, y + i * 6);
+    await touch('touchEnd');
+    await sleep(100);
+    check(await js('__mock.d.vol.talk') === 9, '拖动音量条跟手');
+    await tap(doing('fx:2'));
+    check(await js('__mock.d.fx') === 2, '换声音效果');
+    await js('__mock.api.volume({talk:8});__mock.api.fx({mode:0});refresh()');
+  },
+  async rec() {
+    await tap(doing('mode:rec'));
+    await shot('rec-idle');
+    const [x, y] = await at('#stage');
+    await touch('touchStart', x, y);
+    await sleep(3300);
+    check(await js(`document.querySelector('#stage').dataset.s`) === 'rec' && !await js('__mock.d.talk.on'), '录音时不往车外送');
+    await shot('rec-on');
+    await touch('touchEnd');
+    await sleep(600);
+    check(await js(`document.querySelector('#stage').dataset.s`) === 'ready', '松手后进入试听');
+    await shot('rec-ready');
+    await tap(doing('recListen'));
+    await sleep(900);
+    check(await js('!!__mock.d.rec.preview'), '在车里听一遍');
+    await shot('rec-listen');
+    await tap(doing('recSend'));
+    await sleep(1500);
+    check(await js(`document.querySelector('#stage').dataset.s`) === 'take', '播给车外');
+    await shot('rec-send');
+    await sleep(3000);
+    await tap(doing('recSave'));
+    await sleep(200);
+    check(await js('S.sounds.length') === 11, '存成音效');
+    await tap(doing('recRedo'));
+    await js(`__mock.api['sound/delete']({id:'s10'});__mock.api.shout_mode({mode:'live'});refresh()`);
+  },
+  async sound() {
+    await tap('[data-tab=sound]');
+    await shot('sound');
+    await tap('.tile', 3);
+    await sleep(1500);
+    check(await js('__mock.d.now && __mock.d.now.id') === 's3' && await js(`document.querySelectorAll('.tile.play').length`) === 1, '点一下就播');
+    await shot('sound-play');
+    await tap('.tile', 3);
+    check(!await js('__mock.d.now'), '再点一下停');
+    await tap(doing('loop:1'));
+    await tap('.tile', 1);
+    await sleep(600);
+    check(await js('__mock.d.now.loop'), '循环播放');
+    await tap('#stop');
+    check(!await js('__mock.d.now'), '左下角停止');
+    await tap(doing('loop:0'));
+    await tap(doing('manage'));
+    await tap('.tile', 0);
+    await js(`document.querySelector('#newName').value='叮咚'`);
+    await shot('sound-edit');
+    await tap(doing('rename:s0'));
+    check(await js('S.sounds[0].name') === '叮咚', '改名');
+    await tap('.tile', 9);
+    await tap(doing('del:s9'));
+    check(await js('S.sounds.length') === 10, '删除要点两下，第一下不删');
+    await tap(doing('del:s9'));
+    await sleep(100);
+    check(await js('S.sounds.length') === 9, '第二下才删');
+    await tap(doing('manage'));
+    await tap(doing('tts'));
+    await js(`document.querySelector('#ttsText').value='请让一让，谢谢'`);
+    await shot('sheet-tts');
+    await tap(doing('ttsGo:play'));
+    await sleep(700);
+    check(await js('__mock.d.now && __mock.d.now.id') === 'tts', '打字播报');
+    await js('goBack()');
+    await tap('#stop');
+    await tap(doing('files'));
+    await sleep(500);
+    await shot('sheet-files');
+    await js('goBack()');
+    await js('__mock.d.store=false;refresh()');
+    await sleep(100);
+    await tap(doing('files'));
+    await sleep(100);
+    check((await js(`document.querySelector('#sheet').textContent`)).includes('还没允许'), '没有存储权限时说清楚，不说成“没找到文件”');
+    await shot('sheet-files-perm');
+    await tap(doing('perm'));
+    await js('refresh()');
+    await sleep(400);
+    check(await js(`!!document.querySelector('#sheet [data-do^=import]')`), '允许以后文件自己列出来');
+    await js('goBack()');
+    await tap(doing('phone'));
+    await sleep(300);
+    await shot('sheet-phone');
+    await tap('.x');
+    await sleep(200);
+    check(!await js('__mock.d.up.on'), '关掉弹层就关掉传输服务');
+  },
+  async song() {
+    await tap('[data-tab=song]');
+    await sleep(300);
+    await shot('song-idle');
+    await js('__mock.d.store=false;refresh()');
+    await sleep(200);
+    await shot('song-perm');
+    await tap(doing('perm'));
+    await js('refresh()');
+    await sleep(200);
+    check(!await js(`document.querySelector('.songs .perm')`), '允许以后歌单里的提示消失');
+    await tap('.songs .item', 1);
+    await sleep(1600);
+    check(await js('__mock.d.music.playing'), '点歌就放');
+    await tap('#mic');
+    await sleep(3000);
+    check(await js('__mock.d.talk.on && __mock.d.talk.kind') === 'sing' && await js('__mock.d.music.playing'), '歌放着的同时开麦');
+    await shot('song-sing');
+    await tap('#mic');
+    const [x, y] = await at('.bar');
+    await touch('touchStart', x, y);
+    await touch('touchMove', x + 200, y);
+    await touch('touchEnd');
+    await sleep(100);
+    check(Math.abs(await js('__mock.d.music.pos') / 218000 - 0.5) > 0.05, '拖动进度');
+    await tap(doing('align'));
+    await tap(doing('alignBy:20'));
+    await sleep(100);
+    check(await js('__mock.d.music.align') === 20, '人声对齐微调');
+    await shot('sheet-align');
+    await js('goBack()');
+    await tap('#stop');
+    await sleep(200);
+    check(!await js('__mock.d.music.playing'), '左下角停止也停歌');
+  },
+  async scene() {
+    await tap('[data-tab=scene]');
+    await sleep(300);
+    await shot('scene-lock');
+    await tap(doing('scene:reverse'));
+    await shot('scene-reverse');
+    await tap(doing('sceneSound:chime:b04.pcm'));
+    await sleep(100);
+    check(await js('__mock.scene.list[2].sound') === 'chime:b04.pcm' && await js('__mock.d.cabin') === 'chime:b04.pcm', '选声音：选中并在车里放一遍');
+    await tap(doing('sceneOn.drive:1'));
+    check(await js('__mock.scene.list[3].on'), '开关场景');
+    await tap(doing('sceneTest:drive'));
+    await sleep(700);
+    check(await js('__mock.d.now && __mock.d.now.kind') === 'scene', '车外试一下');
+    await tap('#stop');
+    await tap(doing('scene:lock'));
+    await tap(doing('learn'));
+    await shot('sheet-learn');
+    await tap(doing('learnOp:start'));
+    await sleep(1200);
+    await shot('sheet-learn-run');
+    await tap(doing('learnOp:finish'));
+    await sleep(100);
+    await shot('sheet-learn-done');
+    await tap(doing('learnUse:0'));
+    await sleep(100);
+    check(await js('__mock.scene.learned'), '识别锁车信号');
+  },
+  async setup() {
+    await tap('[data-tab=setup]');
+    await sleep(300);
+    await shot('setup-ball');
+    await tap(doing('set.ball_sz:l'));
+    await sleep(100);
+    check(await js('__mock.d.set.ball_sz') === 'l', '悬浮球大小');
+    await tap(doing('set.autostart:0'));
+    check(await js('__mock.d.set.autostart') === false, '开关写回');
+    await tap(doing('dbl'));
+    await tap(doing('setDbl:s2'));
+    check(await js('__mock.d.set.ball_dbl') === 's2', '双击音效');
+    for (const p of ['look', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
+    await tap(doing('page:horn'));
+    await tap(doing('link'));
+    await tap(doing('linkProbe'));
+    await sleep(500);
+    await shot('sheet-link');
+    await js('goBack()');
+    await tap(doing('mode:1'));
+    await sleep(200);
+    check(await js('__mock.d.sandbox'), '演练模式');
+    await tap('[data-tab=talk]');
+    await tap('#stage');
+    await sleep(1500);
+    await shot('talk-dry');
+    await tap('#stage');
+    await js(`__mock.d.sandbox=false;refresh()`);
+  },
+  async light() {
+    await js(`__mock.d.theme='light';refresh()`);
+    await tap('[data-tab=talk]');
+    await sleep(200);
+    await shot('light-talk');
+    await tap('[data-tab=sound]');
+    await tap('.tile', 7);
+    await sleep(1500);
+    await shot('light-sound');
+    await tap('[data-tab=song]');
+    await sleep(200);
+    await shot('light-song');
+    await tap('[data-tab=scene]');
+    await sleep(200);
+    await shot('light-scene');
+    await tap('[data-tab=setup]');
+    await sleep(200);
+    await shot('light-setup');
+  },
+  /* 手机扫码打开的网页 */
+  async phone() {
+    await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
+    await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/phone'});
+    await sleep(500);
+    const pick = async (sel, names) => {
+      const files = names.map(n => { const f = path.join(tmp, n); fs.writeFileSync(f, Buffer.alloc(300000)); return f; });
+      const {root} = await send('DOM.getDocument'), {nodeId} = await send('DOM.querySelector', {nodeId: root.nodeId, selector: sel});
+      await send('DOM.setFileInputFiles', {files, nodeId});
+      await js(`document.querySelector(${JSON.stringify(sel)}).dispatchEvent(new Event('change',{bubbles:true}))`);
+    };
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-up-'));
+    await pick('[data-to=up]', ['欢迎光临.mp3', '露营 & 开饭.wav']);
+    await sleep(250);
+    await shot('phone-up');
+    await sleep(1200);
+    check(await js(`[].map.call(document.querySelectorAll('#sounds b'),function(b){return b.textContent}).join('|')`) === '叮咚礼貌提醒|谢谢礼让|欢迎光临|露营 & 开饭' && await js(`document.querySelectorAll('#q_up li').length`) === 0, '一次选两个音效，依次传完');
+    await pick('[data-to=up_song]', ['公路向西.flac', '下载的歌.ncm']);
+    await sleep(1500);
+    check(await js(`document.querySelectorAll('#songs li').length`) === 2 && /放不了/.test(await js(`document.querySelector('#q_up_song').textContent`)), '歌曲传进去；放不了的格式说明原因');
+    await js(`window.confirm=function(){return true};document.querySelector('#sounds [data-del]').click()`);
+    await sleep(200);
+    check(await js(`document.querySelectorAll('#sounds li').length`) === 3, '删除');
+    await shot('phone');
+    fs.rmSync(tmp, {recursive: true});
+  },
+  /* 每个能点的东西量一遍：短边不小于 88 像素，字不小于 26 像素 */
+  async size() {
+    const seen = {};
+    for (const t of ['talk', 'sound', 'song', 'scene', 'setup']) {
+      await tap(`[data-tab=${t}]`);
+      await sleep(250);
+      const r = await js(`(function(){var u=parseFloat(document.documentElement.style.fontSize)/100,o=[];
+        document.querySelectorAll('button,.lvl,.bar,[data-do]').forEach(function(e){if(e.classList.contains('sw'))return;var b=e.getBoundingClientRect();if(b.width&&Math.min(b.width,b.height)/u<87.5)o.push(['小',e.textContent.slice(0,12)||e.className,Math.round(b.width/u),Math.round(b.height/u)])});
+        document.querySelectorAll('body *').forEach(function(e){if(!e.childNodes.length||![].some.call(e.childNodes,function(n){return n.nodeType===3&&n.data.trim()}))return;if(!e.getBoundingClientRect().width)return;var f=parseFloat(getComputedStyle(e).fontSize)/u;if(f<25.9)o.push(['字',e.textContent.slice(0,12),f])});
+        document.querySelectorAll('.btn,.seg button,.opts button,h1,.lvl span,#rail button').forEach(function(e){if(e.scrollWidth>e.clientWidth+1&&e.clientWidth)o.push(['溢出',e.textContent.slice(0,14),e.scrollWidth,e.clientWidth])});
+        document.querySelectorAll('button,.lvl,[data-do],h1').forEach(function(e){var b=e.getBoundingClientRect(),p=e.parentElement;if(!b.width)return;while(p&&!/auto|scroll/.test(getComputedStyle(p).overflowY))p=p.parentElement;if(!p&&(b.bottom>innerHeight+1||b.right>innerWidth+1||b.top<-1||b.left<-1))o.push(['出屏',e.textContent.slice(0,12),Math.round(b.right/u),Math.round(b.bottom/u)])});
+        if(document.documentElement.scrollWidth>innerWidth)o.push(['页面横向溢出']);return o})()`);
+      if (r.length) seen[t] = r;
+    }
+    check(!Object.keys(seen).length, '所有按钮够大、文字够大、没有挤出去的字 ' + (Object.keys(seen).length ? JSON.stringify(seen) : ''));
+  }
+};
+
+(async () => {
+  fs.mkdirSync(out, {recursive: true});
+  const srv = spawn(process.execPath, [path.join(__dirname, 'preview_server.js'), HTTP], {stdio: 'ignore'});
+  const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-chrome-'));
+  const cr = spawn(chrome, ['--headless', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof, '--window-size=' + W + ',' + HH, 'about:blank'], {stdio: 'ignore'});
+  const errors = [];
+  try {
+    let page;
+    for (let i = 0; i < 80 && !page; i++) {
+      await sleep(150);
+      try { page = (await (await fetch('http://127.0.0.1:' + CDP + '/json')).json()).find(x => x.type === 'page'); } catch (e) { }
+    }
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise(r => { ws.onopen = r; });
+    ws.onmessage = m => {
+      const d = JSON.parse(m.data);
+      if (d.id) { const [ok, no] = wait[d.id]; delete wait[d.id]; d.error ? no(new Error(JSON.stringify(d.error))) : ok(d.result); }
+      else if (d.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(d.params.exceptionDetails).slice(0, 500));
+      else if (d.method === 'Runtime.consoleAPICalled') errors.push(d.params.args.map(a => a.value).join(' ').slice(0, 500));
+    };
+    await send('Runtime.enable');
+    await send('Page.enable');
+    await send('Emulation.setDeviceMetricsOverride', {width: W, height: HH, deviceScaleFactor: 1, mobile: false});
+    await send('Emulation.setTouchEmulationEnabled', {enabled: true});
+    await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/' + (process.env.Q || '')});
+    await sleep(1500);
+    await js('document.fonts.ready.then(function(){return 1})');
+    for (const k of only ? only.split(',') : Object.keys(STEPS)) {
+      console.log('== ' + k);
+      try { await STEPS[k](); } catch (e) { check(false, e.message); }
+    }
+    check(!errors.length, '页面没有报错 ' + errors.slice(0, 3).join('\n'));
+  } finally {
+    cr.kill();
+    srv.kill();
+  }
+  console.log(fails ? fails + ' 项失败' : '全部通过');
+  process.exit(fails ? 1 : 0);
+})();

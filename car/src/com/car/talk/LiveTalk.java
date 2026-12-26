@@ -73,112 +73,177 @@ public class LiveTalk {
     public static final int MODE_LIVE_HEX = 1;
     public static final int MODE_LIVE_ESCAPE = 2;
 
-    // ===== 连接预热池 =====
-    // 实车量到：一次会话建立两条 telnet 连接要 2.7 秒，而用户在按下后 0.6 秒就松手，
-    // 结果一片都没推出去。所以连接要跨会话复用——开机（或界面加载）时就建好挂着，
-    // 用户按下直接拿来用，只花一次 echo 探测（约 100ms）。
+    // ===== 连接池 =====
+    // 实车量到：建一条 telnet 连接要 1.4~2.7 秒，而喊话要三条（1 上传 + 2 播放轮流）。
+    // 所以连接跨会话复用：后台一直备着，按下去只花一次探活。
+    // 车外能同时登录的数量有限（QNX 默认 8 个终端，别的软件也要用），所以这里总共只开三条：
+    // 借出去还没还的，不再补建。
     private static final Object POOL = new Object();
-    private static QnxClient poolUp, poolPl, poolPl2;
-    private static long poolUpAt = 0, poolPlAt = 0, poolPl2At = 0;
+    private static final QnxClient[] pool = new QnxClient[3];
+    private static final QnxClient[] lent = new QnxClient[3];
+    /** 上次确认能用的时刻；刚确认过的不再探活 */
+    private static final long[] okAt = new long[3];
+    private static final long FRESH_MS = 3000;
     private static Thread warmThread;
+    /** 这一条在这个时刻之前不再去连：刚失败过，别让用户按一次等一轮 */
+    private static final long[] waitUntil = new long[3];
+    private static IOException failed = new IOException("连不上车外系统");
 
-    /** 界面加载后调用：后台先把三条 telnet 连接建好（1 上传 + 2 播放） */
-    public static void warmup() {
+    /** 通道地址或认证变更时清空，下次使用自动连到新地址 */
+    public static void invalidatePool() {
+        for (int i = 0; i < 3; i++) {
+            QnxClient c;
+            synchronized (POOL) { c = pool[i]; pool[i] = null; }
+            if (c != null) c.close();
+        }
+        synchronized (POOL) { java.util.Arrays.fill(waitUntil, 0); }
+    }
+
+    /**
+     * 三条一起探活，断了的一起重连：并行只要一条的时间，一条条来要三倍。
+     * 后台待命时定时调用（TalkHost.standby），要用三条连接的地方开头也调用；take() 会等它做完。
+     */
+    static void warmup() {
         synchronized (POOL) {
             if (warmThread != null && warmThread.isAlive()) return;
-            if (poolUp != null && poolPl != null && poolPl2 != null) return;
+            long now = System.currentTimeMillis();
+            boolean good = true;
+            for (int i = 0; i < 3; i++) good &= pool[i] == null ? !missing(i) : now - okAt[i] < FRESH_MS;
+            if (good) return;
+            final QnxClient[] old = pool.clone();
+            java.util.Arrays.fill(pool, null);
             warmThread = new Thread(new Runnable() {
-                @Override public void run() { warmRun(); }
+                @Override public void run() {
+                    long t0 = System.currentTimeMillis();
+                    final int[] made = new int[1];
+                    Thread[] ts = new Thread[3];
+                    for (int i = 0; i < 3; i++) {
+                        final int k = i;
+                        ts[i] = new Thread(new Runnable() {
+                            @Override public void run() { if (check(old[k], k)) synchronized (made) { made[0]++; } }
+                        }, "cartalk-warm-" + i);
+                        ts[i].start();
+                    }
+                    for (Thread t : ts) joinQuiet(t, 9000);
+                    if (made[0] > 0) Log.w(TAG, "备好 " + made[0] + " 条新连接，用时 " + (System.currentTimeMillis() - t0) + "ms");
+                }
             }, "cartalk-warmup");
             warmThread.start();
         }
     }
 
-    /**
-     * 三条连接并行建立。串行建要 4 秒，并行只要 1.4 秒；
-     * 连接在锁外建、只在赋值时持锁，避免和 take() 互相阻塞。
-     */
-    private static void warmRun() {
-        long t0 = System.currentTimeMillis();
-        boolean[] need = new boolean[3];
-        synchronized (POOL) {
-            need[0] = poolUp == null;
-            need[1] = poolPl == null;
-            need[2] = poolPl2 == null;
+    /** 这个位置的连接正借出去用着。持有 POOL 锁时调用 */
+    private static boolean out(int kind) { return lent[kind] != null && lent[kind].isOpen(); }
+
+    /** 这个位置要不要现在去连一条。持有 POOL 锁时调用 */
+    private static boolean missing(int kind) { return !out(kind) && System.currentTimeMillis() >= waitUntil[kind]; }
+
+    /** 这一条还活着就放回去，否则重连。返回是不是新连的 */
+    private static boolean check(QnxClient c, int kind) {
+        if (c != null && ping(c)) { put(c, kind, true); return false; }
+        if (c != null) c.close();
+        synchronized (POOL) { if (!missing(kind)) return false; }
+        QnxClient n = new QnxClient();
+        try {
+            n.connect();
+            n.drainInput();
+            put(n, kind, true);
+            return true;
+        } catch (IOException e) {
+            synchronized (POOL) {
+                failed = e;
+                /* 地址通却登不进去，多半是车外同时登录的数量满了，过一会儿再来 */
+                waitUntil[kind] = System.currentTimeMillis() + (n.reached() ? 60000 : 3000);
+                POOL.notifyAll();
+            }
+            return false;
         }
-        final Object lock = new Object();
-        final QnxClient[] got = new QnxClient[3];
-        Thread[] ts = new Thread[3];
-        for (int i = 0; i < 3; i++) {
-            if (!need[i]) continue;
-            final int idx = i;
-            ts[i] = new Thread(new Runnable() {
-                @Override public void run() {
-                    try {
-                        QnxClient c = new QnxClient();
-                        c.connect();
-                        c.drainInput();
-                        synchronized (lock) { got[idx] = c; }
-                    } catch (Exception e) {
-                        Log.w(TAG, "预热连接[" + idx + "]失败: " + e.getMessage());
-                    }
-                }
-            }, "cartalk-warm-" + i);
-            ts[i].start();
-        }
-        for (int i = 0; i < 3; i++) {
-            if (ts[i] == null) continue;
-            try { ts[i].join(9000); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        }
-        synchronized (POOL) {
-            long now = System.currentTimeMillis();
-            if (got[0] != null && poolUp == null) { poolUp = got[0]; poolUpAt = now; got[0] = null; }
-            if (got[1] != null && poolPl == null) { poolPl = got[1]; poolPlAt = now; got[1] = null; }
-            if (got[2] != null && poolPl2 == null) { poolPl2 = got[2]; poolPl2At = now; got[2] = null; }
-        }
-        for (int i = 0; i < 3; i++) if (got[i] != null) got[i].close();
-        Log.w(TAG, "通道预热完成 上传=" + (poolUp != null) + " 播放A=" + (poolPl != null)
-                + " 播放B=" + (poolPl2 != null) + " 耗时=" + (System.currentTimeMillis() - t0) + "ms");
     }
 
-    /** 取一条连接：kind 0=上传 1=播放A 2=播放B。池里的连接只按探活结果决定去留，能回就一直复用 */
-    private static QnxClient take(int kind) throws IOException {
-        for (int round = 0; round < 2; round++) {
-            QnxClient c = null;
-            Thread w;
-            synchronized (POOL) {
-                if (kind == 0)      { c = poolUp;  poolUp = null;  }
-                else if (kind == 1) { c = poolPl;  poolPl = null;  }
-                else                { c = poolPl2; poolPl2 = null; }
-                w = warmThread;
+    /** 取一条连接：kind 0=上传 1=播放A 2=播放B。开不出新的就拿别的位置上备着的顶 */
+    static QnxClient take(int kind) throws IOException {
+        QnxClient c = pick(kind);
+        synchronized (POOL) { lent[kind] = c; }
+        return c;
+    }
+
+    private static QnxClient pick(int kind) throws IOException {
+        QnxClient c;
+        boolean fresh, tryNew;
+        IOException why;
+        synchronized (POOL) {
+            long t0 = System.currentTimeMillis();
+            while (pool[kind] == null) {
+                long waited = System.currentTimeMillis() - t0;
+                if (out(kind)) {
+                    /* 松手马上又按：上一段正在收尾，连接这就还回来，喇叭也要等它放完才空得出来。
+                       等了 3 秒还没还就不指望了，重新开三条 */
+                    if (waited > 3000) { java.util.Arrays.fill(lent, null); warmup(); }
+                } else if (warmThread == null || !warmThread.isAlive() || !missing(kind) || waited > 12500) {
+                    break;
+                }
+                /* 预热正在跑：等自己这一条好了就走，别自己也去握手 */
+                try { POOL.wait(50); }
+                catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
             }
-            if (c != null) {
-                // 只认探活结果：还活着就用，不回就丢弃重建
-                if (ping(c)) return c;
-                c.close();
-                break;
-            }
-            // 池还空、预热正在跑：等它建完再用，别自己也去握手（否则一次按下建四条）
-            if (w == null || !w.isAlive()) break;
-            try { w.join(4500); }
-            catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+            c = pool[kind];
+            pool[kind] = null;
+            if (c != null) lent[kind] = c;
+            fresh = System.currentTimeMillis() - okAt[kind] < FRESH_MS;
+            tryNew = System.currentTimeMillis() >= waitUntil[kind];
+            why = failed;
         }
-        QnxClient n = new QnxClient();
-        n.connect();
-        n.drainInput();
-        return n;
+        if (c != null) {
+            if (fresh || ping(c)) return c;
+            c.close();
+        }
+        if (tryNew) {
+            QnxClient n = new QnxClient();
+            try {
+                n.connect();
+                n.drainInput();
+                return n;
+            } catch (IOException e) { why = e; }
+        }
+        QnxClient s = spare();
+        if (s == null) throw why;
+        return s;
+    }
+
+    /** 车外同时登录的数量有限，实在开不出新的就从备着的里面拿一条；没有返回 null */
+    static QnxClient spare() {
+        long end = System.currentTimeMillis() + 2500;
+        while (true) {
+            QnxClient c = null;
+            synchronized (POOL) {
+                for (int k = 2; k >= 0 && c == null; k--) { c = pool[k]; pool[k] = null; }
+                if (c == null) {
+                    /* 预热线程可能正拿着它们探活，等它放回来 */
+                    if (warmThread == null || !warmThread.isAlive() || System.currentTimeMillis() > end) return null;
+                    try { POOL.wait(50); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); return null; }
+                    continue;
+                }
+            }
+            if (ping(c)) return c;
+            c.close();
+        }
     }
 
     /** 还回池里，下次按下就不用再握手。状态脏的连接由调用方直接 close，不走这里 */
-    private static void giveBack(QnxClient c, int kind) {
-        if (c == null) return;
+    static void giveBack(QnxClient c, int kind) { if (c != null) put(c, kind, false); }
+
+    private static void put(QnxClient c, int kind, boolean verified) {
         synchronized (POOL) {
-            long now = System.currentTimeMillis();
-            if (kind == 0)      { poolUp = c;  poolUpAt = now;  }
-            else if (kind == 1) { poolPl = c;  poolPlAt = now;  }
-            else                { poolPl2 = c; poolPl2At = now; }
+            if (lent[kind] == c) lent[kind] = null;
+            if (pool[kind] == null && c.current()) {
+                pool[kind] = c;
+                okAt[kind] = verified ? System.currentTimeMillis() : 0;
+                POOL.notifyAll();
+                return;
+            }
         }
+        c.close();                    // 已经有一条备着了，或者通道地址改过
     }
 
     /** 探活：标记拆成 CTW""ARM，命令行回显里不会出现完整串，只认真实输出。
@@ -243,6 +308,7 @@ public class LiveTalk {
         startMs = System.currentTimeMillis();
         long t0 = startMs;
 
+        warmup();
         up = take(0);
         long tUp = System.currentTimeMillis() - t0;
         if (up == null) throw new IOException("上传连接不可用");
@@ -312,7 +378,8 @@ public class LiveTalk {
      */
     public void push(byte[] pcm, int rate) throws IOException {
         byte[] wav = WavUtil.pcmToWav(pcm, rate);
-        final int n = ++seq;
+        /* 编号只用到 99：三位数会让上传命令超过终端一行的上限。放过的片会随手删掉，不会撞名 */
+        final int n = seq++ % 99 + 1;
         long t0 = System.currentTimeMillis();
         try {
             uploadChunk(wav, n);
@@ -363,10 +430,11 @@ public class LiveTalk {
     /** 数据流结束标记：awk 见到这一行就退出，不需要精确字节数 */
     public static final String HEXEND = QnxClient.HEX_END;
 
-    /** 播放命令：播完即删该分片，再输出完成标记。必须带 QnxClient.WAVE_ARGS 的 -f 768 */
+    /** 播放命令：播完即删该分片，再输出完成标记。默认带 QnxClient.WAVE_ARGS 的 -f 768，支持车型自定义 */
     public static String buildPlayCommand(int n) {
-        String f = DIR + "live_" + n + ".wav";
-        return "/bin/wave " + QnxClient.WAVE_ARGS + " " + f + "; rm -f " + f
+        String f = ChannelConfig.shareDir() + "live_" + n + ".wav";
+        String args = ChannelConfig.isDefaultAudio() ? QnxClient.WAVE_ARGS : ChannelConfig.waveArgs();
+        return "/bin/wave " + args + " " + f + "; rm -f " + f
                 + "; echo CT\"\"PLAY_\"\"" + n;
     }
 
@@ -377,8 +445,9 @@ public class LiveTalk {
      * 但 NFS 上依赖 unlink 后继续读不划算，统一在收尾时清。
      */
     public static String buildPlayCommandBg(int n) {
-        String f = DIR + "live_" + n + ".wav";
-        return "/bin/wave " + QnxClient.WAVE_ARGS + " " + f
+        String f = ChannelConfig.shareDir() + "live_" + n + ".wav";
+        String args = ChannelConfig.isDefaultAudio() ? QnxClient.WAVE_ARGS : ChannelConfig.waveArgs();
+        return "/bin/wave " + args + " " + f
                 + " > /dev/null 2>&1 & echo CT\"\"PLAY_\"\"" + n;
     }
 
@@ -406,7 +475,7 @@ public class LiveTalk {
     /** 一条 shell 命令串起 stty/dd/awk/完成标记，App 写完数据只等这一个标记 */
     private void uploadChunk(byte[] wav, int n) throws IOException {
         long t0 = System.currentTimeMillis();
-        String remote = DIR + "live_" + n + ".wav";
+        String remote = ChannelConfig.shareDir() + "live_" + n + ".wav";
         boolean esc = mode == MODE_LIVE_ESCAPE;
         byte[] payload = esc ? escape(wav) : QnxClient.toHex(wav);
         String setup = buildSetup(esc ? wav.length : payload.length, remote, n, esc);
@@ -433,7 +502,8 @@ public class LiveTalk {
         }
         long t2 = System.currentTimeMillis();
 
-        if (!up.waitFor(mark, Math.max(5000, payload.length / 4))) {
+        /* 正常几百毫秒就好；等到 3 秒还没好就是连接卡住了，早点重连少丢几句 */
+        if (!up.waitFor(mark, Math.max(3000, payload.length / 10))) {
             dirty = true;
             throw new IOException("分片上传/还原超时 (mark=" + mark + ")");
         }
@@ -531,6 +601,8 @@ public class LiveTalk {
         nextLaunchAt = 0;
         lastLaunchAt = 0;          // 连接重建后重新起算，别拿旧时刻继续等
         lastDurMs = 0;
+        if (pl != null) pl.close();
+        if (pl2 != null) pl2.close();
         QnxClient a = new QnxClient();
         a.connect();
         a.drainInput();
@@ -573,8 +645,9 @@ public class LiveTalk {
         }
         try {
             if (up != null && !dirty) {
+                String d = ChannelConfig.shareDir();
                 up.resetInput();
-                up.sendLine("rm -f " + DIR + "live_*.wav " + DIR + "live.hex; echo CT\"\"IDLE");
+                up.sendLine("rm -f " + d + "live_*.wav " + d + "live.hex; echo CT\"\"IDLE");
                 sleep(120);                      // 让 shell 先吃掉这条命令再复用
                 if (!up.waitFor(OK_IDLE, 600)) dirty = true;
                 up.resetInput();

@@ -1,0 +1,97 @@
+[
+ {
+  "name": "完成锁车音",
+  "file": "b19.pcm",
+  "dur": 2.45
+ },
+ {
+  "name": "呱",
+  "file": "b01.pcm",
+  "dur": 0.24
+ },
+ {
+  "name": "狗叫",
+  "file": "b02.pcm",
+  "dur": 0.72
+ },
+ {
+  "name": "哈啰单车锁车",
+  "file": "b03.pcm",
+  "dur": 2.89
+ },
+ {
+  "name": "倒车请注意",
+  "file": "b04.pcm",
+  "dur": 2.53
+ },
+ {
+  "name": "智能语音电动车",
+  "file": "b05.pcm",
+  "dur": 3.32
+ },
+ {
+  "name": "小飞棍来喽",
+  "file": "b06.pcm",
+  "dur": 1.16
+ },
+ {
+  "name": "我要验牌",
+  "file": "b07.pcm",
+  "dur": 1.14
+ },
+ {
+  "name": "你干嘛",
+  "file": "b08.pcm",
+  "dur": 3.42
+ },
+ {
+  "name": "曼波",
+  "file": "b09.pcm",
+  "dur": 0.68
+ },
+ {
+  "name": "雷军 Are-U-OK",
+  "file": "b10.pcm",
+  "dur": 1.9
+ },
+ {
+  "name": "风驰天下大运摩托",
+  "file": "b11.pcm",
+  "dur": 2.22
+ },
+ {
+  "name": "长城炮",
+  "file": "b12.pcm",
+  "dur": 7.11
+ },
+ {
+  "name": "友商是xx",
+  "file": "b13.pcm",
+  "dur": 2.09
+ },
+ {
+  "name": "支付宝到账500万",
+  "file": "b14.pcm",
+  "dur": 3.92
+ },
+ {
+  "name": "斗地主赢了",
+  "file": "b15.pcm",
+  "dur": 4.1
+ },
+ {
+  "name": "反转进行曲",
+  "file": "b16.pcm",
+  "dur": 5.02
+ },
+ {
+  "name": "GTA",
+  "file": "b17.pcm",
+  "dur": 4.99
+ },
+ {
+  "name": "蜡笔小新·车门锁了",
+  "file": "b18.pcm",
+  "dur": 4.6
+ }
+]

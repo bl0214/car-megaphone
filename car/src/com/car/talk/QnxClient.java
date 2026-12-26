@@ -18,9 +18,9 @@ import java.nio.charset.StandardCharsets;
  *     换车型后地址/用户名/密码可在界面「车外通道」里探测并保存。
  *  2. telnet 握手：对服务端 DO 回 WONT、WILL 回 DONT（全部拒绝选项），
  *     daemon 即给出 login: 提示（此前回 WILL/SB 会卡死）
- *  3. 传输二进制：先 stty raw，再 dd bs=1 count=N 精确接收；
- *     WAV 数据中的 0xFF 必须转义为 0xFF 0xFF（标准 telnet IAC 转义）
- *  4. 播放：wave -a0:4 -p100 <path>
+ *  3. 传声音：终端切到 raw，把 WAV 变成十六进制文字发过去，那边用 awk 还原成文件。
+ *     直接传二进制不行，终端会吞掉控制字节和 0xFF
+ *  4. 播放：/bin/wave -a0:4 -p100 <path>，只结束自己启动的那个进程
  *
  * 严格只做「送 WAV + wave 播放」，不碰系统分区、不覆盖任何系统音频、
  * 不 slay 任何进程、不引用任何第三方标识。
@@ -58,7 +58,8 @@ public class QnxClient {
      */
     public void connect() throws IOException {
         IOException last = null;
-        for (int attempt = 1; attempt <= 3; attempt++) {
+        int tries = 3;
+        for (int attempt = 1; attempt <= tries; attempt++) {
             close();
             try {
                 connectOnce();
@@ -66,19 +67,37 @@ public class QnxClient {
             } catch (IOException e) {
                 last = e;
                 Log.w(TAG, "连接第 " + attempt + " 次失败: " + e.getMessage());
-                if (attempt < 3) {
+                if (tail().contains("in use")) { close(); throw new Full(); }
+                if (!reached()) tries = 2;      // 地址根本不通，多试没用
+                if (attempt < tries) {
                     try { Thread.sleep(800 * attempt); }
                     catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
                 }
             }
         }
-        throw new IOException("连接失败(" + host + ":" + port + "，重试3次): "
-                + (last == null ? "" : last.getMessage()));
+        /* 这句话会直接给用户看，系统给的英文原因只留在日志里 */
+        throw new IOException(!reached() ? "车外系统没有应答（" + host + ":" + port + "）"
+                : "连上了车外系统，但登录不进去：" + last.getMessage());
+    }
+
+    /** 连的还是现在设置的那个地址 */
+    boolean current() { return host.equals(ChannelConfig.host()) && port == ChannelConfig.port(); }
+
+    /** 地址是通的（登不登得进去另说） */
+    boolean reached() { return sock != null && sock.isConnected(); }
+
+    /**
+     * 车外系统同时登录的数量满了。每次登录占一个终端，QNX 默认只开 8 个，
+     * 满了会回一句 All network ports in use 然后断开。
+     */
+    static final class Full extends IOException {
+        Full() { super("车外系统同时登录的数量满了，关掉别的用车外喇叭的软件再试"); }
     }
 
     private void connectOnce() throws IOException {
+        varsSet = false;
         sock = new Socket();
-        sock.connect(new InetSocketAddress(host, port), 6000);
+        sock.connect(new InetSocketAddress(host, port), 3000);
         sock.setSoTimeout(20000);
         in = sock.getInputStream();
         out = sock.getOutputStream();
@@ -239,7 +258,7 @@ public class QnxClient {
     }
 
     // ------------------------------------------------------------------
-    // 实时流式所需的最小底层 API（原批量链路完全不变，作为降级兜底）
+    // 实时喊话用的底层 API
     // ------------------------------------------------------------------
 
     /** 开始一次精确字节数的 raw 写入：切 raw → dd bs=1 count=N of=remote */
@@ -265,6 +284,9 @@ public class QnxClient {
         sleep(120);
     }
 
+    /** 上次清空以后车外回过来的全部文字 */
+    private String said() { return new String(plain.toByteArray(), StandardCharsets.ISO_8859_1); }
+
     /** 只清空明文回显缓冲（等待唯一标记前调用） */
     public void resetInput() { plain.reset(); }
 
@@ -276,63 +298,18 @@ public class QnxClient {
         return parseCksum(out);
     }
 
-    /**
-     * 上传后立即播放一次（无「请走到车外」延迟、不连播 2 次）。
-     * 预设音与实时链路降级都走这条；旧版的 5s + 2 遍是「等待非常长」的主因之一。
-     */
-    public void uploadAndPlayOnce(byte[] wav, Progress cb) throws IOException {
-        String remote = SHARE_DIR + "car_talk.wav";
-        upload(wav, remote, cb);
-        if (cb != null) cb.onProgress("▶ 车外播放中");
-        int playMs = (wav.length - 44) / 2 * 1000 / 8000;
-        playTracked(remote, playMs);
-    }
-
-    /** 兼容旧调用名，行为改为「立即播一次」 */
-    public void uploadAndPlay(byte[] wav, Progress cb) throws IOException {
-        uploadAndPlayOnce(wav, cb);
-    }
-
-    /**
-     * 播放一次并等到 wave 真正结束（靠 shell 完成标记，不靠 sleep 猜时间）。
-     * 标记写成分段引号拼接，命令行回显里不会出现完整的标记串，避免 waitFor 假阳性。
-     */
-    public void playTracked(String remote, int playMs) throws IOException {
-        int n = ++uploadSeq;
-        resetInput();
-        sendLine(buildPlayCommand(remote, n));
-        if (!waitFor(playMark(n), Math.max(4000, playMs + 4000)))
-            throw new IOException("wave 播放超时或连接中断");
-    }
-
-    // 命令串构造抽成纯函数，供 test/OfflineCheck.java 做 sh -n 语法检查
-    public static String buildUploadSetup(int hexLen, String hexPath, String remote, int n) {
-        String awk = "awk '{gsub(/[^0-9a-fA-F]/,\"\"); "
-                   + "for(i=1;i<=length($0);i+=2) printf \"%c\", "
-                   + "strtonum(\"0x\" substr($0,i,2))}' " + hexPath + " > " + remote;
-        return "stty raw -echo -isig -icanon -icrnl -onlcr -osflow -opost -isflow; "
-                + "dd bs=1 count=" + hexLen + " of=" + hexPath + " 2>/dev/null; "
-                + awk + "; stty -icanon; echo CT\"\"OK_\"\"" + n;
-    }
-
     /** 数据流结束标记：awk 见到这一整行就收尾，不需要精确字节数（与流式链路同款） */
     public static final String HEX_END = "CTEND";
 
     /**
-     * 整段上传命令（快速版）：不经 dd，awk 直接从 stdin 读行、边读边还原，
-     * 读到整行 CTEND 就退出。
-     *
-     * 为什么换掉 dd bs=1：dd 是「每字节一次 read」，96KB 的 hex 实测要 5 秒以上，
-     * 3 秒预设音光传文件就 6 秒多（实车测到 RAWPLAY 总耗时 9.9 秒）。
-     * awk 内部按块缓冲，同一份数据 200ms 级别。流式链路早就是这么干的，
-     * 预设音/自定义 WAV 没理由还走老路。
+     * 上游在实车上跑通的整段上传：awk 从终端按行读、边读边还原，读到整行 CTEND 就退出。
+     * （更早的写法用 dd bs=1 收，每个字节读一次，3 秒的声音要传 6 秒多。）
+     * 现在只在 buildBlockWrite 用不了时才用，见 way。
      */
     public static String buildUploadSetupEof(String remote, int n) {
-        String awk = "awk '/^" + HEX_END + "$/{exit} {gsub(/[^0-9a-fA-F]/,\"\"); "
-                   + "for(i=1;i<=length($0);i+=2) printf \"%c\", "
-                   + "strtonum(\"0x\" substr($0,i,2))}' > " + remote;
-        return "stty raw -echo -isig -icanon -icrnl -onlcr -osflow -opost -isflow; "
-                + awk + "; stty -icanon; echo CT\"\"OK_\"\"" + n;
+        return "stty $CTT; awk '/^" + HEX_END + "$/{exit} {gsub(/[^0-9a-fA-F]/,\"\"); "
+                + "for(i=1;i<=length($0);i+=2) printf \"%c\", strtonum(\"0x\" substr($0,i,2))}' > " + remote
+                + "; stty -icanon; echo CT\"\"OK_\"\"" + n;
     }
 
     /**
@@ -355,140 +332,193 @@ public class QnxClient {
      */
     public static final String WAVE_ARGS = "-a0:4 -p100 -f 768";
 
-    public static String buildPlayCommand(String remote, int n) {
-        return "/bin/wave " + WAVE_ARGS + " " + remote + "; echo CT\"\"PLAY_\"\"" + n;
+    public static String activeWaveArgs() {
+        return ChannelConfig.isDefaultAudio() ? WAVE_ARGS : ChannelConfig.waveArgs();
     }
 
     public static String okMark(int n) { return "CTOK_" + n; }
-    public static String playMark(int n) { return "CTPLAY_" + n; }
+
+    // ------------------------------------------------------------------
+    // 常驻连接用的短命令与按区块写入（音效 / 场景音 / 伴奏共用）
+    // ------------------------------------------------------------------
+
+    /** 按区块覆盖远端文件时的块大小：正好是 wave -f 768 的一个周期（48ms） */
+    public static final int BLOCK = 768;
 
     /**
-     * 上传 WAV：先转成纯 ASCII 的 hex 文本送过去，再由 QNX 侧 awk 还原成二进制。
-     *
-     * 为什么不能直传二进制：telnet/pty 会吞掉数据里的控制字节与 0xFF(IAC)，
-     * 导致 dd 收不满 count 而永久阻塞，之后的 stty / wave 命令全被当音频数据吞掉
-     * —— 表现为「预设音正常、录音完全无声」。即使补余量让 dd 退出，中途丢的字节
-     * 也会让 16bit PCM 高低字节错位，听起来就是嘈杂/听不清。
-     *
-     * hex 文本只含 0-9a-f 与换行，对这些字符 telnet/pty 完全透明；awk 里的
-     * gsub 还会过滤掉补齐用的空格和任何杂字符，输出严格等于原始字节数。
+     * 执行一条短命令，等它真正结束后返回输出。
+     * 命令里要取回的内容请自己带标记，并像 CT""PID_ 这样拆开写：
+     * 连接刚登录时会回显命令行，拆开写才不会把回显当成输出。
      */
-    public void upload(byte[] wav, String remote, Progress cb) throws IOException {
-        try {
-            uploadTracked(wav, remote, cb);
-        } catch (IOException e) {
-            Log.w(TAG, "标记同步上传失败，回退保守链路: " + e.getMessage());
-            // dd 可能还卡在 raw 模式，旧连接直接丢弃重建
-            close();
-            connect();
-            drainInput();
-            uploadLegacy(wav, remote, cb);
+    public synchronized String run(String cmd, int timeoutMs) throws IOException {
+        if (out == null) throw new IOException("连接未建立");
+        int n = ++uploadSeq;
+        plain.reset();
+        sendLine(withMark(cmd, n));
+        String mark = "CTDONE_" + n + "_";
+        if (!waitFor(mark, timeoutMs)) throw new IOException("车外命令超时");
+        String s = said();
+        plain.reset();
+        int end = s.indexOf(mark);
+        return end < 0 ? s : s.substring(0, end);
+    }
+
+    /** 命令后面接上完成标记。以 & 结尾的后台命令后面不能再跟分号，否则 shell 报语法错 */
+    static String withMark(String cmd, int n) {
+        return cmd + (cmd.endsWith("&") ? " " : "; ") + "echo CT\"\"DONE_\"\"" + n + "\"\"_";
+    }
+
+    interface LineSink { void line(String s); }
+    interface Keep { boolean on(); }
+
+    /** 持续读一条命令的输出，一行回调一次；keep 变成 false 时返回，之后这条连接只能关掉 */
+    void tail(String cmd, LineSink sink, Keep keep) throws IOException {
+        drainInput();
+        sendLine(cmd);
+        StringBuilder part = new StringBuilder();
+        while (true) {
+            if (!keep.on()) {
+                /* Ctrl+C：让那条命令自己收场，别在车外留个没人听的进程 */
+                out.write(3);
+                out.flush();
+                return;
+            }
+            sock.setSoTimeout(500);
+            try { pump(); }
+            catch (java.net.SocketTimeoutException e) { continue; }
+            part.append(new String(plain.toByteArray(), StandardCharsets.ISO_8859_1));
+            plain.reset();
+            for (int nl; (nl = part.indexOf("\n")) >= 0; part.delete(0, nl + 1)) {
+                String one = part.substring(0, nl).trim();
+                if (one.length() > 0) sink.line(one);
+            }
+            if (part.length() > 8192) part.setLength(0);
         }
     }
 
+    /** 后台启动一次播放并回报进程号；文件不存在时回报 CTMISS_ */
+    public static String buildLaunch(String args, String file) {
+        return "if [ -s " + file + " ]; then /bin/wave " + args + " " + file
+                + " > /dev/null 2>&1 & echo CT\"\"PID_\"\"$!\"\"_; else echo CT\"\"MISS_; fi";
+    }
+
+    /** 从 buildLaunch 的输出里取进程号；没有返回 -1 */
+    public static int parsePid(String s) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("CTPID_(\\d+)_").matcher(s == null ? "" : s);
+        return m.find() ? Integer.parseInt(m.group(1)) : -1;
+    }
+
+    /** 只结束我们自己启动的那个播放进程（按进程号），绝不按名字清理 */
+    public static String buildKill(int pid) {
+        return "kill " + pid + " 2>/dev/null";
+    }
+
+    public static String buildAlive(int pid) {
+        return "kill -0 " + pid + " 2>/dev/null && echo CT\"\"UP_";
+    }
+
     /**
-     * 快链路：把 stty / awk / 完成标记串成**一条** shell 命令。
-     * App 写完 hex 后只等一个 echo 标记，就知道 awk 已读满并还原完毕。
-     * 旧链路的 sleep(12000)+sleep(5000) 是给 dd bs=1 的保守估计，不是通道物理极限。
+     * 一行命令连换行最多 255 字节：QNX 的终端默认一行只收 256，再长就被截断，
+     * 上游在实车上跑通的最长命令也正好是 255。写入命令放不下，所以连上后先把
+     * 固定不变的两段存成变量（各占一行），以后每次只发短的那句。
      */
-    private void uploadTracked(byte[] wav, String remote, Progress cb) throws IOException {
-        byte[] hex = toHex(wav);
+    public static final int LINE_MAX = 255;
+    static final String TTY_VAR = "CTT='raw -echo -isig -icanon -icrnl -onlcr -osflow -opost -isflow'";
+    /**
+     * 收音频的 awk。和上游那段比多三件事：
+     *   · 自己报「可以发了」。这时它已经在读，发早了的数据终端存不下，会丢；
+     *   · 一行里少了字，只坏这一行，后面不会整段错位变成刺耳的噪音；
+     *   · 收尾核对字数，少了就回 CTLOST_，这一段重新传。
+     */
+    static final String AWK_VAR = "CTA='BEGIN{print g>\"/dev/stderr\"} /^" + HEX_END + "$/{exit} {gsub(/[^0-9a-f]/,\"\");"
+            + "n=length($0);n-=n%4;t+=n;for(i=1;i<=n;i+=2)printf \"%c\",strtonum(\"0x\" substr($0,i,2))} "
+            + "END{if(t!=c)print \"CT\" \"LOST_\">\"/dev/stderr\"}'";
+    private boolean varsSet;
+    /**
+     * 车外认不认上面这种写法：0 还没试过，1 认，2 不认（等不到「可以发了」）。
+     * 不认就换回上游在实车上跑通的整段写法。那种写法不能只改文件中间，要改的时候报 NotWritten，
+     * 上层会改成一片一片播。
+     */
+    private static volatile int way;
+    static void forgetWay() { way = 0; }
+
+    /** 区块写入命令。seek<0 表示新建文件从头写；chars 是要收到的十六进制字数 */
+    static String buildBlockWrite(String remote, int seek, int n, int chars) {
+        return "stty $CTT; awk -v c=" + chars + " -v g=CT\"\"GO_\"\"" + n + "\"\"_ \"$CTA\""
+                + (seek < 0 ? " > " + remote
+                : " | dd of=" + remote + " bs=" + BLOCK + " seek=" + seek + " conv=notrunc 2>/dev/null || echo CT\"\"BAD_")
+                + "; stty -icanon; echo CT\"\"OK_\"\"" + n + "\"\"_";
+    }
+
+    /** 命令执行了，内容却没写进去，多半是车外存储满了。重连没用，得换办法 */
+    static final class NotWritten extends IOException {
+        NotWritten() { super("车外存储写不进去，可能满了"); }
+    }
+
+    /**
+     * 把 data 写进远端文件，从第 seek 块开始，其余区块原样保留。
+     * 返回整个过程耗时（毫秒），调用方据此估算提前量。
+     *
+     * 出错以后看 isOpen()：还开着，说明只是路上丢了字，马上用它重传就行；
+     * 关掉了，说明没等到「写完了」，那头还停在收数据的状态，只能换一条连接。
+     */
+    public synchronized int writeBlocks(byte[] data, String remote, int seek, int timeoutMs) throws IOException {
+        if (out == null) throw new IOException("连接未建立");
+        if (way == 2 && seek >= 0) throw new NotWritten();
+        long t0 = System.currentTimeMillis();
+        String said;
+        try { said = send(data, remote, seek, timeoutMs); }
+        catch (IOException e) { close(); throw e; }
+        if (said.contains("CTLOST_")) {
+            gapMs = Math.min(12, gapMs * 2);
+            throw new IOException("传到车外的数据少了一截，放慢到每 2KB 隔 " + gapMs + "ms");
+        }
+        return (int) (System.currentTimeMillis() - t0);
+    }
+
+    /** 每发 2KB 歇一下，终端来不及收就会丢字。3 毫秒是上游在实车上用的，丢过字就加倍 */
+    private static volatile int gapMs = 3;
+
+    private String send(byte[] data, String remote, int seek, int timeoutMs) throws IOException {
+        boolean old = way == 2;
+        if (!varsSet) {
+            run(TTY_VAR, 3000);
+            run(AWK_VAR, 3000);
+            varsSet = true;
+        }
         int n = ++uploadSeq;
-        String mark = okMark(n);
-
-        String setup = buildUploadSetupEof(remote, n);
-        resetInput();
-        sendLine(setup);
-        sleep(200);                       // 等 stty raw 生效、awk 起来
-
-        if (cb != null) cb.onProgress("传输音频 (" + wav.length + " 字节)");
-        // 分块 + 微节流：tty 输入队列有限，一次性灌 96KB 会丢字节（实车验证过）
+        plain.reset();
+        sendLine(old ? buildUploadSetupEof(remote, n) : buildBlockWrite(remote, seek, n, data.length * 2));
+        if (old) sleep(200);
+        else if (waitFor("CTGO_" + n + "_", Math.min(3000, timeoutMs))) way = 1;
+        else {
+            /* 连接卡住了、只是报得慢，还是根本不会报？发个结束行：能收尾、却一直没报过的才是最后一种 */
+            if (way == 0) {
+                sendLine(HEX_END);
+                if (waitFor("CTOK_" + n + "_", 1500)) way = said().contains("CTGO_" + n + "_") ? 1 : 2;
+                if (way == 2) Log.w(TAG, "车外不会报「可以发了」，改用老写法");
+            }
+            throw new IOException("车外写入未就绪");
+        }
+        byte[] hex = toHex(data);
         for (int i = 0; i < hex.length; i += 2048) {
             out.write(hex, i, Math.min(2048, hex.length - i));
             out.flush();
-            sleep(3);
+            sleep(gapMs);
         }
-        // 余量 + 结束行：awk 只在见到整行 CTEND 时退出，所以末尾必须换行。
-        // 补的空格会被 gsub 过滤，不会写进 WAV。
-        byte[] pad = new byte[128];
+        byte[] pad = new byte[64];
         java.util.Arrays.fill(pad, (byte) 0x20);
         out.write(pad);
-        out.write('\n');
-        out.write((HEX_END + "\n").getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        out.write(("\n" + HEX_END + "\n").getBytes(StandardCharsets.ISO_8859_1));
         out.flush();
-
-        if (!waitFor(mark, Math.max(6000, hex.length / 20)))
-            throw new IOException("awk 完成标记超时");
-
-        // 校验：确实读到远端 cksum 且不符才判失败；读不到只记日志，不阻断播放
-        try {
-            drainInput();
-            sendLine("cksum " + remote);
-            String s = waitForRegex("(\\d{8,10})\\s+\\d{3,7}\\s+\\S+", 3000);
-            long actual = parseCksum(s);
-            long expected = posixCksum(wav);
-            Log.w(TAG, "cksum 期望=" + expected + " 实际=" + actual
-                    + (actual == expected ? " ✓完整" : (actual < 0 ? " (未读到)" : " ✗不符")));
-            if (actual >= 0 && actual != expected)
-                throw new IOException("cksum 不符，音频可能被破坏");
-        } catch (IOException e) {
-            throw e;                     // 连接断 / 校验不符 → 交由 upload() 回退保守链路
-        } catch (Exception e) {
-            Log.w(TAG, "cksum 诊断跳过: " + e.getMessage());
-        }
-        resetInput();
+        if (!waitFor(okMark(n), timeoutMs)) throw new IOException("车外写入超时");
+        String said = said();
+        plain.reset();
+        if (said.contains("CTBAD_")) throw new NotWritten();      // 没收完的数据会被当成命令，这条连接也不能再用
+        return said;
     }
 
-    /** 已实车验证的保守链路（固定 sleep），仅作为快链路失败时的兜底 */
-    private void uploadLegacy(byte[] wav, String remote, Progress cb) throws IOException {
-        String hexPath = remote + ".hex";
-        byte[] hex = toHex(wav);
-
-        // 必须 bs=1：telnet 是字节流，dd 用大 bs 会把「短读」也计作一整块，
-        // 实测 82KB 只收到 31KB。只有 bs=1 时 count 才等于精确字节数。
-        clearPlain();
-        String setup = "stty raw -echo -isig -icanon -icrnl -onlcr -osflow -opost -isflow; "
-                     + "dd bs=1 count=" + hex.length + " of=" + hexPath + " 2>/dev/null";
-        sendLine(setup);
-        sleep(700);
-
-        if (cb != null) cb.onProgress("传输音频 (" + wav.length + " 字节，约需 15 秒)");
-        // hex 文本 + 1024 空格余量（保证 dd 必定收满退出；空格会被 awk 的 gsub 过滤）
-        byte[] payload = new byte[hex.length + 1024];
-        java.util.Arrays.fill(payload, (byte) 0x20);
-        System.arraycopy(hex, 0, payload, 0, hex.length);
-        for (int i = 0; i < payload.length; i += 2048) {
-            out.write(payload, i, Math.min(2048, payload.length - i));
-            out.flush();
-            sleep(6);
-        }
-        out.flush();
-        sleep(Math.max(12000, hex.length / 5000));
-        clearPlain();
-        sendLine("stty -icanon");
-        sleep(300);
-
-        // QNX 侧 awk 还原；gsub 过滤所有非 hex 字符（含补齐空格、CR）
-        String awk = "awk '{gsub(/[^0-9a-fA-F]/,\"\"); "
-                   + "for(i=1;i<=length($0);i+=2) printf \"%c\", "
-                   + "strtonum(\"0x\" substr($0,i,2))}' " + hexPath + " > " + remote;
-        clearPlain();
-        sendLine(awk);
-        sleep(5000);
-
-        // cksum 校验：一致即表示音频 100% 保真
-        try {
-            drainInput();
-            sendLine("cksum " + remote);
-            String out = waitForRegex("(\\d{8,10})\\s+\\d{3,7}\\s+\\S+", 3000);
-            long actual = parseCksum(out);
-            long expected = posixCksum(wav);
-            Log.w(TAG, "cksum 期望=" + expected + " 实际=" + actual
-                    + (actual == expected ? " ✓完整" : " ✗不符"));
-        } catch (Exception e) {
-            Log.w(TAG, "cksum 诊断跳过: " + e.getMessage());
-        }
-    }
+    public boolean isOpen() { return sock != null && !sock.isClosed(); }
 
     /** 每字节转 2 位小写 hex，每 64 字节换行（awk 按行读，避免超长行） */
     public static byte[] toHex(byte[] wav) {
@@ -513,60 +543,6 @@ public class QnxClient {
         }
         sock.setSoTimeout(20000);
         plain.reset();
-    }
-
-    /**
-     * 兜底：把 WAV 头 data size（offset 40, 4字节LE）改成实际文件大小-44，
-     * 让 wave 不再报 "data size conflicts"。QNX 无脚本，用 printf 风格不行，
-     * 改用 dd 从 App 发送 4 个修正字节写入 offset 40。
-     */
-    private void fixWavHeaderSize(String remote, long actualSize) throws IOException {
-        if (actualSize < 44) return;
-        int dataSize = (int) (actualSize - 44);
-        byte[] d = new byte[]{
-            (byte)(dataSize & 0xFF), (byte)((dataSize>>8)&0xFF),
-            (byte)((dataSize>>16)&0xFF), (byte)((dataSize>>24)&0xFF)
-        };
-        clearPlain();
-        sendLine("dd bs=1 count=4 seek=40 conv=notrunc of=" + remote + " 2>/dev/null");
-        sleep(500);
-        for (byte b : d) out.write(b & 0xFF);
-        out.flush();
-        sleep(800);
-        Log.w(TAG, "已修正WAV头 data size=" + dataSize);
-    }
-
-    /** 单次上传：stty raw → dd 收 N 字节 → 恢复 tty */
-    private void uploadOnce(byte[] safeWav, String remote, Progress cb) throws IOException {
-        clearPlain();
-        String setup = "stty raw -echo -isig -icanon -icrnl -onlcr -osflow -opost -isflow; "
-                     + "dd bs=1 count=" + safeWav.length + " of=" + remote + " 2>/dev/null";
-        sendLine(setup);
-        sleep(700);
-
-        if (cb != null) cb.onProgress("传输音频 (" + safeWav.length + " 字节)");
-        for (int i = 0; i < safeWav.length; i++) {
-            out.write(safeWav[i] & 0xFF);   // 已无 0xFF，直接写，不转义
-            if ((i + 1) % 2048 == 0) { out.flush(); sleep(6); }
-        }
-
-        // 关键：多发 1024 个空格作为「字节余量」。
-        // telnet/pty 会吞掉音频里的一小部分控制字节；若 dd 恰好吃不满 count 就会
-        // 永久阻塞，之后的 stty / wave 命令全被当成音频数据吞掉 —— 表现为「录音后
-        // 完全无声，预设音却正常」。有余量后 dd 必定收满退出，后续命令正常执行；
-        // 多出的空格滞留在 tty 输入队列，shell 会当作命令前导空白忽略。
-        // 思路来自 QNX 侧残留的 serve_put.sh（原软件用 cat > file 靠 EOF 结束，
-        // 同样不依赖精确字节数）。
-        byte[] pad = new byte[1024];
-        java.util.Arrays.fill(pad, (byte) 0x20);
-        out.write(pad);
-        out.flush();
-
-        // dd bs=1 较慢，留足时间写完
-        sleep(Math.max(5000, safeWav.length / 4000));
-        clearPlain();
-        sendLine("stty -icanon");
-        sleep(400);
     }
 
     /** POSIX cksum（与 QNX/Mac 的 cksum 一致） */
@@ -598,15 +574,6 @@ public class QnxClient {
         return last;
     }
 
-    /** 播放指定 WAV，可指定次数与间隔（对比试听用） */
-    public void play(String remote, int times, int gapMs) throws IOException {
-        for (int i = 0; i < times; i++) {
-            sendLine("/bin/wave " + WAVE_ARGS + " " + remote);
-            if (i < times - 1) sleep(gapMs);
-        }
-        Log.d(TAG, "wave 播放已下发(" + times + "次) " + remote);
-    }
-
     private static void sleep(long ms) {
         try { Thread.sleep(ms); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
@@ -616,13 +583,10 @@ public class QnxClient {
         // 吞掉可能残留的输入
     }
 
+    /** 只关不置空：别的线程可能正用着这条连接，让它收到「已关闭」的 IOException，而不是空指针崩溃 */
     public void close() {
-        if (sock != null) { try { sock.close(); } catch (IOException e) {} sock = null; }
-        in = null; out = null;
+        Socket s = sock;
+        if (s != null) { try { s.close(); } catch (IOException e) {} }
         plain.reset();
-    }
-
-    public interface Progress {
-        void onProgress(String msg);
     }
 }

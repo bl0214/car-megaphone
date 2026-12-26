@@ -1,11 +1,13 @@
 package com.car.talk;
 
 import android.content.Context;
+import android.os.Environment;
 import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -13,191 +15,206 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URLDecoder;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * 手机扫码上传用的内嵌 HTTP 服务。
+ * 手机传音频：手机连上车机热点（或同一个 Wi-Fi），扫码打开网页就能传。
  *
- * 为什么必须内嵌：车机没有文件管理器，插 U 盘也不一定认得出来（很多车机的
- * USB 只挂给媒体应用）。而「手机 → 车机」最通用、最不依赖第三方的东西就是
- * 局域网 HTTP：车机开一个端口，手机浏览器打开网页，选文件、上传、删。
- * 全程不需要账号、不需要云、不需要装 App，也不需要车机存储权限
- * （文件写进 App 私有目录）。
+ *   GET  /                 网页（assets/ui/upload.html）
+ *   GET  /api/list         已有的音效和传来的歌
+ *   POST /up?name=         传一段音效，进音效库
+ *   POST /up_song?name=    传一首歌，按原文件保存
+ *   POST /del?id=          删音效
+ *   POST /del_song?name=   删歌
+ *   GET  /dl?id=           把音效存回手机
  *
- * 协议刻意做得很小：
- *   GET  /                 上传页面（assets/ui/upload.html）
- *   GET  /api/list         已有音效（JSON）
- *   POST /up?name=xxx      body 就是 WAV 原始字节
- *   POST /del?id=xxx       删一条
- *   GET  /ping             存活探测
- *
- * 不用 multipart/form-data：解析边界字符串容易出错，而文件名用查询参数带过来
- * 一样够用，页面是我们自己写的，不受浏览器表单限制。
+ * 平时不开：只在「手机传音频」那一页打开时运行，或者用户自己设成一直开着。
  */
 public class UploadServer {
 
     private static final String TAG = "UploadServer";
     public static final int PORT = 8088;
+    private static final long MAX_SOUND = 40L * 1024 * 1024, MAX_SONG = 400L * 1024 * 1024;
 
     private final Context ctx;
     private final SoundLib lib;
-
     private volatile boolean running = false;
+    private volatile int got = 0;
+    private volatile String last = "";
     private ServerSocket server;
-    private Thread thread;
+    private ExecutorService pool;
 
-    public UploadServer(Context c, SoundLib lib) {
+    UploadServer(Context c, SoundLib lib) {
         this.ctx = c;
         this.lib = lib;
     }
 
-    public boolean isRunning() { return running; }
+    boolean isRunning() { return running; }
+    /** 这次打开以来收到几个文件、最后一个叫什么 */
+    int got() { return got; }
+    String last() { return last; }
 
-    public synchronized void start() {
+    synchronized void start() {
         if (running) return;
         try {
-            server = new ServerSocket(PORT);
-            server.setReuseAddress(true);
+            final ServerSocket ss = new ServerSocket();
+            ss.setReuseAddress(true);
+            ss.bind(new InetSocketAddress(PORT));
+            server = ss;
+            pool = Executors.newFixedThreadPool(4);
+            got = 0;
+            last = "";
             running = true;
-            thread = new Thread(new Runnable() {
-                @Override public void run() { loop(); }
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() { loop(ss); }
             }, "cartalk-upload");
-            thread.setDaemon(true);
-            thread.start();
-            Log.w(TAG, "上传服务已启动 :" + PORT + " 地址=" + bestIp());
+            t.setDaemon(true);
+            t.start();
+            Log.w(TAG, "手机传音频已打开 " + url());
         } catch (Exception e) {
             running = false;
-            Log.w(TAG, "上传服务启动失败: " + e);
+            Log.w(TAG, "手机传音频打不开: " + e);
         }
     }
 
-    public synchronized void stop() {
+    synchronized void stop() {
+        if (!running) return;
         running = false;
-        try { if (server != null) server.close(); } catch (Exception ignore) { }
-        server = null;
-        thread = null;
-        Log.w(TAG, "上传服务已停止");
+        try { server.close(); } catch (Exception ignore) { }
+        pool.shutdown();
+        Log.w(TAG, "手机传音频已关闭");
     }
 
-    private void loop() {
-        while (running) {
-            Socket s = null;
+    private void loop(ServerSocket ss) {
+        while (running && ss == server) {
             try {
-                s = server.accept();
-                s.setSoTimeout(15000);
-                handle(s);
+                final Socket s = ss.accept();
+                s.setSoTimeout(30000);
+                pool.execute(new Runnable() {
+                    @Override public void run() {
+                        try { handle(s); }
+                        catch (Exception e) { Log.w(TAG, "连接异常: " + e); }
+                        finally { try { s.close(); } catch (Exception ignore) { } }
+                    }
+                });
             } catch (Exception e) {
-                if (running) Log.w(TAG, "连接异常: " + e);
-            } finally {
-                try { if (s != null) s.close(); } catch (Exception ignore) { }
+                if (running && ss == server) Log.w(TAG, "accept 异常: " + e);
             }
         }
     }
 
     // ================================================================
-    // 请求
+    // HTTP 请求处理
     // ================================================================
 
     private void handle(Socket s) throws Exception {
-        InputStream in = s.getInputStream();
+        InputStream in = new BufferedInputStream(s.getInputStream(), 65536);
         OutputStream out = s.getOutputStream();
 
         String reqLine = readLine(in);
-        if (reqLine == null || reqLine.length() == 0) return;
+        if (reqLine == null) return;
         String[] parts = reqLine.split(" ");
         if (parts.length < 2) return;
-        String method = parts[0];
-        String path = parts[1];
-
-        int contentLength = 0;
-        String line;
+        boolean post = "POST".equals(parts[0]);
+        String path = parts[1], query = "", host = "", origin = "", line;
+        long len = 0;
         while ((line = readLine(in)) != null && line.length() > 0) {
             int colon = line.indexOf(':');
-            if (colon > 0) {
-                String k = line.substring(0, colon).trim().toLowerCase();
-                String v = line.substring(colon + 1).trim();
-                if (k.equals("content-length")) {
-                    try { contentLength = Integer.parseInt(v); } catch (Exception ignore) { }
-                }
-            }
+            if (colon <= 0) continue;
+            String k = line.substring(0, colon).trim().toLowerCase(), v = line.substring(colon + 1).trim();
+            if (k.equals("content-length")) {
+                try { len = Long.parseLong(v); } catch (NumberFormatException e) { len = -1; }
+            } else if (k.equals("host")) host = v;
+            else if (k.equals("origin")) origin = v;
         }
-        if (contentLength < 0 || contentLength > 40 * 1024 * 1024) {
-            send(out, 413, "text/plain; charset=utf-8", "文件太大".getBytes("UTF-8"));
-            return;
-        }
-
-        String query = "";
         int q = path.indexOf('?');
         if (q >= 0) { query = path.substring(q + 1); path = path.substring(0, q); }
 
-        if (path.equals("/") || path.equals("/index.html")) {
-            send(out, 200, "text/html; charset=utf-8", asset("ui/upload.html"));
+        /* 手机上别的网页不能借用户的浏览器往车机里塞东西、删东西 */
+        if (origin.length() > 0 && !origin.equals("http://" + host)) { fail(out, 403, "拒绝访问"); return; }
+
+        if (!post) {
+            if (path.equals("/")) send(out, 200, "text/html; charset=utf-8", asset("ui/upload.html"));
+            else if (path.equals("/api/list")) json(out, list());
+            else if (path.equals("/dl")) download(out, param(query, "id"));
+            else fail(out, 404, "没有这个页面");
             return;
         }
-        if (path.equals("/ping")) {
-            send(out, 200, "application/json; charset=utf-8", "{\"ok\":true}".getBytes("UTF-8"));
-            return;
-        }
-        if (path.equals("/api/list")) {
-            JSONArray a = new JSONArray();
-            for (SoundLib.Sound snd : lib.all()) {
-                JSONObject o = new JSONObject();
-                o.put("id", snd.id);
-                o.put("name", snd.name);
-                o.put("duration", Math.round(snd.dur * 100) / 100.0);
-                o.put("size", snd.pcm.length);
-                a.put(o);
+        String name = param(query, "name");
+        try {
+            if (path.equals("/up")) {
+                if (len <= 0 || len > MAX_SOUND) throw new Exception("音效文件最大 40 MB，长的请当歌曲传");
+                SoundLib.Sound snd = lib.add(name, readBody(in, (int) len));
+                received(snd.name);
+                json(out, TalkHost.ok().put("name", snd.name));
+            } else if (path.equals("/up_song")) {
+                if (len <= 0 || len > MAX_SONG) throw new Exception("歌曲文件最大 400 MB");
+                File f = MusicLib.receive(ctx, name, in, len);
+                MusicEngine.get(ctx).lib.scanAsync();
+                received(f.getName());
+                json(out, TalkHost.ok().put("name", f.getName()));
+            } else if (path.equals("/del")) {
+                lib.delete(param(query, "id"));
+                json(out, TalkHost.ok());
+            } else if (path.equals("/del_song")) {
+                /* 只认目录里真实存在的文件名，带路径的一律找不到 */
+                for (File f : songs()) if (f.getName().equals(name)) f.delete();
+                MusicEngine.get(ctx).lib.scanAsync();
+                json(out, TalkHost.ok());
+            } else {
+                fail(out, 404, "没有这个功能");
             }
-            JSONObject o = new JSONObject();
-            o.put("ok", true);
-            o.put("items", a);
-            o.put("slots", lib.slotsJson());
-            o.put("profiles", lib.profilesJson());
-            send(out, 200, "application/json; charset=utf-8", o.toString().getBytes("UTF-8"));
-            return;
+        } catch (Exception e) {
+            json(out, TalkHost.errObj(e.getMessage() == null ? "没传成功" : e.getMessage()));
+            /* 连接里剩下的内容读掉一些，浏览器才收得到上面这句话 */
+            s.setSoTimeout(1500);
+            byte[] drop = new byte[65536];
+            try { for (int i = 0; i < 4000 && in.read(drop) > 0; i++) { } } catch (Exception ignore) { }
         }
-        if (path.equals("/up") && "POST".equals(method)) {
-            byte[] body = readBody(in, contentLength);
-            String name = param(query, "name");
-            String slotParam = param(query, "slot");
-            try {
-                SoundLib.Sound snd = lib.add(name, body);
-                /* 上传一步到位：name/slot 指定时直接绑定到当前方案的对应格 */
-                int bound = -1;
-                if (slotParam != null && slotParam.length() > 0) {
-                    try {
-                        int idx = Integer.parseInt(slotParam);
-                        if (lib.bind(idx, snd.id)) bound = idx;
-                    } catch (Exception ignore) { }
-                }
-                JSONObject o = new JSONObject();
-                o.put("ok", true);
-                o.put("id", snd.id);
-                o.put("name", snd.name);
-                o.put("duration", Math.round(snd.dur * 100) / 100.0);
-                o.put("slot", bound);
-                send(out, 200, "application/json; charset=utf-8", o.toString().getBytes("UTF-8"));
-            } catch (Exception e) {
-                JSONObject o = new JSONObject();
-                o.put("ok", false);
-                o.put("error", e.getMessage() == null ? "导入失败" : e.getMessage());
-                send(out, 200, "application/json; charset=utf-8", o.toString().getBytes("UTF-8"));
-            }
-            return;
+    }
+
+    private void received(String name) {
+        last = name;
+        got++;
+    }
+
+    private File[] songs() {
+        File[] a = MusicLib.uploadDir(ctx).listFiles();
+        return a == null ? new File[0] : a;
+    }
+
+    private JSONObject list() throws Exception {
+        JSONArray a = new JSONArray(), b = new JSONArray();
+        for (SoundLib.Sound s : lib.all()) {
+            a.put(new JSONObject().put("id", s.id).put("name", s.name).put("sec", Math.round(s.dur * 10) / 10.0));
         }
-        if (path.equals("/del") && "POST".equals(method)) {
-            if (contentLength > 0) readBody(in, contentLength);
-            boolean ok = lib.delete(param(query, "id"));
-            send(out, 200, "application/json; charset=utf-8",
-                    ("{\"ok\":" + ok + "}").getBytes("UTF-8"));
-            return;
+        for (File f : songs()) {
+            if (!f.isFile() || !MusicLib.playable(f.getName())) continue;
+            b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0));
         }
-        send(out, 404, "text/plain; charset=utf-8", "not found".getBytes("UTF-8"));
+        return TalkHost.ok().put("sounds", a).put("songs", b);
+    }
+
+    private void download(OutputStream out, String id) throws Exception {
+        SoundLib.Sound s = lib.byId(id);
+        byte[] pcm = s == null ? null : lib.getPcm(s);
+        if (pcm == null) { fail(out, 404, "这个音效已经不在了"); return; }
+        byte[] wav = WavUtil.pcmToWav(pcm, TalkHost.RATE);
+        String n = java.net.URLEncoder.encode(s.name + ".wav", "UTF-8").replace("+", "%20");
+        head(out, 200, "audio/wav", wav.length, "Content-Disposition: attachment; filename*=UTF-8''" + n + "\r\n");
+        out.write(wav);
+        out.flush();
     }
 
     private static String param(String query, String key) {
@@ -229,25 +246,30 @@ public class UploadServer {
         int off = 0;
         while (off < len) {
             int r = in.read(out, off, len - off);
-            if (r < 0) break;
+            if (r < 0) throw new Exception("没传完，网络断了");
             off += r;
         }
-        if (off == len) return out;
-        byte[] cut = new byte[off];
-        System.arraycopy(out, 0, cut, 0, off);
-        return cut;
+        return out;
+    }
+
+    private static void head(OutputStream out, int code, String mime, int len, String extra) throws Exception {
+        out.write(("HTTP/1.1 " + code + (code == 200 ? " OK" : " Error") + "\r\n"
+                + "Content-Type: " + mime + "\r\nContent-Length: " + len + "\r\n" + extra
+                + "Cache-Control: no-store\r\nConnection: close\r\n\r\n").getBytes("UTF-8"));
     }
 
     private static void send(OutputStream out, int code, String mime, byte[] body) throws Exception {
-        String head = "HTTP/1.1 " + code + " " + (code == 200 ? "OK" : code == 404 ? "Not Found" : "ERR") + "\r\n"
-                + "Content-Type: " + mime + "\r\n"
-                + "Content-Length: " + body.length + "\r\n"
-                + "Cache-Control: no-store\r\n"
-                + "Access-Control-Allow-Origin: *\r\n"
-                + "Connection: close\r\n\r\n";
-        out.write(head.getBytes("UTF-8"));
+        head(out, code, mime, body.length, "");
         out.write(body);
         out.flush();
+    }
+
+    private static void json(OutputStream out, JSONObject o) throws Exception {
+        send(out, 200, "application/json; charset=utf-8", o.toString().getBytes("UTF-8"));
+    }
+
+    private static void fail(OutputStream out, int code, String text) throws Exception {
+        send(out, code, "text/plain; charset=utf-8", text.getBytes("UTF-8"));
     }
 
     private byte[] asset(String path) throws Exception {
@@ -265,45 +287,46 @@ public class UploadServer {
     // 地址与二维码
     // ================================================================
 
-    /**
-     * 车机的局域网地址。
-     *
-     * 优先 wlan0（连了 WiFi 或开了热点时就是它），其次其它非回环 IPv4。
-     * 车机可能同时有 4G 的 rmnet 和 WiFi 的 wlan0，取错的话手机根本连不上 ——
-     * 这也是为什么界面上要把地址原文写出来，扫码失败时还能手输。
-     */
-    public static String bestIp() {
-        String fallback = null;
+    /** 返回所有可达的局域网私有 IPv4 地址（优先 wlan/ap/swlan 热点接口） */
+    public static List<String> allLanIps() {
+        List<String> preferred = new ArrayList<String>();
+        List<String> others = new ArrayList<String>();
         try {
             List<NetworkInterface> nis = Collections.list(NetworkInterface.getNetworkInterfaces());
             for (NetworkInterface ni : nis) {
                 if (!ni.isUp() || ni.isLoopback()) continue;
-                String nm = ni.getName();
+                String nm = ni.getName() == null ? "" : ni.getName().toLowerCase();
                 for (InetAddress a : Collections.list(ni.getInetAddresses())) {
                     if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
                     String ip = a.getHostAddress();
                     if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
-                        if (nm != null && nm.startsWith("wlan")) return ip;
-                        if (fallback == null) fallback = ip;
+                        if (nm.startsWith("wlan") || nm.startsWith("ap") || nm.startsWith("swlan")) {
+                            preferred.add(ip);
+                        } else {
+                            others.add(ip);
+                        }
                     }
                 }
             }
         } catch (Exception e) {
-            Log.w(TAG, "取地址失败: " + e);
+            Log.w(TAG, "取局域网地址失败: " + e);
         }
-        return fallback == null ? "" : fallback;
+        Set<String> all = new LinkedHashSet<String>();
+        all.addAll(preferred);
+        all.addAll(others);
+        return new ArrayList<String>(all);
     }
 
-    /** 上传页地址 */
+    public static String bestIp() {
+        List<String> ips = allLanIps();
+        return ips.isEmpty() ? "" : ips.get(0);
+    }
+
     public static String url() {
         String ip = bestIp();
         return ip.length() == 0 ? "" : "http://" + ip + ":" + PORT;
     }
 
-    /**
-     * 把地址渲染成 PNG 二维码（黑点画在白底上，留 4 个模块的静区）。
-     * 返回 null 表示没有可用地址（车机没联网）。
-     */
     public static byte[] qrPng(String text, int scale) {
         if (text == null || text.length() == 0) return null;
         try {
@@ -337,16 +360,9 @@ public class UploadServer {
     }
 
     // ================================================================
-    // U 盘导入（扫码之外的备用路径）
+    // U 盘与车机本地音频扫描
     // ================================================================
 
-    /**
-     * 扫描外接存储里的 WAV。
-     *
-     * Android 9 上 U 盘一般挂在 /storage/XXXX-XXXX 或 /mnt/media_rw/XXXX-XXXX。
-     * 这里只做「读目录 + 找 .wav」，不做任何写操作，也不需要额外权限
-     * （App 私有目录之外的读取在 API 28 上要 READ_EXTERNAL_STORAGE，manifest 里已有）。
-     */
     public static JSONArray scanUsb(int maxDepth) {
         JSONArray out = new JSONArray();
         String[] roots = {"/storage", "/mnt/media_rw", "/mnt/usb", "/udisk"};
@@ -357,7 +373,6 @@ public class UploadServer {
             if (kids == null) continue;
             for (File k : kids) {
                 String n = k.getName();
-                /* 内置存储不是 U 盘；emulated 是 App 自己的外部目录 */
                 if (n.equals("emulated") || n.equals("self") || n.equals("sdcard0")) continue;
                 walk(k, 0, maxDepth, out);
             }
@@ -365,29 +380,41 @@ public class UploadServer {
         return out;
     }
 
-    private static void walk(File dir, int depth, int maxDepth, JSONArray out) {
-        if (depth > maxDepth || out.length() > 200) return;
+    /** 车机本地放音频的几个目录。App 自己存的音效不算，那些已经在音效页里了 */
+    public static JSONArray scanLocalAudio() {
+        JSONArray out = new JSONArray();
+        File sd = Environment.getExternalStorageDirectory();
+        String[] dirs = {"Download", "Music", "Recordings"};
+        for (String d : dirs) walk(new File(sd, d), 0, 2, out);
+        return out;
+    }
+
+    static void walk(File dir, int depth, int maxDepth, JSONArray out) {
+        if (depth > maxDepth || out.length() > 2000) return;
         File[] kids = dir.listFiles();
         if (kids == null) return;
+        /* 先文件后文件夹，各按名字排 */
+        java.util.Arrays.sort(kids, new java.util.Comparator<File>() {
+            @Override public int compare(File x, File y) {
+                boolean dx = x.isDirectory(), dy = y.isDirectory();
+                return dx != dy ? (dx ? 1 : -1) : x.getName().compareToIgnoreCase(y.getName());
+            }
+        });
         for (File f : kids) {
             if (f.isDirectory()) {
-                walk(f, depth + 1, maxDepth, out);
+                if (!f.getName().startsWith(".")) walk(f, depth + 1, maxDepth, out);
             } else {
-                String n = f.getName().toLowerCase();
-                if (!n.endsWith(".wav")) continue;
+                if (f.getName().startsWith(".") || !MusicLib.playable(f.getName())) continue;
                 try {
-                    JSONObject o = new JSONObject();
-                    o.put("path", f.getAbsolutePath());
-                    o.put("name", f.getName());
-                    o.put("size", f.length());
-                    out.put(o);
+                    out.put(new JSONObject().put("path", f.getAbsolutePath()).put("name", f.getName())
+                            .put("dir", dir.getName()).put("size", f.length()));
                 } catch (Exception ignore) { }
             }
         }
     }
 
     public static byte[] readFile(File f) throws Exception {
-        if (f.length() > 40L * 1024 * 1024) throw new Exception("文件太大");
+        if (f.length() > 40L * 1024 * 1024) throw new Exception("这个文件超过 40 MB，当音效太大了，先剪短再导入");
         byte[] out = new byte[(int) f.length()];
         InputStream in = new FileInputStream(f);
         try {

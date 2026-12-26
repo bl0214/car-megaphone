@@ -51,8 +51,7 @@ public class VrKeyReceiver extends BroadcastReceiver {
             /* 松开监视正常时轮不到它；跑起来 = adb 流挂了，兜底收尾 */
             Log.w(TAG, "60 秒硬超时兜底收尾（松开监视未生效）");
             BallTalk.endCurrent();
-            TalkHost.setNativePtt(false, "vrkey");
-            toast(APP, "喊话结束（已达上限）");
+            toast(APP, "喊话结束（到一分钟上限）");
         }
     };
     private static Context APP;
@@ -100,7 +99,6 @@ public class VrKeyReceiver extends BroadcastReceiver {
             Log.w(TAG, "再次长按 → 提前结束喊话");
             MAIN.removeCallbacks(TIMEOUT);
             BallTalk.endCurrent();
-            TalkHost.setNativePtt(false, "vrkey");
             toastIfBackground("喊话结束");
             return;
         }
@@ -112,19 +110,10 @@ public class VrKeyReceiver extends BroadcastReceiver {
                         : VrKeyUpMonitor.status()));
         /* 2026-12-07 定稿：前台时不再弹文字 toast——页面左侧圆形喊话键会同步
            变红/呼吸，用户不需要看提示。后台仍保留结束 toast（见 onKeyUp）。 */
-        TalkHost.setNativePtt(true, "vrkey");
         /* 松手监视拿不到（没开 USB 调试 / 授权被清）时，用「说完停顿 1.6 秒」
            自动收尾——否则只能等 60 秒硬超时，别人车上等于每次喊话都卡满 60 秒。
            监视在线时这个参数不生效（BallTalk 自己判断），松开即停。 */
-        BallTalk.begin(APP, new BallTalk.Listener() {
-            @Override public void onTalkState(boolean talkingNow, String msg) {
-                Log.w(TAG, "回调 talking=" + talkingNow + " msg=" + msg);
-                if (!talkingNow) {
-                    TalkHost.setNativePtt(false, "vrkey");
-                    if (msg != null && !msg.contains("已结束")) toast(APP, msg);
-                }
-            }
-        }, 1600);
+        TalkHost.get(APP).talk(BallTalk.HOLD, "key");
         MAIN.removeCallbacks(TIMEOUT);
         MAIN.postDelayed(TIMEOUT, SAFETY_MS);
     }
@@ -135,7 +124,6 @@ public class VrKeyReceiver extends BroadcastReceiver {
         Log.w(TAG, "松手 → 结束喊话");
         MAIN.removeCallbacks(TIMEOUT);
         BallTalk.endCurrent();
-        TalkHost.setNativePtt(false, "vrkey");
         /* App 前台时按钮已经从红变回原样，再弹「喊话结束」是重复信息；
            后台看不到按钮，必须弹这一下，否则用户不知道已经停了。 */
         toastIfBackground("喊话结束");
@@ -144,7 +132,6 @@ public class VrKeyReceiver extends BroadcastReceiver {
     static void stopCurrent() {
         MAIN.removeCallbacks(TIMEOUT);
         BallTalk.endCurrent();
-        TalkHost.setNativePtt(false, "vrkey");
     }
 
     private static void toastIfBackground(String msg) {
@@ -153,7 +140,10 @@ public class VrKeyReceiver extends BroadcastReceiver {
 
     private static void toast(Context ctx, String msg) {
         if (ctx == null) return;
-        try { Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show(); }
-        catch (Throwable ignore) { }
+        final Context c = ctx;
+        final String m = msg;
+        MAIN.post(new Runnable() {
+            @Override public void run() { Toast.makeText(c, m, Toast.LENGTH_SHORT).show(); }
+        });
     }
 }

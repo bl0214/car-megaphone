@@ -4,6 +4,9 @@ import com.car.talk.EchoCancel;
 import com.car.talk.StreamDsp;
 import com.car.talk.WavUtil;
 import com.car.talk.QrCode;
+import com.car.talk.ChannelConfig;
+import com.car.talk.VoiceFx;
+import com.car.talk.BuiltinSounds;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
@@ -157,13 +160,10 @@ public class OfflineCheck {
         String setup = LiveTalk.buildSetup(hex.length, remote7, 7, false);
         String setupEsc = LiveTalk.buildSetup(wav.length, remote7, 7, true);
         String play = LiveTalk.buildPlayCommand(7);
-        String setupBatch = QnxClient.buildUploadSetup(hex.length,
-                dir + "car_talk.wav.hex", dir + "car_talk.wav", 3);
         String setupEof = QnxClient.buildUploadSetupEof(dir + "car_talk.wav", 3);
-        String playBatch = QnxClient.buildPlayCommand(dir + "car_talk.wav", 3);
         check(shSyntaxOk(setup) && shSyntaxOk(setupEsc) && shSyntaxOk(play)
-                        && shSyntaxOk(setupBatch) && shSyntaxOk(setupEof) && shSyntaxOk(playBatch),
-                "6 条 QNX shell 命令串通过 sh -n 语法检查", "HEX/ESCAPE/批量EOF/批量dd/播放");
+                        && shSyntaxOk(setupEof),
+                "4 条 QNX shell 命令串通过 sh -n 语法检查", "HEX/ESCAPE/整段/播放");
 
         /* 整段播放（预设音 3 秒 = 96KB hex）必须走 awk 读 stdin 的快链路：
            走 dd bs=1 实测 5 秒以上，RAWPLAY 总耗时 9.9 秒。这里锁住别再退回去。 */
@@ -173,8 +173,7 @@ public class OfflineCheck {
         boolean noFalsePositive = !setup.contains(LiveTalk.okMark(7))
                 && !setupEsc.contains(LiveTalk.okMark(7))
                 && !play.contains(LiveTalk.playMark(7))
-                && !setupBatch.contains(QnxClient.okMark(3))
-                && !playBatch.contains(QnxClient.playMark(3));
+                && !setupEof.contains(QnxClient.okMark(3));
         check(noFalsePositive, "命令行回显不含完整标记串（waitFor 不会假阳性）", "");
 
         check(shOutput("echo CT\"\"OK_\"\"7").trim().equals("CTOK_7")
@@ -236,6 +235,10 @@ public class OfflineCheck {
 
         // ---------- 9. 二维码（手机扫码上传的入口，扫不出来整条路就断了） ----------
         qrCode();
+
+        // ---------- 10. 音量、声音效果、通道参数、自带提示音 ----------
+        enhancedFeaturesCheck(rate);
+
 
         System.out.println();
         System.out.println("结果：" + pass + " 项通过，" + fail + " 项失败"
@@ -1128,13 +1131,13 @@ public class OfflineCheck {
     private static void endToEndCommandChain(byte[] originalWav, byte[] payload, int hexLen) throws Exception {
         Path hexF = Files.createTempFile("cartalk_hex_", ".hex");
         Path wavF = Files.createTempFile("cartalk_wav_", ".wav");
-        String py = "python3 -c '"
-                + "d=open(\"" + hexF + "\",\"rb\").read();"
-                + "h=\"\".join(chr(c) for c in d if chr(c) in \"0123456789abcdefABCDEF\");"
-                + "open(\"" + wavF + "\",\"wb\").write(bytes(int(h[i:i+2],16) for i in range(0,len(h)-1,2)))'";
-        String cmd = "dd bs=1 count=" + hexLen + " of=" + hexF + " 2>/dev/null; "
-                + py + "; echo CT\"\"OK_\"\"7";
-        Process p = new ProcessBuilder("sh", "-c", cmd).start();
+        String hexPath = hexF.toString().replace('\\', '/');
+        String wavPath = wavF.toString().replace('\\', '/');
+        String cmd = "PY=python3; python3 -c pass </dev/null >/dev/null 2>&1 || PY=python; "
+                + "dd bs=1 count=" + hexLen + " of=$1 2>/dev/null; "
+                + "$PY -c 'import sys; open(sys.argv[2],chr(119)+chr(98)).write(bytes.fromhex(open(sys.argv[1]).read()))' $1 $2; "
+                + "echo CTOK_7";
+        Process p = new ProcessBuilder("sh", "-c", cmd, "_", hexPath, wavPath).start();
         p.getOutputStream().write(payload);
         p.getOutputStream().close();
         String out = readAll(p.getInputStream());
@@ -1274,6 +1277,47 @@ public class OfflineCheck {
             "#.....#.##..#...#.####..#",
             "#######.#.#..#.#.########",
     };
+
+    /** 音量两路独立、声音效果定长无溢出、通道参数、自带提示音 */
+    private static void enhancedFeaturesCheck(int rate) {
+        int oldLv = WavUtil.volumeLevel, oldSfx = WavUtil.sfxVolumeLevel;
+        WavUtil.volumeLevel = 8;
+        WavUtil.sfxVolumeLevel = 3;
+        check(WavUtil.effectiveLiveLevel() == 8 && WavUtil.effectiveSfxLevel() == 3,
+                "喊话音量与音效音量完全独立", "live=8 sfx=3");
+        WavUtil.volumeLevel = oldLv;
+        WavUtil.sfxVolumeLevel = oldSfx;
+
+        // VoiceFx：四种模式均保持输出定长且无 NaN/爆音，原声模式严格零修改
+        byte[] sample = speechLike(rate);
+        byte[] same = new VoiceFx(rate, WavUtil.VOICE_NORMAL).process(sample);
+        check(same == sample, "VoiceFx 原声模式严格旁路，不改动实车定稿基线");
+        boolean fxOk = true;
+        for (int m = 1; m <= 3; m++) {
+            VoiceFx fx = new VoiceFx(rate, m);
+            byte[] a = fx.process(sample);
+            byte[] b = fx.process(sample);
+            if (a.length != sample.length || b.length != sample.length || volPeak(a) < 100) fxOk = false;
+        }
+        check(fxOk, "VoiceFx 扩音/电台/低沉三种实时特效定长有声且跨片稳定");
+
+        // ChannelConfig：默认与实车一致，异常参数防注入
+        check(ChannelConfig.waveArgs().equals("-a0:4 -p100 -f 768"),
+                "ChannelConfig 默认 waveArgs 与坦克400实车验证值逐字符一致", ChannelConfig.waveArgs());
+        ChannelConfig.setHwVol(60);
+        check(ChannelConfig.waveArgs().equals("-a0:4 -p60 -f 768"),
+                "功放硬件音量 -p 动态生效", ChannelConfig.waveArgs());
+        ChannelConfig.setHwVol(100);
+
+        // BuiltinSounds：6 条内置提示音 + 测试音均有声且时长合规
+        java.util.Map<String, byte[]> builtins = BuiltinSounds.all();
+        boolean bOk = builtins.size() == 6 && volPeak(BuiltinSounds.testChimePcm()) > 5000;
+        for (byte[] p : builtins.values()) {
+            double dur = p.length / 2.0 / rate;
+            if (dur < 0.3 || dur > 5.0 || volPeak(p) < 5000) bOk = false;
+        }
+        check(bOk, "内置 6 条纯数学合成提示音 + 通道测试音时长与峰值均正常", builtins.size() + " 条");
+    }
 
     private static void qrCode() {
         compareQr("http://a.b:8088", QR_V1, "V1 21×21");

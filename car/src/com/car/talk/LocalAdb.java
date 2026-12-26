@@ -28,7 +28,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * 本机 ADB 客户端：车外喊话 App 直连本车的 adbd（127.0.0.1:5555 / 本机 IP:5555），
- * 用自己的 RSA 密钥对做认证后执行 shell 命令（pm enable / disable ICCOA 等）。
+ * 用自己的 RSA 密钥对做认证后执行 shell 命令（目前只用来看语音键松开没有）。
  *
  * 为什么需要它（2026-12-05 实车定稿）：
  *   · 普通 App 切换其它包的启用状态需要 signature|privileged 权限，实测必失败；

@@ -12,6 +12,7 @@ import android.media.AudioTrack;
  */
 final class LocalSpeaker {
     private final AudioTrack track;
+    private volatile boolean stopped = false;
 
     LocalSpeaker(int rate) {
         int min = AudioTrack.getMinBufferSize(rate,
@@ -25,30 +26,50 @@ final class LocalSpeaker {
 
     /** 流式分片：AudioTrack.write 是阻塞写，正好当背压，别丢片 */
     void write(byte[] pcm) {
-        if (pcm == null || pcm.length == 0) return;
+        if (pcm == null || pcm.length == 0 || stopped) return;
         int off = 0;
-        while (off < pcm.length) {
-            int n = track.write(pcm, off, pcm.length - off);
+        while (off < pcm.length && !stopped) {
+            int n = track.write(pcm, off, Math.min(2048, pcm.length - off));
             if (n <= 0) break;
             off += n;
         }
     }
 
-    /** 一次性播完整段 PCM（预设音效演练） */
+    /** 一次性播完整段 PCM（预设音效演练），支持外部中断停止 */
     static void playOnce(byte[] pcm, int rate) {
+        playOnce(pcm, rate, null);
+    }
+
+    interface CancelCheck { boolean isCancelled(); }
+
+    static void playOnce(byte[] pcm, int rate, CancelCheck cancel) {
         if (pcm == null || pcm.length == 0) return;
         LocalSpeaker s = new LocalSpeaker(rate);
         try {
-            s.write(pcm);
-            // 写完再等播放完，避免 AudioTrack 被提前释放造成尾音截断
-            int ms = pcm.length * 1000 / (rate * 2);
-            try { Thread.sleep(Math.max(50, ms)); } catch (InterruptedException ignore) { }
+            int off = 0;
+            while (off < pcm.length) {
+                if (cancel != null && cancel.isCancelled()) return;
+                int len = Math.min(2048, pcm.length - off);
+                int n = s.track.write(pcm, off, len);
+                if (n <= 0) break;
+                off += n;
+            }
+            // 等待尾音播完，期间每 60ms 响应一次取消请求
+            int remain = Math.min(400, Math.max(60, pcm.length * 1000 / (rate * 2)));
+            long endAt = System.currentTimeMillis() + remain;
+            while (System.currentTimeMillis() < endAt) {
+                if (cancel != null && cancel.isCancelled()) return;
+                try { Thread.sleep(50); } catch (InterruptedException ignore) { break; }
+            }
         } finally {
             s.stop();
         }
     }
 
     void stop() {
+        stopped = true;
+        try { track.pause(); } catch (Throwable ignore) { }
+        try { track.flush(); } catch (Throwable ignore) { }
         try { track.stop(); } catch (Throwable ignore) { }
         try { track.release(); } catch (Throwable ignore) { }
     }

@@ -89,17 +89,19 @@ public final class ChannelProbe {
         return result;
     }
 
-    /** 第一级：本机配置地址 + 各内网网段的常见主机 */
+    /** 第一级：本机配置地址 + 常见长城系 QNX 地址 + 各内网网段的常见主机 */
     private static List<String> quickCandidates(List<String> nets) {
         Set<String> out = new LinkedHashSet<>();
         out.add(ChannelConfig.host());
+        String[] known = {
+                "193.18.1.200", "193.18.1.1", "193.18.1.2",
+                "192.168.1.200", "192.168.100.1", "192.168.100.200",
+                "172.16.0.2", "172.16.1.200"
+        };
+        for (String k : known) out.add(k);
         String[] common = {"1", "2", "100", "128", "200", "254"};
         for (String net : nets) {
             for (String last : common) out.add(net + "." + last);
-        }
-        if (out.size() <= 1) {
-            String[] fallback = {"193.18.1", "172.16.0", "172.16.1", "192.168.1", "192.168.100"};
-            for (String n : fallback) for (String last : common) out.add(n + "." + last);
         }
         return new ArrayList<>(out);
     }
@@ -309,6 +311,52 @@ public final class ChannelProbe {
     private static void writeLine(OutputStream out, String s) throws IOException {
         out.write((s + "\n").getBytes(StandardCharsets.ISO_8859_1));
         out.flush();
+    }
+
+    /**
+     * 只读探测当前 QNX 主机可用的音频播放设备（/dev/snd/pcmC*D*p）与可写临时目录。
+     * 绝不修改任何系统分区或系统文件，方便其他长城系车型快速找到车外喇叭通道。
+     */
+    public static JSONObject probeAudioDevices() {
+        JSONObject out = new JSONObject();
+        QnxClient q = new QnxClient();
+        try {
+            q.connect();
+            q.drainInput();
+            String raw = q.exec(
+                    "ls -1 /dev/snd 2>/dev/null; echo CT_DIRS; "
+                    + "for d in /usr/nfs_share/common /tmp; do "
+                    + "[ -d \"$d\" ] && [ -w \"$d\" ] && echo \"W:$d/\"; done",
+                    600);
+            Set<String> devs = new LinkedHashSet<>();
+            Set<String> dirs = new LinkedHashSet<>();
+            java.util.regex.Matcher md = java.util.regex.Pattern
+                    .compile("pcmC(\\d+)D(\\d+)p").matcher(raw);
+            while (md.find()) {
+                devs.add(md.group(1) + ":" + md.group(2));
+            }
+            java.util.regex.Matcher mdir = java.util.regex.Pattern
+                    .compile("W:(/[0-9A-Za-z_./-]+/)").matcher(raw);
+            while (mdir.find()) {
+                dirs.add(mdir.group(1));
+            }
+            JSONArray da = new JSONArray();
+            for (String d : devs) da.put(d);
+            JSONArray wa = new JSONArray();
+            for (String w : dirs) wa.put(w);
+            out.put("ok", true);
+            out.put("devices", da);
+            out.put("dirs", wa);
+            out.put("host", ChannelConfig.address());
+        } catch (Throwable e) {
+            try {
+                out.put("ok", false);
+                out.put("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            } catch (Exception ignore) { }
+        } finally {
+            q.close();
+        }
+        return out;
     }
 
     private static String tail(String s) {
