@@ -20,3 +20,6 @@ rec_out.pcm
 .DS_Store
 Thumbs.db
 .idea/
+
+# tools/get-tools.sh 下载的打包和测试工具
+tools/.cache/

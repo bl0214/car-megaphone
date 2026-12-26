@@ -1,49 +1,5 @@
-# 坦克 400 Hi4-T 适配版 1.3.0-t400
-
-在上游 v1.2.24 的基础上重写了界面和大部分功能。分隔线以下是上游原来的说明，其中只有车型、车外通道、音频链路这几部分还适用。
-
-## 五个页面
-
-| 页面 | 做什么 | 主要代码 |
-|---|---|---|
-| 喊话 | 按住说话 / 点一下常开；切到「录音试听」后先录、先听、再播给车外；实时音波 | `BallTalk` `LiveTalk` `RecShout` `LiveMeter` |
-| 音效 | 点一下播到车外；录音、打字播报、手机传、U 盘导入 | `SoundLib` `ExtPlayer` `TtsHelper` `UploadServer` |
-| 唱歌 | 车里放原音，车外同步放伴奏，人声混进去 | `MusicEngine` `ExtStream`（整首一个文件，边放边改）`PieceOut`（退路，一片一片放）`AlignFinder` |
-| 场景 | 锁车、解锁、倒车、起步、停车自动响，各自选声音 | `Scenes` `SceneLogic` `SignalWatch` `SignalLearn` `SignalMatch` |
-| 设置 | 悬浮球、外观、车外喇叭、方向盘按键 | `FloatBallService` `ChannelProbe` |
-
-界面只有 `assets/ui/index.html` `ui.css` `ui.js` 三个文件，和原生之间的接口都在 `TalkHost.java` 的 `/api/*`。
-颜色有含义：橙色 = 声音会到车外，白色 = 选中或只在车里。
-
-## 改代码前要知道的
-
-- 车机的 WebView 是 Chromium 66，不认 flex 的 `gap`、`clamp()`、`?.`、`??` 等写法，`contract_test.js` 会查。
-- 车外的 `/bin/wave` 只有 8 kHz、16 位、单声道能出声；一次登录要 1.4～2.7 秒，所以连接是常备的。
-- **不要连接车厂的车辆服务**（`com.gwm.android.adapter.server` 等）：实车上会触发整车保护重启。车辆状态只走标准 Car API 和只读日志。
-- 车外的日志工具接管道会攒着不吐，`SignalWatch` 直接读终端输出，关键词在 App 里筛。
-- 车外同时登录的数量有限（QNX 默认 8 个终端，别的软件也要用）。平时占 4 个：喊话三条、音效一条；认了锁车信号再加一条。开不出新的就借喊话备着的那条，别再另开连接。
-- 发给车外的一行命令连换行不能超过 255 字节，超了会被终端截断。加了新命令要写进 `PureCheck` 的 `cmd` 那组。
-- 音频数据要等车外回 `CTGO_` 才能发，发早了会丢。车外不会回的话 `QnxClient.way` 自动换回上游的老写法。
-- 车外文件不能边放边改、或者放不下整首歌时，`ExtStream.rewriteOk` 变成 FALSE，歌和长音频改由 `PieceOut` 一片一片放。
-
-## 打包和自检
-
-```bash
-# 打包（密钥在上一级目录）
-BT=<build-tools> JAR=<android-28/android.jar> JAVA_HOME=<jdk17> ../cartalk-build.sh <输出.apk>
-# 全部自检，不需要车机
-JAVA_HOME=<jdk17> JAR=<android-28/android.jar> NODE=<node> CHROME=<Chromium 66> ./test.sh
-```
-
-自检里的车外系统是模拟的（`test/fakeqnx/`），可以模拟连接卡死、登录满了、存储满了、丢字、缺命令等情况。单跑一项：
-
-```bash
-LOG=1 FAKE_ARGS="--no-go" JAVA_HOME=<jdk17> bash test/ext_test.sh clip
-```
-
-真车上的声音效果、锁车时机、信号能不能读到，只能上车验证。
-
----
+> 这是上游 [car-outward-speaker](https://github.com/yonah0704/car-outward-speaker) v1.2.24 的原版说明，留作参考。
+> 车型、车外通道、音频链路这几部分仍然适用；界面、功能、打包方法已经变了，看仓库根目录的 README。
 
 <div align="center">
 

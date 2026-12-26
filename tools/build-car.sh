@@ -3,7 +3,7 @@
 #   BT=<build-tools 目录> JAR=<android-28/android.jar> JAVA_HOME=<jdk17> tools/build-car.sh <输出.apk>
 # 签名用 keys/tank400-sign.jks（不入库），密码在 keys/password.txt。换了密钥就不能覆盖安装旧版
 set -euo pipefail
-ROOT="$(cd "$(dirname "$0")/../car" && pwd -W)"; KEYS="$ROOT/../keys"; OUT="$1"
+ROOT="$(cd "$(dirname "$0")/../car" && pwd -W)"; KEYS="${KEYS:-$ROOT/../keys}"; OUT="$1"
 : "${BT:?}" "${JAR:?}" "${JAVA_HOME:?}"
 export JAVA_HOME
 JB="$(cygpath -u "$JAVA_HOME")/bin"
