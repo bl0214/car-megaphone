@@ -3,7 +3,8 @@
 #   export $(bash tools/get-tools.sh)            # 全要：BT JAR JAR34 CHROME 就都设好了
 #   export $(bash tools/get-tools.sh jar28)      # 只要其中几样：jar28 jar34 bt chrome
 # 另外要自己装：JDK 17（设好 JAVA_HOME）、Node 20 以上、Python 3
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "::error::get-tools.sh 第 $LINENO 行出错：$BASH_COMMAND" >&2' ERR
 D="$(cd "$(dirname "$0")" && pwd)/.cache"; mkdir -p "$D"
 
 need() {   # 目录 SHA-256 网址 [只解开哪些文件…]
@@ -12,7 +13,14 @@ need() {   # 目录 SHA-256 网址 [只解开哪些文件…]
   curl -fsSL --retry 3 -o "$D/$1.zip" "$3"
   echo "$2 *$D/$1.zip" | sha256sum -c - >&2
   rm -rf "${D:?}/$1"; mkdir "$D/$1"
-  unzip -q "$D/$1.zip" "${@:4}" -d "$D/$1"; rm "$D/$1.zip"; touch "$D/$1/.ok"
+  # 新一些的 Git Bash 不带 unzip，用 Python 解
+  python -I -c "
+import sys, zipfile, fnmatch
+src, out, want = sys.argv[1], sys.argv[2], sys.argv[3:]
+with zipfile.ZipFile(src) as z:
+    z.extractall(out, [n for n in z.namelist() if not want or any(fnmatch.fnmatch(n, w) for w in want)])
+" "$(cygpath -m "$D/$1.zip")" "$(cygpath -m "$D/$1")" "${@:4}"
+  rm "$D/$1.zip"; touch "$D/$1/.ok"
 }
 say() { echo "$1=$(cygpath -m "$D/$2")"; }
 
