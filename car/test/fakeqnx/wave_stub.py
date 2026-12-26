@@ -47,7 +47,7 @@ if head[:4] != b"RIFF" or size == 0 or size > os.path.getsize(path) - 44:
     note("conflict %d %d" % (size, os.path.getsize(path)))
     print("wave data size conflicts with file size"); sys.exit(1)
 
-period = frag / 16000.0
+period = frag / (2.0 * struct.unpack("<I", head[24:28])[0])
 t0 = time.time() + 0.045                   # 打开声卡的开销
 note("start %.3f size %d" % (t0, size))
 cap = open(os.path.join(play, stamp + ".pcm"), "wb", buffering=0)

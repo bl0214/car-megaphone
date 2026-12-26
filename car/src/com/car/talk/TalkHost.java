@@ -73,21 +73,25 @@ public class TalkHost {
         loadSettings();
         lib = new SoundLib(app);
         factory = new FactorySound(app, sp);
-        if (sp.getAll().get("ball_dbl") instanceof Boolean) {
-            /* 1.2.26 存的是「双击播放」开关，放的是当时选中的音效；现在直接存音效编号 */
-            String id = sp.getBoolean("ball_dbl", false) ? sp.getString("sel", "") : "";
-            sp.edit().putString("ball_dbl", lib.byId(id) == null ? "" : id).apply();
+        Object dbl = sp.getAll().get("ball_dbl");
+        if (dbl instanceof Boolean) {
+            /* 1.2.26 存的是「双击播放」开关，放的是当时选中的音效；1.3.0 存音效编号；现在存声音的来处，行车语也能选 */
+            String id = (Boolean) dbl ? sp.getString("sel", "") : "";
+            sp.edit().putString("ball_dbl", lib.byId(id) == null ? "" : "lib:" + id).apply();
+        } else if (dbl instanceof String && ((String) dbl).matches("s\\d+_\\d+")) {
+            sp.edit().putString("ball_dbl", "lib:" + dbl).apply();
         }
         rec = RecShout.get(app);
         music = MusicEngine.get(app);
         uploader = new UploadServer(app, lib);
         StreamDsp.PRIOR_DELAY = sp.getInt("aec_delay", 0);
         ExtPlayer.route = new ExtPlayer.Route() {
-            @Override public boolean play(final ExtPlayer.Job j, byte[] pcm) {
-                if (!isSandbox()) return music.claims() && music.playOver(j, pcm);
+            @Override public boolean play(final ExtPlayer.Job j, ExtPlayer.Pcm src) {
+                if (!isSandbox()) return music.claims() && music.playOver(j, src.get(RATE));
+                byte[] pcm = src.get(Clip.MASTER);
                 j.startAt = System.currentTimeMillis();
                 j.sounding = true;
-                LocalSpeaker.playOnce(pcm, RATE, new LocalSpeaker.CancelCheck() {
+                LocalSpeaker.playOnce(pcm, Clip.MASTER, new LocalSpeaker.CancelCheck() {
                     @Override public boolean isCancelled() { return j.stop || (j.hold != null && !j.hold.ok()); }
                 });
                 return true;
@@ -133,9 +137,10 @@ public class TalkHost {
         return chimeList;
     }
 
-    /** 有话要告诉用户：界面开着就在界面里提示，否则弹系统提示（悬浮球、方向盘键在后台用） */
+    /** 有话要告诉用户：界面开着就在界面里提示，否则弹系统提示（悬浮球、方向盘键在后台用）；连着手机就也告诉手机 */
     void notice(final String text) {
         if (text == null || text.length() == 0) return;
+        PhoneLink.get(app).note(text);
         if (BoardActivity.isForeground()) {
             noticeText = text;
             noticeSeq++;
@@ -195,8 +200,15 @@ public class TalkHost {
 
     // ---------------------------------------------------------------- 喊话
 
-    /** 录音试听模式：先录，听过再播 */
-    boolean recMode() { return "rec".equals(sp.getString("shout_mode", "live")); }
+    /**
+     * send 松手播出（默认，最响也最清楚）/ live 实时 / rec 录下来试听满意再播。
+     * 实时喊话时车外的声音会传回车内麦克风，放大多了就是一串回音，所以天生没法开到最响。
+     */
+    private String shoutMode() {
+        String m = sp.getString("shout_mode", "send");
+        return "live".equals(m) || "rec".equals(m) ? m : "send";
+    }
+    boolean recMode() { return "rec".equals(shoutMode()); }
 
     boolean talk(int kind, String src) {
         BallTalk.Listener l = new BallTalk.Listener() {
@@ -204,40 +216,119 @@ public class TalkHost {
         };
         stopCabin();
         /* 方向盘键的松手事件有的车拿不到：说完停 1.6 秒就自动收尾，监视在线时这个数不起作用 */
-        return BallTalk.begin(app, l, kind, "key".equals(src) ? 1600 : 0, src) != null;
+        return BallTalk.begin(app, l, kind, "key".equals(src) ? 1600 : 0, src, null, !"live".equals(shoutMode())) != null;
+    }
+
+    /** 车机自己的麦克风正在用 */
+    boolean micBusy() {
+        BallTalk t = BallTalk.CURRENT;
+        return rec.state() == RecShout.RECORDING || BallTalk.isLive() && t != null && !"phone".equals(t.src());
+    }
+
+    /** 手机说的话，车外已经响起来了 */
+    boolean phoneOnAir() {
+        BallTalk t = BallTalk.CURRENT;
+        return BallTalk.isLive() && t != null && "phone".equals(t.src()) && !t.deferred() && t.isStarted();
+    }
+
+    /**
+     * 手机当话筒，开始说。
+     * @param kind hold 按住说 / open 常开着说 / sing 跟着歌唱
+     * @return 没开成的原因；开成了返回空
+     */
+    String phoneTalk(String kind, boolean defer, PhoneMic mic, BallTalk.Listener l) {
+        if (micBusy()) return "车里的人正在说话";
+        stopCabin();
+        final String[] why = new String[1];
+        int k = "sing".equals(kind) ? BallTalk.SING : "open".equals(kind) ? BallTalk.LATCH : BallTalk.HOLD;
+        final BallTalk.Listener real = l;
+        final boolean[] up = new boolean[1];
+        BallTalk t = BallTalk.begin(app, new BallTalk.Listener() {
+            @Override public void onTalkState(boolean on, String msg) {
+                if (up[0]) real.onTalkState(on, msg); else if (!on) why[0] = msg;
+            }
+        }, k, 0, "phone", mic, defer);
+        up[0] = true;
+        return t != null ? null : why[0] == null ? "没开成" : why[0];
     }
 
     /** 把录好的那段播给车外 */
     JSONObject sendTake() {
-        if (rec.voice() == null) return errObj("还没有录音");
+        Clip c = rec.voice();
+        if (c == null) return errObj("还没有录音");
         if (WavUtil.effectiveLiveLevel() <= 0) return errObj("喊话音量是 0，先调大");
         rec.stopPreview();
-        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.SHOUT, "take", "录音喊话");
-        j.busyWaitMs = 2500;
-        start(j, new ExtPlayer.Pcm() { @Override public byte[] get() { return rec.rendered(); } });
+        sendClip(c);
         return ok();
     }
 
-    // ---------------------------------------------------------------- 音效
+    /** 播一段刚说的话 */
+    void sendClip(Clip c) { playOnce(RecShout.shaped(c), "你说的话"); }
 
-    JSONObject play(String id, boolean loop) {
-        SoundLib.Sound s = lib.byId(id);
-        final byte[] raw = s == null ? null : lib.getPcm(s);
-        if (raw == null) return errObj("这个音效已经不在了");
-        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, id, s.name);
-        j.rounds = loop ? 0 : 1;
-        j.gapMs = 800;
-        return playRaw(j, raw);
+    void playOnce(Clip c, String label) {
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.SHOUT, "take", label);
+        j.busyWaitMs = 2500;
+        j.outline = LiveMeter.outline(c.pcm, 120);
+        start(j, src(c));
     }
 
-    private JSONObject playRaw(ExtPlayer.Job j, final byte[] raw) {
-        if (WavUtil.effectiveSfxLevel() <= 0) return errObj("音效音量是 0，先调大");
-        /* 歌在放时音效叠到歌上，不用关麦；否则车外喇叭一次只能响一个 */
+    // ---------------------------------------------------------------- 行车语、音效
+
+    /** 一段声音从哪里来。ref: say:行车语 / lib:音效库编号 / chime:自带提示音 / default:场景的默认音 */
+    Clip clipOf(String ref) {
+        if (ref.startsWith("say:")) return Phrases.clip(app, ref.substring(4));
+        if (ref.startsWith("lib:")) return lib.clip(lib.byId(ref.substring(4)));
+        if (ref.startsWith("chime:")) return Scenes.get(app).chime(ref.substring(6));
+        if (ref.startsWith("default:")) return BuiltinSounds.scene(ref.substring(8));
+        return null;
+    }
+
+    /** 声音已经不在了返回空 */
+    String nameOf(String ref) {
+        if (ref.startsWith("say:")) {
+            JSONObject o = Phrases.byId(app, ref.substring(4));
+            return o == null ? "" : o.optString("name");
+        }
+        if (ref.startsWith("lib:")) {
+            SoundLib.Sound s = lib.byId(ref.substring(4));
+            return s == null ? "" : s.name;
+        }
+        JSONArray a = chimes();
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (o != null && ref.equals("chime:" + o.optString("file"))) return o.optString("name");
+        }
+        return "";
+    }
+
+    /** 每一轮重新按现在的音量做，循环播放时调音量马上生效。说话声跟喊话音量走 */
+    private static ExtPlayer.Pcm src(final Clip c) {
+        return new ExtPlayer.Pcm() {
+            @Override public int ms() { return c.ms(); }
+            @Override public byte[] get(int rate) {
+                return c.voice ? Render.out(c, Render.gain(WavUtil.effectiveLiveLevel()), 1, rate)
+                        : Render.out(c, Render.gain(WavUtil.effectiveSfxLevel()), Loud.soundPush(), rate);
+            }
+        };
+    }
+
+    JSONObject play(String ref, boolean loop) {
+        Clip c = clipOf(ref);
+        if (c == null) return errObj("这段声音已经不在了");
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, ref, nameOf(ref));
+        j.rounds = loop ? 0 : 1;
+        j.gapMs = 800;
+        return playClip(j, c);
+    }
+
+    private JSONObject playClip(ExtPlayer.Job j, Clip c) {
+        if ((c.voice ? WavUtil.effectiveLiveLevel() : WavUtil.effectiveSfxLevel()) <= 0) {
+            return errObj((c.voice ? "喊话" : "音效") + "音量是 0，先调大");
+        }
+        /* 歌在放时叠到歌上，不用关麦；否则车外喇叭一次只能响一个 */
         if (BallTalk.isLive() && !music.claims()) BallTalk.endCurrent();
         j.busyWaitMs = 2500;
-        start(j, new ExtPlayer.Pcm() {
-            @Override public byte[] get() { return normalize(raw, WavUtil.effectiveSfxLevel() / 10.0); }
-        });
+        start(j, src(c));
         return ok();
     }
 
@@ -257,19 +348,38 @@ public class TalkHost {
         if (j != null) j.stop = true;
     }
 
-    /** 车外立刻安静 */
+    /** 车外立刻安静。松手播出时录到一半的也不播；手机那边的常开跟着关掉 */
     void stopAll() {
-        BallTalk.endCurrent();
+        BallTalk.dropCurrent();
+        PhoneLink.get(app).pause();
         stopSound();
         music.pause();
         rec.stopPreview();
         stopCabin();
     }
 
-    /** 悬浮球双击：放指定的那个音效 */
-    void playQuick() {
-        JSONObject r = play(sp.getString("ball_dbl", ""), false);
+    /** 悬浮球双击：放指定的那一段 */
+    void playQuick() { tap(sp.getString("ball_dbl", "")); }
+
+    /** 悬浮球上的句子：点一下播，正在播的再点一下停 */
+    void tap(String ref) {
+        ExtPlayer.Job j = ExtPlayer.get().current();
+        if (j != null && j.id.equals(ref)) { stopSound(); return; }
+        JSONObject r = play(ref, false);
         if (!r.optBoolean("ok")) notice(r.optString("error"));
+    }
+
+    /** 别的软件发广播来放：按名字找，自己的声音优先，再找行车语 */
+    void playNamed(String name) {
+        SoundLib.Sound s = lib.findByName(name);
+        String ref = s == null ? "" : "lib:" + s.id;
+        JSONArray a = Phrases.list(app);
+        for (int i = 0; ref.length() == 0 && i < a.length(); i++) {
+            JSONObject o = a.optJSONObject(i);
+            if (name.equals(o.optString("name")) || name.equals(o.optString("id"))) ref = "say:" + o.optString("id");
+        }
+        if (ref.length() == 0) { Log.w(TAG, "广播要放的「" + name + "」不存在"); return; }
+        tap(ref);
     }
 
     // ---------------------------------------------------------------- 车里试听
@@ -280,27 +390,18 @@ public class TalkHost {
     private void stopCabin() { cabinSeq++; cabinKey = ""; }
 
     /** 在车里放一段；同一段再点一次就停 */
-    private void cabin(String key, final byte[] pcm) {
+    private void cabin(String key, final Clip c) {
         if (key.equals(cabinKey)) { stopCabin(); return; }
         final int seq = ++cabinSeq;
         cabinKey = key;
         new Thread(new Runnable() {
             @Override public void run() {
-                LocalSpeaker.playOnce(pcm, RATE, new LocalSpeaker.CancelCheck() {
+                LocalSpeaker.playOnce(Render.cabin(c), c.rate, new LocalSpeaker.CancelCheck() {
                     @Override public boolean isCancelled() { return seq != cabinSeq; }
                 });
                 if (seq == cabinSeq) cabinKey = "";
             }
         }, "cabin").start();
-    }
-
-    /** ref: lib:编号 / chime:文件 / default:场景 */
-    private byte[] pcmOf(String ref) {
-        byte[] p = null;
-        if (ref.startsWith("lib:")) p = lib.getPcm(lib.byId(ref.substring(4)));
-        else if (ref.startsWith("chime:")) p = Scenes.get(app).chime(ref.substring(6));
-        else if (ref.startsWith("default:")) p = BuiltinSounds.sceneDefaultPcm(ref.substring(8));
-        return p == null ? null : normalize(p, 0.8);
     }
 
     // ---------------------------------------------------------------- 页面入口
@@ -311,13 +412,27 @@ public class TalkHost {
      */
     @JavascriptInterface
     public String live(int since) {
+        return LiveMeter.since(since) + "|" + sig() + "." + noticeSeq;
+    }
+
+    /** 状态签名：变了就说明有东西开始或结束 */
+    String sig() {
         ExtPlayer.Job j = ExtPlayer.get().current();
         BallTalk t = BallTalk.CURRENT;
         int sig = (BallTalk.isLive() ? 1 : 0) | (t != null && t.isStarted() ? 2 : 0) | rec.state() << 2
                 | (j == null ? 0 : j.sounding ? 32 : 16) | (music.playing() ? 64 : 0)
                 | (cabinKey.length() > 0 ? 128 : 0) | (rec.previewing() ? 256 : 0);
-        return LiveMeter.since(since) + "|" + sig + "." + (j == null ? 0 : System.identityHashCode(j)) + "." + noticeSeq;
+        return sig + "." + (j == null ? 0 : System.identityHashCode(j)) + "." + PhoneLink.get(app).sig();
     }
+
+    /** 手机调的接口：和页面用的是同一套，慢的也在这个线程里做完再返回 */
+    JSONObject rpc(String path, JSONObject body) {
+        inline.set(true);
+        try { return new JSONObject(handle(path, body, 0)).getJSONObject("data"); }
+        catch (Exception e) { return errObj(msg(e)); }
+        finally { inline.remove(); }
+    }
+    private final ThreadLocal<Boolean> inline = new ThreadLocal<Boolean>();
 
     @JavascriptInterface
     public String call(String req) {
@@ -343,10 +458,12 @@ public class TalkHost {
                     return sync(errObj(""));       // 原因已经由 notice 提示
                 }
                 return sync(ok());
-            case "/api/talk/stop": BallTalk.endCurrent(); return sync(ok());
+            case "/api/talk/stop":
+                if (b.optBoolean("drop")) BallTalk.dropCurrent(); else BallTalk.endCurrent();
+                return sync(ok());
             case "/api/shout_mode":
-                sp.edit().putString("shout_mode", "rec".equals(b.optString("mode")) ? "rec" : "live").apply();
-                BallTalk.endCurrent();
+                BallTalk.dropCurrent();
+                sp.edit().putString("shout_mode", b.optString("mode")).apply();
                 return sync(ok());
             case "/api/fx":
                 WavUtil.voiceMode = Math.max(0, Math.min(4, b.optInt("mode", 0)));
@@ -364,18 +481,21 @@ public class TalkHost {
             case "/api/rec/preview": stopCabin(); rec.togglePreview(); return sync(ok());
             case "/api/rec/send": return sync(sendTake());
             case "/api/rec/save": {
-                byte[] v = rec.voice();
+                Clip v = rec.voice();
                 if (v == null) return sync(errObj("还没有录音"));
-                return sync(added(lib.addPcm8k(nameOr(b, "录音"), v)));
+                return sync(added(lib.add(nameOr(b, "录音"), v)));
             }
 
-            /* ---- 音效 ---- */
-            case "/api/play": return sync(play(b.optString("id"), b.optBoolean("loop")));
-            case "/api/stop": stopAll(); return sync(ok());
+            /* ---- 行车语、音效 ---- */
+            case "/api/say": return sync(ok().put("list", Phrases.list(app)).put("who", Phrases.who));
+            case "/api/play": return sync(play(b.optString("ref"), b.optBoolean("loop")));
+            case "/api/stop":
+                if (b.optBoolean("sound")) stopSound(); else stopAll();
+                return sync(ok());
             case "/api/volume": return sync(setVolume(b));
             case "/api/listen": {
                 String ref = b.optString("ref");
-                byte[] p = pcmOf(ref);
+                Clip p = clipOf(ref);
                 if (p == null) return sync(errObj("这段声音读不出来"));
                 cabin(ref, p);
                 return sync(ok());
@@ -383,14 +503,18 @@ public class TalkHost {
             case "/api/sound/delete": {
                 String gone = b.optString("id");
                 lib.delete(gone);
-                if (gone.equals(sp.getString("ball_dbl", ""))) sp.edit().putString("ball_dbl", "").apply();
+                if (("lib:" + gone).equals(sp.getString("ball_dbl", ""))) sp.edit().putString("ball_dbl", "").apply();
                 Scenes.get(app).forget(gone);
+                FloatBallService.restyle();
                 return sync(ok());
             }
-            case "/api/sound/rename": lib.rename(b.optString("id"), b.optString("name")); return sync(ok());
+            case "/api/sound/rename":
+                lib.rename(b.optString("id"), b.optString("name"));
+                FloatBallService.restyle();
+                return sync(ok());
             case "/api/sound/builtins": return async(new Task() { @Override public JSONObject run() throws Exception { return addBuiltins(); } }, id);
             case "/api/tts": return async(new Task() { @Override public JSONObject run() throws Exception { return tts(b); } }, id);
-            case "/api/files": return async(new Task() { @Override public JSONObject run() throws Exception { return files(); } }, id);
+            case "/api/files": return async(new Task() { @Override public JSONObject run() throws Exception { return b.optBoolean("pic") ? pictures() : files(); } }, id);
             case "/api/import": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
                     File f = new File(b.optString("path"));
@@ -398,6 +522,7 @@ public class TalkHost {
                     return added(lib.add(f.getName(), UploadServer.readFile(f)));
                 }
             }, id);
+            case "/api/phone": PhoneLink.get(app).op(b.optString("op"), b.optString("id")); return sync(ok());
             case "/api/upload":
                 if (b.optBoolean("on", true)) uploader.start(); else uploader.stop();
                 if (b.has("keep")) sp.edit().putBoolean("upload_on", b.optBoolean("keep")).apply();
@@ -440,7 +565,17 @@ public class TalkHost {
                 channelChanged();
                 return sync(ok());
             case "/api/channel/test":
-                return sync(playRaw(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.testChimePcm()));
+                return sync(playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.test()));
+            case "/api/hd": return sync(hd(b));
+            case "/api/diag": return async(new Task() { @Override public JSONObject run() throws Exception { return Diag.run(app); } }, id);
+            case "/api/ball_pic": return async(new Task() {
+                @Override public JSONObject run() throws Exception {
+                    if (b.optString("path").length() == 0) BallPic.clear(app);
+                    else BallPic.set(app, UploadServer.readFile(new File(b.optString("path"))));
+                    return ok();
+                }
+            }, id);
+            case "/api/reset": reset(); return sync(ok());
             case "/api/factory/restore": factory.restore(); return sync(ok());
             default: return sync(errObj("未知接口：" + path));
         }
@@ -474,28 +609,79 @@ public class TalkHost {
 
     private JSONObject addBuiltins() throws Exception {
         int n = 0;
-        for (java.util.Map.Entry<String, byte[]> en : BuiltinSounds.all().entrySet()) {
+        for (java.util.Map.Entry<String, Clip> en : BuiltinSounds.all().entrySet()) {
             if (lib.findByName(en.getKey()) != null) continue;
-            lib.addPcm8k(en.getKey(), en.getValue());
+            lib.add(en.getKey(), en.getValue());
             n++;
         }
         return ok().put("added", n);
     }
 
     private String ttsText = "";
-    private byte[] ttsPcm;
+    private Clip ttsClip;
 
     private synchronized JSONObject tts(JSONObject b) throws Exception {
         String text = b.optString("text", "").trim(), act = b.optString("act", "play");
-        if (!text.equals(ttsText) || ttsPcm == null) {
-            ttsPcm = TtsHelper.synthesizeToPcm8k(app, text);
+        if (!text.equals(ttsText) || ttsClip == null) {
+            ttsClip = TtsHelper.say(app, text);
             ttsText = text;
         }
-        if ("save".equals(act)) {
-            return added(lib.addPcm8k(text.length() > 14 ? text.substring(0, 14) : text, ttsPcm));
+        if ("save".equals(act)) return added(lib.add(text.length() > 14 ? text.substring(0, 14) : text, ttsClip));
+        if ("car".equals(act)) { cabin("tts", ttsClip); return ok(); }
+        return playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "tts", text), ttsClip);
+    }
+
+    /**
+     * 高清音质（48 kHz）：放一句试听，用户说听得到才打开。
+     * way: 0 普通音质；1、2 是两种播放参数，不同的车外系统认的不一样。
+     */
+    private JSONObject hd(JSONObject b) {
+        int way = clamp(b.optInt("way"), 0, 2);
+        if (b.optBoolean("set")) {
+            sp.edit().putInt("hd", way).apply();
+            ExtPlayer.hdWay = way;
+            standby();
+            return ok();
         }
-        if ("car".equals(act)) { cabin("tts", normalize(ttsPcm, 0.8)); return ok(); }
-        return playRaw(new ExtPlayer.Job(ExtPlayer.CLIP, "tts", text), ttsPcm);
+        if (isSandbox()) return errObj("现在是演练，声音只在车里放。先切回车外");
+        if (way > 0 && !ExtPlayer.get().canPull()) return errObj("这台车的车外系统不能自己取文件，用不了高清");
+        Clip c = Phrases.clip(app, "demo");
+        if (c == null) return errObj("试听的声音读不出来");
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "hd" + way, way == 0 ? "普通音质" : "高清音质");
+        j.hdWay = way;
+        return playClip(j, c);
+    }
+
+    /** U 盘和车机里能当悬浮球图片的 */
+    private JSONObject pictures() throws Exception {
+        JSONArray a = new JSONArray();
+        File sd = android.os.Environment.getExternalStorageDirectory();
+        for (String d : new String[]{"Download", "Pictures", "DCIM"}) UploadServer.walk(new File(sd, d), 0, 2, a, UploadServer.PICTURE);
+        UploadServer.scanUsb(2, a, UploadServer.PICTURE);
+        return ok().put("pics", a);
+    }
+
+    /** 回到刚装好的样子。录音、音效、歌、配对过的手机、识别好的锁车信号都不动 */
+    private void reset() {
+        stopAll();
+        java.util.List<String> keep = java.util.Arrays.asList("seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_sig_key",
+                "scene_sig_lock", "scene_sig_unlock", "scene_sig_steady", "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra",
+                "aec_delay", "factory_back");
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : sp.getAll().keySet()) if (!keep.contains(k)) e.remove(k);
+        e.putBoolean("scene_loop_hazard", false).commit();
+        loadSettings();
+        BallPic.clear(app);
+        music.setLevel(6);
+        music.setAlign(0);
+        VrKeyReceiver.stopCurrent();
+        HardKeyBinderMonitor.stop();
+        Scenes.get(app).defaults();
+        PhoneLink.get(app).sync();
+        applyBall();
+        FloatBallService.restyle();
+        BoardActivity a = ui;
+        if (a != null) a.applyTheme();
     }
 
     /** U 盘和车机里能导入的音频 */
@@ -508,11 +694,17 @@ public class TalkHost {
 
     private JSONObject settings(JSONObject b) throws Exception {
         SharedPreferences.Editor e = sp.edit();
-        String[] flags = {"autostart", "nr", "vb"};
+        String[] flags = {"autostart", "nr", "vb", "phone", "ext_play"};
         for (String f : flags) if (b.has(f)) e.putBoolean(f, b.optBoolean(f));
-        String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl"};
+        String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl", "ball_form", "say_who", "quick"};
         for (String t : texts) if (b.has(t)) e.putString(t, b.optString(t));
+        if (b.has("say_who")) Phrases.who = "m".equals(b.optString("say_who")) ? "m" : "f";
+        if (b.has("loud")) {
+            Loud.strength = clamp(b.optInt("loud"), 0, 2);
+            e.putInt("loud", Loud.strength);
+        }
         if (b.has("ball")) e.putBoolean("ball", b.optBoolean("ball"));
+        if (b.has("ball_op")) e.putInt("ball_op", clamp(b.optInt("ball_op"), 3, 10));
         if (b.has("mode")) {
             mode = SAND.equals(b.optString("mode")) ? SAND : QNX;
             e.putString("mode", mode);
@@ -526,7 +718,8 @@ public class TalkHost {
             else { VrKeyReceiver.stopCurrent(); HardKeyBinderMonitor.stop(); }
         }
         e.apply();
-        if (b.has("ball")) applyBall();
+        if (b.has("phone")) PhoneLink.get(app).sync();
+        if (b.has("ball") || b.has("phone")) applyBall();
         FloatBallService.restyle();
         BoardActivity a = ui;
         if (b.has("theme") && a != null) a.applyTheme();
@@ -561,8 +754,9 @@ public class TalkHost {
                 .put("kind", !on || t == null ? "" : t.kind() == BallTalk.SING ? "sing" : t.kind() == BallTalk.LATCH ? "latch" : "hold")
                 .put("src", on && t != null ? t.src() : "")
                 .put("started", on && t != null && t.isStarted())
+                .put("deferred", on && t != null && t.deferred())
                 .put("ms", on && t != null ? t.elapsedMs() : 0));
-        o.put("shout_mode", recMode() ? "rec" : "live");
+        o.put("shout_mode", shoutMode());
         o.put("rec", rec.json());
         o.put("fx", WavUtil.voiceMode);
 
@@ -571,17 +765,20 @@ public class TalkHost {
                 .put("kind", j.kind == ExtPlayer.CLIP ? "clip" : j.kind == ExtPlayer.SHOUT ? "take" : "scene")
                 .put("id", j.id).put("label", j.label).put("sounding", j.sounding).put("loop", j.rounds == 0)
                 .put("round", j.round).put("dur", j.durMs)
-                .put("ms", j.sounding ? Math.max(0, System.currentTimeMillis() - j.startAt) : 0));
+                .put("ms", j.sounding ? Math.max(0, System.currentTimeMillis() - j.startAt) : 0)
+                .put("outline", j.outline == null ? null : new JSONArray(j.outline)));
         o.put("cabin", cabinKey);
         o.put("song", music.playing());
         o.put("vol", new JSONObject().put("talk", WavUtil.volumeLevel).put("sfx", WavUtil.sfxVolumeLevel));
 
         JSONArray a = new JSONArray();
         for (SoundLib.Sound s : lib.all()) {
-            a.put(new JSONObject().put("id", s.id).put("name", s.name).put("dur", Math.round(s.dur * 1000))
+            a.put(new JSONObject().put("id", s.id).put("name", s.name).put("voice", s.voice()).put("dur", Math.round(s.dur * 1000))
                     .put("wave", s.wave == null ? new JSONArray() : s.wave));
         }
         o.put("sounds", a);
+        o.put("quick", quick());
+        o.put("phone", PhoneLink.get(app).json());
         o.put("notice", new JSONObject().put("seq", noticeSeq).put("text", noticeText));
         o.put("mic", granted(android.Manifest.permission.RECORD_AUDIO));
         o.put("store", granted(android.Manifest.permission.READ_EXTERNAL_STORAGE));
@@ -590,6 +787,20 @@ public class TalkHost {
         o.put("theme", sp.getString("theme", "auto"));
         o.put("dark", dark());
         return o;
+    }
+
+    /** 首页的常用句，用户自己挑、自己排 */
+    private static final String QUICK = "say:thanks,say:sorry,say:after_you,say:excuse,say:beam,say:light,say:move,say:reverse";
+
+    JSONArray quick() throws Exception {
+        JSONArray a = new JSONArray();
+        for (String ref : sp.getString("quick", QUICK).split(",")) {
+            String n = nameOf(ref);
+            if (n.length() == 0) continue;
+            JSONObject p = ref.startsWith("say:") ? Phrases.byId(app, ref.substring(4)) : null;
+            a.put(new JSONObject().put("ref", ref).put("name", n).put("text", p != null ? p.optString("text") : ref.startsWith("lib:v") ? "我的" : "音效"));
+        }
+        return a;
     }
 
     private JSONObject musicJson(boolean list) throws Exception {
@@ -610,10 +821,15 @@ public class TalkHost {
         o.put("ball", new JSONObject().put("on", sp.getBoolean("ball", true))
                 .put("showing", FloatBallService.running).put("allowed", FloatBallService.canDraw(app))
                 .put("size", sp.getString("ball_sz", "m")).put("tap", sp.getString("ball_tap", "open"))
-                .put("dbl", sp.getString("ball_dbl", "")));
+                .put("dbl", sp.getString("ball_dbl", "")).put("dbl_name", nameOf(sp.getString("ball_dbl", "")))
+                .put("form", sp.getString("ball_form", "one")).put("op", sp.getInt("ball_op", 10)).put("pic", BallPic.dataUrl(app)));
+        o.put("phone", PhoneLink.get(app).json().put("list", PhoneLink.get(app).list()));
+        o.put("ext_play", sp.getBoolean("ext_play", false));
         o.put("autostart", sp.getBoolean("autostart", false));
         o.put("nr", sp.getBoolean("nr", false));
         o.put("vb", sp.getBoolean("vb", false));
+        o.put("loud", Loud.strength);
+        o.put("hd", new JSONObject().put("way", ExtPlayer.hdWay).put("can", ExtPlayer.get().canPull()));
         o.put("vrkey", sp.getBoolean(VrKeyReceiver.PREF_KEY, false));
         o.put("vrkey_link", HardKeyBinderMonitor.isReady() ? "direct" : VrKeyUpMonitor.status());
         o.put("iccoa", Iccoa.isEnabled(app));
@@ -697,39 +913,12 @@ public class TalkHost {
         WavUtil.sfxVolumeLevel = clamp(sp.getInt("sfx_level", WavUtil.SFX_VOLUME_DEFAULT), 0, 10);
         WavUtil.voiceMode = clamp(sp.getInt("voice_mode", WavUtil.VOICE_NORMAL), 0, 4);
         mode = sp.getString("mode", QNX);
+        Loud.strength = clamp(sp.getInt("loud", 2), 0, 2);
+        ExtPlayer.hdWay = clamp(sp.getInt("hd", 0), 0, 2);
+        Phrases.who = "m".equals(sp.getString("say_who", "f")) ? "m" : "f";
     }
 
     // ---------------------------------------------------------------- 音频工具
-
-    /** 把最响处拉到满幅的 peakTarget 倍。按峰值拉，不同来源的音效响度才接近 */
-    static byte[] normalize(byte[] pcm, double peakTarget) {
-        int peak = 0;
-        for (int i = 0; i + 1 < pcm.length; i += 2) {
-            peak = Math.max(peak, Math.abs((short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8))));
-        }
-        double k = peak < 64 ? 1 : peakTarget * 32767.0 / peak;
-        byte[] out = new byte[pcm.length & ~1];
-        for (int i = 0; i < out.length; i += 2) {
-            int s = (int) Math.round((short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8)) * k);
-            s = Math.max(-32768, Math.min(32767, s));
-            out[i] = (byte) s;
-            out[i + 1] = (byte) (s >> 8);
-        }
-        return out;
-    }
-
-    static byte[] stereoToMono(byte[] pcm) {
-        int n = pcm.length / 4;
-        byte[] out = new byte[n * 2];
-        for (int i = 0; i < n; i++) {
-            int l = (short) ((pcm[i * 4] & 0xFF) | (pcm[i * 4 + 1] << 8));
-            int r = (short) ((pcm[i * 4 + 2] & 0xFF) | (pcm[i * 4 + 3] << 8));
-            short m = (short) ((l + r) / 2);
-            out[i * 2] = (byte) (m & 0xFF);
-            out[i * 2 + 1] = (byte) ((m >> 8) & 0xFF);
-        }
-        return out;
-    }
 
     static String dbfs(int peak) {
         if (peak <= 0) return "-inf";
@@ -784,6 +973,10 @@ public class TalkHost {
     private interface Task { JSONObject run() throws Exception; }
 
     private String async(final Task t, int jsId) {
+        if (inline.get() != null) {
+            try { return sync(t.run()); }
+            catch (Exception e) { Log.w(TAG, "接口出错: " + e); return sync(errObj(msg(e))); }
+        }
         final int id = jsId > 0 ? jsId : ++callSeq;
         new Thread(new Runnable() {
             @Override public void run() {

@@ -33,37 +33,92 @@ const doing = d => `[data-do="${d}"]`;
 
 const STEPS = {
   async talk() {
+    const st = () => js(`document.querySelector('#stage').dataset.s`);
     await shot('talk-idle');
     let [x, y] = await at('#stage');
+    check(x < W * 0.35, '喊话键在左手边');
+    await touch('touchStart', x, y);
+    await sleep(1600);
+    check(await js('__mock.d.talk.on && __mock.d.talk.kind') === 'hold' && await st() === 'send', '松手播出：按下去开始录');
+    await shot('talk-send');
+    await touch('touchEnd');
+    await sleep(900);
+    check(await js('__mock.d.now && __mock.d.now.kind') === 'take' && await st() === 'take', '松手就播到车外');
+    await shot('talk-take');
+    await touch('touchStart', x, y);
+    await sleep(500);
+    check(await st() === 'send', '还在播也能接着说下一句');
+    for (let i = 1; i <= 8; i++) await touch('touchMove', x + i * 90, y);
+    await sleep(100);
+    check((await js(`document.querySelector('#stage h1').textContent`)).includes('不播'), '滑出去会提示松手就不播');
+    await shot('talk-drop');
+    await touch('touchEnd');
+    await sleep(300);
+    check(!await js('__mock.d.now') && await st() === 'idle', '滑出去松手，不播');
+    await tap('#stage');
+    await sleep(400);
+    await tap(doing('drop'));
+    check(!await js('__mock.d.now') && !await js('__mock.d.talk.on'), '点一下录着，可以不播');
+
+    await tap(doing('mode:live'));
+    [x, y] = await at('#stage');
     await touch('touchStart', x, y);
     await sleep(450);
-    check(await js('__mock.d.talk.on && __mock.d.talk.kind') === 'hold', '按下去立刻开始喊话');
+    check(await st() === 'wait', '实时：按下去立刻开始');
     await shot('talk-wait');
     await sleep(3200);
-    check(await js(`document.querySelector('#stage').dataset.s`) === 'air', '接通后整块变橙色');
+    check(await st() === 'air', '接通后整块变橙色');
     await shot('talk-air');
-    await touch('touchMove', x + 300, y + 100);
+    await touch('touchMove', x + 700, y + 100);
     await sleep(100);
-    check(await js('__mock.d.talk.on'), '手指滑动不会中断');
+    check(await js('__mock.d.talk.on'), '实时喊话时手指滑动不会中断');
     await touch('touchEnd');
     await sleep(250);
-    check(!await js('__mock.d.talk.on') && await js(`document.querySelector('#stage').dataset.s`) === 'idle', '松手就停');
+    check(!await js('__mock.d.talk.on') && await st() === 'idle', '松手就停');
     await tap('#stage');
     await sleep(300);
     check(await js('__mock.d.talk.on && __mock.d.talk.kind') === 'latch', '点一下 = 一直开着');
     await tap('#stage');
     check(!await js('__mock.d.talk.on'), '再点一下关');
-    await tap('.lvl');
-    check(await js('__mock.d.vol.talk') === 5, '点音量条中间 = 5');
-    [x, y] = await at('.lvl');
+    await js(`__mock.d.phone.peer='小米 14';__mock.d.talk={on:true,kind:'latch',src:'phone',at:Date.now()-5000};refresh()`);
+    await sleep(300);
+    await shot('talk-phone');
+    [x, y] = await at('#stage');
     await touch('touchStart', x, y);
-    for (let i = 1; i <= 10; i++) await touch('touchMove', x + i * 25, y + i * 6);
+    await sleep(400);
+    check(await js('__mock.d.talk.src') === 'page', '手机在说话时，按住就换成车里说');
+    await touch('touchEnd');
+    await js(`__mock.d.phone.peer='';refresh()`);
+
+    await tap('.home .lvl');
+    check(await js('__mock.d.vol.talk') === 5, '点音量条中间 = 5');
+    [x, y] = await at('.home .lvl');
+    const wide = await js(`document.querySelector('.home .lvl').clientWidth`);
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', x + i * wide * 0.04, y + i * 3);
     await touch('touchEnd');
     await sleep(100);
     check(await js('__mock.d.vol.talk') === 9, '拖动音量条跟手');
+    await tap(doing('fxs'));
+    await shot('sheet-fx');
     await tap(doing('fx:2'));
     check(await js('__mock.d.fx') === 2, '换声音效果');
-    await js('__mock.api.volume({talk:8});__mock.api.fx({mode:0});refresh()');
+    await js('goBack()');
+    await js('__mock.api.volume({talk:8});__mock.api.fx({mode:0});__mock.api.shout_mode({mode:"send"});refresh()');
+
+    await tap('.quick .say', 2);
+    await sleep(900);
+    check(await js('__mock.d.now && __mock.d.now.id') === 'say:after_you', '首页的常用句一点就播');
+    await shot('talk-say');
+    await tap('.quick .say', 2);
+    check(!await js('__mock.d.now'), '再点一下停');
+    await js(`__mock.d.phone.ask={id:'q1',name:'小米 14',code:'4821'};refresh()`);
+    await sleep(200);
+    await shot('sheet-ask');
+    await tap(doing('phoneOp:allow'));
+    await sleep(200);
+    check(await js('S.phone.peer') === '小米 14' && !await js(`document.querySelector('#mask').className`), '新手机要在车机上点允许');
+    await js(`__mock.d.phone.peer='';__mock.d.phone.list.pop();refresh()`);
   },
   async rec() {
     await tap(doing('mode:rec'));
@@ -84,20 +139,43 @@ const STEPS = {
     await tap(doing('recSend'));
     await sleep(1500);
     check(await js(`document.querySelector('#stage').dataset.s`) === 'take', '播给车外');
-    await shot('rec-send');
+    await shot('rec-play');
     await sleep(3000);
     await tap(doing('recSave'));
     await sleep(200);
-    check(await js('S.sounds.length') === 11, '存成音效');
+    check(await js('S.sounds.length') === 11 && await js('S.sounds[10].voice'), '存起来，进「我的」行车语');
     await tap(doing('recRedo'));
-    await js(`__mock.api['sound/delete']({id:'s10'});__mock.api.shout_mode({mode:'live'});refresh()`);
+    await js(`__mock.api['sound/delete']({id:'v10'});__mock.api.shout_mode({mode:'send'});refresh()`);
   },
   async sound() {
     await tap('[data-tab=sound]');
+    await sleep(200);
+    await shot('say');
+    check(await js(`document.querySelectorAll('.says').length`) === 6, '行车语按场合分组，自己的在最前');
+    await tap(doing('say:say:beam'));
+    await sleep(900);
+    check(await js('__mock.d.now && __mock.d.now.id') === 'say:beam', '行车语一点就播');
+    await tap('#stop');
+    await tap(doing('set.say_who:m'));
+    await sleep(150);
+    check(await js('SAY.who') === 'm', '换成男声');
+    await tap(doing('edit:home'));
+    await shot('say-pick');
+    await tap(doing('say:say:rest'));
+    check(await js('S.quick.length') === 8, '首页满 8 个就不再加');
+    await tap(doing('say:say:thanks'));
+    await tap(doing('say:say:rest'));
+    await sleep(100);
+    check(await js(`S.quick.map(function(x){return x.ref}).join()`) === 'say:sorry,say:after_you,say:excuse,say:beam,say:light,say:move,say:reverse,say:rest', '挑首页的句子，按点的先后排');
+    await tap(doing('edit:'));
+    await tap(doing('edit:manage'));
+    await shot('say-manage');
+    await tap(doing('edit:'));
+    await tap(doing('kind:sfx'));
     await shot('sound');
     await tap('.tile', 3);
     await sleep(1500);
-    check(await js('__mock.d.now && __mock.d.now.id') === 's3' && await js(`document.querySelectorAll('.tile.play').length`) === 1, '点一下就播');
+    check(await js('__mock.d.now && __mock.d.now.id') === 'lib:s3' && await js(`document.querySelectorAll('.tile.play').length`) === 1, '音效点一下就播');
     await shot('sound-play');
     await tap('.tile', 3);
     check(!await js('__mock.d.now'), '再点一下停');
@@ -108,19 +186,19 @@ const STEPS = {
     await tap('#stop');
     check(!await js('__mock.d.now'), '左下角停止');
     await tap(doing('loop:0'));
-    await tap(doing('manage'));
+    await tap(doing('edit:manage'));
     await tap('.tile', 0);
     await js(`document.querySelector('#newName').value='叮咚'`);
     await shot('sound-edit');
     await tap(doing('rename:s0'));
     check(await js('S.sounds[0].name') === '叮咚', '改名');
-    await tap('.tile', 9);
-    await tap(doing('del:s9'));
+    await tap('.tile', 7);
+    await tap(doing('del:s7'));
     check(await js('S.sounds.length') === 10, '删除要点两下，第一下不删');
-    await tap(doing('del:s9'));
+    await tap(doing('del:s7'));
     await sleep(100);
     check(await js('S.sounds.length') === 9, '第二下才删');
-    await tap(doing('manage'));
+    await tap(doing('edit:'));
     await tap(doing('tts'));
     await js(`document.querySelector('#ttsText').value='请让一让，谢谢'`);
     await shot('sheet-tts');
@@ -147,7 +225,7 @@ const STEPS = {
     await tap(doing('phone'));
     await sleep(300);
     await shot('sheet-phone');
-    await tap('.x');
+    await tap('#sheet .x');
     await sleep(200);
     check(!await js('__mock.d.up.on'), '关掉弹层就关掉传输服务');
   },
@@ -223,24 +301,61 @@ const STEPS = {
     check(await js('__mock.d.set.ball_sz') === 'l', '悬浮球大小');
     await tap(doing('set.autostart:0'));
     check(await js('__mock.d.set.autostart') === false, '开关写回');
+    for (const f of ['duo', 'card']) { await tap(doing('set.ball_form:' + f)); await sleep(150); await shot('setup-ball-' + f); }
+    check(await js('__mock.d.set.ball_form') === 'card', '悬浮球样子');
+    await tap('.tune .lvl');
+    await sleep(100);
+    check(await js('__mock.d.set.ball_op') === 5, '悬浮球深浅');
+    await js('__mock.d.set.ball_op=10');
     await tap(doing('dbl'));
-    await tap(doing('setDbl:s2'));
-    check(await js('__mock.d.set.ball_dbl') === 's2', '双击音效');
-    for (const p of ['look', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
+    await sleep(100);
+    await shot('sheet-dbl');
+    await tap(doing('setDbl:lib:s2'));
+    check(await js('__mock.d.set.ball_dbl') === 'lib:s2', '双击放哪一段');
+    await tap(doing('page:voice'));
+    await tap(doing('set.loud:1'));
+    await sleep(100);
+    check(await js('__mock.d.set.loud') === 1, '响度');
+    await js('__mock.d.set.loud=2');
+    await tap(doing('hd'));
+    await shot('sheet-hd');
+    await tap(doing('hdOp:play'));
+    await sleep(500);
+    check(await js('__mock.d.now && __mock.d.now.id') === 'hd1' && await js('__mock.d.set.hd') === 0, '高清先放一句，还没打开');
+    await shot('sheet-hd-1');
+    await tap(doing('hdOp:no'));
+    check(await js('hdStep') === 2, '没声音就换第二种方式');
+    await tap(doing('hdOp:yes'));
+    await sleep(100);
+    check(await js('__mock.d.set.hd') === 2, '听清了才打开高清');
+    await js('__mock.d.set.hd=0;__mock.d.now=null');
+    for (const p of ['voice', 'phone', 'look', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
     await tap(doing('page:horn'));
     await tap(doing('link'));
     await tap(doing('linkProbe'));
     await sleep(500);
     await shot('sheet-link');
     await js('goBack()');
+    await tap(doing('diag'));
+    await sleep(400);
+    await shot('sheet-diag');
+    await js('goBack()');
+    await tap(doing('page:look'));
+    await tap(doing('reset'));
+    await tap(doing('resetGo'));
+    await sleep(100);
+    check(!await js(`document.querySelector('#mask').className`), '恢复默认设置');
+    await tap(doing('page:horn'));
     await tap(doing('mode:1'));
     await sleep(200);
     check(await js('__mock.d.sandbox'), '演练模式');
     await tap('[data-tab=talk]');
+    await js(`__mock.api.shout_mode({mode:'live'});refresh()`);
     await tap('#stage');
     await sleep(1500);
     await shot('talk-dry');
     await tap('#stage');
+    await js(`__mock.api.shout_mode({mode:'send'})`);
     await js(`__mock.d.sandbox=false;refresh()`);
   },
   async light() {
@@ -249,6 +364,8 @@ const STEPS = {
     await sleep(200);
     await shot('light-talk');
     await tap('[data-tab=sound]');
+    await shot('light-say');
+    await tap(doing('kind:sfx'));
     await tap('.tile', 7);
     await sleep(1500);
     await shot('light-sound');
@@ -267,6 +384,7 @@ const STEPS = {
     await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
     await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/phone'});
     await sleep(500);
+    check(await js(`!document.querySelector('#app').hidden && /1.6 MB/.test(document.querySelector('#appnote').textContent) && document.querySelector('#app a').getAttribute('href') === '/app.apk'`), '扫码打开就能装手机端');
     const pick = async (sel, names) => {
       const files = names.map(n => { const f = path.join(tmp, n); fs.writeFileSync(f, Buffer.alloc(300000)); return f; });
       const {root} = await send('DOM.getDocument'), {nodeId} = await send('DOM.querySelector', {nodeId: root.nodeId, selector: sel});
@@ -291,13 +409,15 @@ const STEPS = {
   /* 每个能点的东西量一遍：短边不小于 88 像素，字不小于 26 像素 */
   async size() {
     const seen = {};
-    for (const t of ['talk', 'sound', 'song', 'scene', 'setup']) {
-      await tap(`[data-tab=${t}]`);
+    for (const t of ['talk', 'sound', 'sfx', 'song', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'look', 'about']) {
+      if (t === 'sfx') await tap(doing('kind:sfx'));
+      else if (await js(`!!document.querySelector('[data-tab=${t}]')`)) await tap(`[data-tab=${t}]`);
+      else await tap(doing('page:' + t));
       await sleep(250);
       const r = await js(`(function(){var u=parseFloat(document.documentElement.style.fontSize)/100,o=[];
         document.querySelectorAll('button,.lvl,.bar,[data-do]').forEach(function(e){if(e.classList.contains('sw'))return;var b=e.getBoundingClientRect();if(b.width&&Math.min(b.width,b.height)/u<87.5)o.push(['小',e.textContent.slice(0,12)||e.className,Math.round(b.width/u),Math.round(b.height/u)])});
         document.querySelectorAll('body *').forEach(function(e){if(!e.childNodes.length||![].some.call(e.childNodes,function(n){return n.nodeType===3&&n.data.trim()}))return;if(!e.getBoundingClientRect().width)return;var f=parseFloat(getComputedStyle(e).fontSize)/u;if(f<25.9)o.push(['字',e.textContent.slice(0,12),f])});
-        document.querySelectorAll('.btn,.seg button,.opts button,h1,.lvl span,#rail button').forEach(function(e){if(e.scrollWidth>e.clientWidth+1&&e.clientWidth)o.push(['溢出',e.textContent.slice(0,14),e.scrollWidth,e.clientWidth])});
+        document.querySelectorAll('.btn,.seg button,.pick button,h1,.lvl span,#rail button,.say .b,.adds button').forEach(function(e){if(e.scrollWidth>e.clientWidth+1&&e.clientWidth)o.push(['溢出',e.textContent.slice(0,14),e.scrollWidth,e.clientWidth])});
         document.querySelectorAll('button,.lvl,[data-do],h1').forEach(function(e){var b=e.getBoundingClientRect(),p=e.parentElement;if(!b.width)return;while(p&&!/auto|scroll/.test(getComputedStyle(p).overflowY))p=p.parentElement;if(!p&&(b.bottom>innerHeight+1||b.right>innerWidth+1||b.top<-1||b.left<-1))o.push(['出屏',e.textContent.slice(0,12),Math.round(b.right/u),Math.round(b.bottom/u)])});
         if(document.documentElement.scrollWidth>innerWidth)o.push(['页面横向溢出']);return o})()`);
       if (r.length) seen[t] = r;

@@ -27,29 +27,33 @@ import java.util.regex.Pattern;
 /**
  * 音效库，不限个数。
  *
- * 每个音效存两份：软件目录 files/lib/编号.pcm（8 kHz 16 位单声道，配 index.json），
+ * 每个音效存两份：软件目录 files/lib/编号.pcm（16 位单声道，采样率记在 index.json 里），
  * 以及存储卡 CarTalk/sounds/ 里的标准 WAV。重装软件后从存储卡那份自动找回来。
  * 声音内容用到才读进内存，最多留 24 条。
  */
 public class SoundLib {
     private static final String TAG = "SoundLib";
     private static final int MAX_SEC = 300, CACHE = 24;
-    private static final long MAX_FILE = 40L << 20;
-    /** 存储卡上的文件名：名字__编号.wav；自己放进去的文件没有编号 */
-    private static final Pattern MIRROR = Pattern.compile("(?i)(.+?)(?:__(s\\d{6,}_\\d+))?\\.(?:wav|mp3|m4a|aac|ogg|flac)");
+    private static final long MAX_FILE = 64L << 20;
+    /** 存储卡上的文件名：名字__编号.wav；自己放进去的文件没有编号。编号 v 开头的是说话声，s 开头的是音效 */
+    private static final Pattern MIRROR = Pattern.compile("(?i)(.+?)(?:__([sv]\\d{6,}_\\d+))?\\.(?:wav|mp3|m4a|aac|ogg|flac)");
 
     public static class Sound {
         public String id, name;
         public double dur;
+        /** 老版本存的都是 8 kHz */
+        public int rate = 8000;
         /** 64 段音量包络，画波形用，跟索引存在一起，不用为了画图去读声音 */
         public JSONArray wave;
+
+        boolean voice() { return id.startsWith("v"); }
     }
 
     private final Context ctx;
     private final File dir;
     private final List<Sound> list = new ArrayList<Sound>();
-    private final Map<String, byte[]> cache = new LinkedHashMap<String, byte[]>(32, 0.75f, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<String, byte[]> e) { return size() > CACHE; }
+    private final Map<String, Clip> cache = new LinkedHashMap<String, Clip>(32, 0.75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<String, Clip> e) { return size() > CACHE; }
     };
     private int seq = 0;
 
@@ -76,14 +80,14 @@ public class SoundLib {
         return null;
     }
 
-    public synchronized byte[] getPcm(Sound s) {
+    synchronized Clip clip(Sound s) {
         if (s == null) return null;
-        byte[] p = cache.get(s.id);
-        if (p != null) return p;
+        Clip c = cache.get(s.id);
+        if (c != null) return c;
         try {
-            p = readAll(new File(dir, s.id + ".pcm"));
-            cache.put(s.id, p);
-            return p;
+            c = new Clip(readAll(new File(dir, s.id + ".pcm")), s.rate, s.voice());
+            cache.put(s.id, c);
+            return c;
         } catch (IOException e) {
             Log.w(TAG, "读不出 " + s.name + ": " + e);
             return null;
@@ -94,26 +98,27 @@ public class SoundLib {
 
     /** 导入一个音频文件（WAV / MP3 / M4A / AAC / OGG / FLAC）。解码可能要几秒，不占着锁 */
     public Sound add(String name, byte[] raw) throws Exception {
-        return addPcm8k(name, AudioDecoder.decodeToPcm8k(ctx, name, raw));
+        return add(name, AudioDecoder.decode(ctx, name, raw, false));
     }
 
-    public synchronized Sound addPcm8k(String name, byte[] pcm) throws Exception {
-        Sound s = insert(name, pcm, null);
-        writeMirror(s, pcm);
+    synchronized Sound add(String name, Clip c) throws Exception {
+        Sound s = insert(name, c, null);
+        writeMirror(s, c);
         return s;
     }
 
-    private Sound insert(String name, byte[] pcm, String id) throws Exception {
-        double dur = pcm == null ? 0 : pcm.length / 2.0 / TalkHost.RATE;
+    private Sound insert(String name, Clip c, String id) throws Exception {
+        double dur = c.pcm.length / 2.0 / c.rate;
         if (dur < 0.15) throw new Exception("太短了，听不出内容");
         if (dur > MAX_SEC) throw new Exception("太长了，一个音效最多 " + MAX_SEC / 60 + " 分钟");
         Sound s = new Sound();
-        s.id = id != null && byId(id) == null ? id : "s" + System.currentTimeMillis() + "_" + seq++;
+        s.id = id != null && byId(id) == null ? id : (c.voice ? "v" : "s") + System.currentTimeMillis() + "_" + seq++;
         s.name = cleanName(name);
         s.dur = dur;
-        s.wave = envelope(pcm, 64);
-        write(new File(dir, s.id + ".pcm"), pcm);
-        cache.put(s.id, pcm);
+        s.rate = c.rate;
+        s.wave = envelope(c.pcm, 64);
+        write(new File(dir, s.id + ".pcm"), c.pcm);
+        cache.put(s.id, c.voice == s.voice() ? c : new Clip(c.pcm, c.rate, s.voice()));
         list.add(s);
         saveIndex();
         Log.w(TAG, "存入音效 " + s.name + String.format(Locale.US, " %.2f 秒，共 %d 个", dur, list.size()));
@@ -134,12 +139,12 @@ public class SoundLib {
     public synchronized boolean rename(String id, String name) {
         Sound s = byId(id);
         if (s == null) return false;
-        byte[] pcm = getPcm(s);
+        Clip c = clip(s);
         s.name = cleanName(name);
         saveIndex();
-        if (pcm != null) {
+        if (c != null) {
             deleteMirror(id);
-            writeMirror(s, pcm);
+            writeMirror(s, c);
         }
         return true;
     }
@@ -159,7 +164,8 @@ public class SoundLib {
                 File p = new File(dir, s.id + ".pcm");
                 if (s.id.length() == 0 || p.length() < 2 || p.length() > MAX_FILE) continue;
                 s.name = o.optString("name", "未命名");
-                s.dur = o.optDouble("dur", p.length() / 2.0 / TalkHost.RATE);
+                s.rate = o.optInt("rate", 8000);
+                s.dur = o.optDouble("dur", p.length() / 2.0 / s.rate);
                 s.wave = o.optJSONArray("wave");
                 if (s.wave == null || s.wave.length() == 0) s.wave = envelope(readAll(p), 64);
                 list.add(s);
@@ -175,7 +181,7 @@ public class SoundLib {
             JSONArray a = new JSONArray();
             for (Sound s : list) {
                 a.put(new JSONObject().put("id", s.id).put("name", s.name)
-                        .put("dur", Math.round(s.dur * 1000) / 1000.0).put("wave", s.wave));
+                        .put("dur", Math.round(s.dur * 1000) / 1000.0).put("rate", s.rate).put("wave", s.wave));
             }
             File tmp = new File(dir, "index.tmp");
             write(tmp, a.toString().getBytes("UTF-8"));
@@ -221,11 +227,11 @@ public class SoundLib {
         return null;
     }
 
-    private void writeMirror(Sound s, byte[] pcm) {
+    private void writeMirror(Sound s, Clip c) {
         File d = mirrorDir();
         if (d == null) return;
         String n = s.name.replaceAll("[\\\\/:*?\"<>|]", "_");
-        try { write(new File(d, n + "__" + s.id + ".wav"), WavUtil.pcmToWav(pcm, TalkHost.RATE)); }
+        try { write(new File(d, n + "__" + s.id + ".wav"), WavUtil.pcmToWav(c.pcm, c.rate)); }
         catch (IOException e) { Log.w(TAG, "存储卡那份没写上: " + e); }
     }
 
@@ -249,10 +255,10 @@ public class SoundLib {
             String name = m.group(1), id = m.group(2);
             if (id != null ? byId(id) != null : findByName(name) != null) continue;
             try {
-                byte[] pcm = AudioDecoder.decodeToPcm8k(ctx, f.getName(), readAll(f));
+                Clip c = AudioDecoder.decode(ctx, f.getName(), readAll(f), id != null && id.startsWith("v"));
                 synchronized (this) {
                     Sound same = findByName(name);      // 自带音效重装后编号会变，内容一样就不重复收
-                    if (same == null || Math.abs(same.dur - pcm.length / 2.0 / TalkHost.RATE) > 0.02) insert(name, pcm, id);
+                    if (same == null || Math.abs(same.dur - c.ms() / 1000.0) > 0.02) insert(name, c, id);
                 }
             } catch (Exception e) {
                 Log.w(TAG, "没能找回 " + f.getName() + ": " + e.getMessage());

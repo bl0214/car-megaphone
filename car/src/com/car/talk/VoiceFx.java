@@ -15,10 +15,10 @@ public final class VoiceFx {
     private final double[] f1, f2, f3;
     private final double[] z1 = new double[2], z2 = new double[2], z3 = new double[2];
 
-    // 双抽头延迟线降调器（VOICE_DEEP 专用，窗口 48ms @8k = 384 样本）
-    private static final int DELAY_LEN = 512;
+    // 双抽头延迟线降调器（VOICE_DEEP 专用，窗口 45ms）
+    private static final int DELAY_LEN = 4096;
     private static final int DELAY_MASK = DELAY_LEN - 1;
-    private static final double WIN = 360.0;
+    private final double WIN;
     private static final double PITCH_STEP = 0.18; // 1 - 0.82 = 0.18（降调约 3.5 半音）
     private final double[] ring = new double[DELAY_LEN];
     private int wpos = 0;
@@ -32,6 +32,7 @@ public final class VoiceFx {
     public VoiceFx(int rate, int mode) {
         this.mode = mode;
         int safeRate = Math.max(4000, rate);
+        WIN = safeRate * 0.045;
         if (mode == WavUtil.VOICE_MEGAPHONE) {
             f1 = hp(safeRate, 520.0);
             f2 = peak(safeRate, 1650.0, 4.5, 1.1);

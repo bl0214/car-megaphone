@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.car.talk"
-    android:versionCode="40"
-    android:versionName="1.3.0-t400">
+    android:versionCode="41"
+    android:versionName="1.4.0">
 
     <!-- 车机 Android 9 会把没写 targetSdk 的软件放进 810×320 的小窗，必须写明 28 -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 手机传音频要知道本机在热点 / Wi-Fi 上的地址 -->
+    <!-- 手机连接、手机传音频：知道本机在热点 / Wi-Fi 上的地址，听得到手机找车的广播 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- 读 U 盘和本地歌曲、保存音效和手机传来的歌 -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />

@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
@@ -29,6 +30,8 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+
 /**
  * 悬浮球，同时是场景音的后台服务。
  *
@@ -40,7 +43,10 @@ import android.widget.TextView;
  * 外圈随麦克风音量变大，说话时能看到「它听到我了」。
  *
  * 按住 = 喊话（录音试听模式下是录音，松手后弹出「听一遍 / 播给车外 / 不要了」）；
- * 点一下 = 打开界面或开麦，可选；双击 = 放一个指定的音效，可选。
+ * 点一下 = 打开界面或开麦，可选；双击 = 放指定的一段声音，可选。
+ *
+ * 三种样子：单个球；球的上下各带一句；卡片（球旁边四句）。句子就是首页最前面的几句，点一下就播。
+ * 三种都画在同一个窗口里，拖哪里都能挪。
  */
 public class FloatBallService extends Service {
 
@@ -50,7 +56,7 @@ public class FloatBallService extends Service {
     private static volatile FloatBallService instance;
 
     static final int ORANGE = 0xFFFF6A13;
-    private static final int DARK = 0xFF16191D, LINE = 0xFF4A515B, WHITE = 0xFFF2F3F5, INK = 0xFF14100C;
+    private static final int DARK = 0xFF16191D, CELL = 0xFF2B3036, LINE = 0xFF4A515B, WHITE = 0xFFF2F3F5, INK = 0xFF14100C;
 
     /** 按住多久算「按住说话」 */
     private static final long HOLD_MS = 240, DOUBLE_MS = 280;
@@ -61,8 +67,16 @@ public class FloatBallService extends Service {
     private Orb orb;
     private WindowManager.LayoutParams lp;
     private View panel;
-    /** 圆盘直径、窗口边长（外圈要留地方） */
-    private int disc = 200, win = 248;
+    /** 喊话键的直径；窗口的宽和高（外圈要留地方）；喊话键的圆心在窗口里的位置 */
+    private int disc = 200, winW = 248, winH = 248;
+    private float cx, cy;
+    /** 三种样子：one 单个球 / duo 带两句 / card 卡片 */
+    private String form = "one";
+    private float idleAlpha = 1;
+    /** 旁边的句子和它们的位置 */
+    private final RectF[] spots = new RectF[4];
+    private final String[] refs = new String[4], names = new String[4];
+    private int words = 0;
 
     /** 服务在不在跑（悬浮球不一定显示着） */
     static boolean alive() { return instance != null; }
@@ -77,7 +91,16 @@ public class FloatBallService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         goForeground();
         registerReceiver(wake, new IntentFilter(Intent.ACTION_SCREEN_ON));
+        registerReceiver(play, new IntentFilter("com.car.talk.PLAY"));
     }
+
+    /** 自动化软件发来的「放一段」。设置里没打开就不理 */
+    private final BroadcastReceiver play = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            String n = i.getStringExtra("name");
+            if (sp.getBoolean("ext_play", false) && n != null && n.length() > 0 && n.length() < 60) TalkHost.get(c).playNamed(n);
+        }
+    };
 
     /** 车机睡过一觉，和车外的连接多半断了：一亮屏就重新接好 */
     private final BroadcastReceiver wake = new BroadcastReceiver() {
@@ -91,9 +114,11 @@ public class FloatBallService extends Service {
         boolean ball = sp.getBoolean("ball", true) && (!boot || sp.getBoolean("autostart", false));
         boolean scenes = Scenes.get(this).anyOn();
         if (scenes) Scenes.get(this).start();
+        boolean phone = PhoneLink.wanted(this);
+        PhoneLink.get(this).sync();
         if (ball && orb == null && canDraw(this)) addBall();
         if (!sp.getBoolean("ball", true)) removeBall();
-        if (!ball && !scenes) { stopForeground(true); stopSelf(); }
+        if (!ball && !scenes && !phone) { stopForeground(true); stopSelf(); }
         else TalkHost.get(this).standby();
         return START_STICKY;
     }
@@ -101,6 +126,7 @@ public class FloatBallService extends Service {
     @Override public void onDestroy() {
         if (instance == this) instance = null;
         unregisterReceiver(wake);
+        unregisterReceiver(play);
         ui.removeCallbacksAndMessages(null);
         removeBall();
         super.onDestroy();
@@ -109,26 +135,53 @@ public class FloatBallService extends Service {
     /** 不登记前台服务的话，界面关掉几分钟后系统会把它停掉，锁车就不响了 */
     private void goForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        NotificationChannel ch = new NotificationChannel("cartalk_ball", "悬浮球和场景音", NotificationManager.IMPORTANCE_MIN);
+        NotificationChannel ch = new NotificationChannel("cartalk_ball", "悬浮球、场景音、手机连接", NotificationManager.IMPORTANCE_MIN);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
         startForeground(20261129, new Notification.Builder(this, "cartalk_ball")
                 .setSmallIcon(R.drawable.ic_mic)
                 .setContentTitle("车外喊话正在待命")
-                .setContentText("悬浮球和场景音需要它一直在后台")
+                .setContentText("悬浮球、场景音和手机连接需要它一直在后台")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, BoardActivity.class), 0))
                 .setOngoing(true).build());
     }
 
     // ---------------------------------------------------------------- 球
 
-    /** 大小按屏幕短边算：1080 高的车机上是 160 / 200 / 250 像素，约 21 / 27 / 33 毫米 */
+    /** 大小按屏幕短边算：1080 高的车机上喊话键是 160 / 200 / 250 像素，约 21 / 27 / 33 毫米 */
     private void measure() {
         DisplayMetrics m = new DisplayMetrics();
         wm.getDefaultDisplay().getRealMetrics(m);
         String t = sp.getString("ball_sz", "m");
         disc = Math.round(Math.min(m.widthPixels, m.heightPixels) * ("s".equals(t) ? 0.148f : "l".equals(t) ? 0.231f : 0.185f));
-        win = Math.round(disc * 1.24f);
+        idleAlpha = Math.max(3, Math.min(10, sp.getInt("ball_op", 10))) / 10f;
+        form = sp.getString("ball_form", "one");
+        words = "duo".equals(form) ? 2 : "card".equals(form) ? 4 : 0;
+        try {
+            JSONArray q = TalkHost.get(this).quick();
+            words = Math.min(words, q.length());
+            for (int i = 0; i < words; i++) {
+                refs[i] = q.getJSONObject(i).getString("ref");
+                names[i] = q.getJSONObject(i).getString("name");
+            }
+        } catch (Exception e) { words = 0; }
+
+        float ring = disc * 0.12f, R = disc / 2f;
+        cx = cy = R + ring;
+        winW = winH = Math.round(disc + ring * 2);
+        if (words == 0) return;
+        if ("duo".equals(form)) {              // 上下各一个小球，都贴着屏幕边那一侧排开
+            float r = disc * 0.36f, gap = disc * 0.05f;
+            cy = r * 2 + gap + R;
+            spots[0] = new RectF(cx - r, 0, cx + r, r * 2);
+            spots[1] = new RectF(cx - r, cy + R + gap, cx + r, cy + R + gap + r * 2);
+            winH = Math.round(cy + R + gap + r * 2);
+        } else {                               // 左边喊话键，右边两行两列
+            float w = disc * 0.92f, h = disc * 0.46f, gap = disc * 0.07f;
+            float x = cx + R + ring, y = cy - gap / 2 - h;
+            for (int i = 0; i < 4; i++) spots[i] = new RectF(x + i % 2 * (w + gap), y + i / 2 * (h + gap), x + i % 2 * (w + gap) + w, y + i / 2 * (h + gap) + h);
+            winW = Math.round(spots[1].right + ring);
+        }
     }
 
     private int screenW() { return getResources().getDisplayMetrics().widthPixels; }
@@ -147,11 +200,11 @@ public class FloatBallService extends Service {
         measure();
         Orb o = new Orb(this);
         o.setOnTouchListener(new Touch());
-        lp = overlay(win, win);
+        lp = overlay(winW, winH);
         SharedPreferences pos = getSharedPreferences("cartalk_ball_pos", MODE_PRIVATE);
         boolean known = pos.getInt("screen_w", 0) == screenW() && pos.getInt("screen_h", 0) == screenH();
         lp.x = known ? pos.getInt("x", 0) : screenW();
-        lp.y = known ? pos.getInt("y", 0) : (screenH() - win) / 2;
+        lp.y = known ? pos.getInt("y", 0) : (screenH() - winH) / 2;
         clampToEdge();
         try {
             wm.addView(o, lp);
@@ -175,28 +228,34 @@ public class FloatBallService extends Service {
     }
 
     private void clampToEdge() {
-        int gap = 12 - (win - disc) / 2;         // 圆盘离屏幕边 12px，外圈可以伸出去
-        lp.x = lp.x + win / 2 > screenW() / 2 ? screenW() - win - gap : gap;
-        lp.y = Math.max(gap, Math.min(lp.y, screenH() - win - gap));
+        /* 喊话键离屏幕边 12 像素，外圈可以伸出去；卡片有底板，整块离边 12 像素 */
+        boolean card = "card".equals(form) && words > 0;
+        int side = card ? 12 : Math.round(12 - (winW - disc) / 2f), end = card || words > 0 ? 12 : side;
+        lp.x = lp.x + winW / 2 > screenW() / 2 ? screenW() - winW - side : side;
+        lp.y = Math.max(end, Math.min(lp.y, screenH() - winH - end));
     }
 
     private void place() {
         try { wm.updateViewLayout(orb, lp); } catch (Exception ignore) { }
     }
 
-    /** 大小改了就地换，圆心不动 */
+    /** 大小、样子、句子改了就地换，喊话键的高度不动 */
     static void restyle() {
         final FloatBallService s = instance;
         if (s != null) s.ui.post(new Runnable() {
             @Override public void run() {
                 if (s.orb == null) return;
-                int cx = s.lp.x + s.win / 2, cy = s.lp.y + s.win / 2;
+                float x = s.lp.x + s.cx, y = s.lp.y + s.cy;
+                boolean right = s.lp.x + s.winW / 2 > s.screenW() / 2;
                 s.measure();
-                s.lp.width = s.lp.height = s.win;
-                s.lp.x = cx - s.win / 2;
-                s.lp.y = cy - s.win / 2;
+                s.lp.width = s.winW;
+                s.lp.height = s.winH;
+                s.lp.x = right ? s.screenW() : 0;
+                s.lp.y = Math.round(y - s.cy);
                 s.clampToEdge();
                 s.place();
+                s.orb.setAlpha(s.idleAlpha);
+                s.orb.invalidate();
             }
         });
     }
@@ -215,13 +274,22 @@ public class FloatBallService extends Service {
 
     // ---------------------------------------------------------------- 状态与绘制
 
+    private static final int NONE = -2, MIC = -1;
     private static final int IDLE = 0, WAIT = 1, TALK = 2, SOUND = 3, REC = 4;
 
     private int state() {
         if (RecShout.get(this).state() == RecShout.RECORDING) return REC;
         BallTalk t = BallTalk.CURRENT;
-        if (BallTalk.isLive() && t != null) return t.isStarted() ? TALK : WAIT;
+        /* 松手播出时还在录，车外没有声音，和录音一样是白的 */
+        if (BallTalk.isLive() && t != null) return t.deferred() ? REC : t.isStarted() ? TALK : WAIT;
         return ExtPlayer.get().busy() ? SOUND : IDLE;
+    }
+
+    /** 正在放的是旁边的第几句；不是就返回 -1 */
+    private int playing() {
+        ExtPlayer.Job j = ExtPlayer.get().current();
+        for (int i = 0; j != null && i < words; i++) if (refs[i].equals(j.id)) return i;
+        return -1;
     }
 
     private final Runnable tick = new Runnable() {
@@ -232,7 +300,10 @@ public class FloatBallService extends Service {
             MusicEngine m = MusicEngine.peek();
             String now = s + "|" + (m != null && m.claims());
             boolean moving = s != IDLE;
-            if (moving || !now.equals(shown)) orb.invalidate();
+            if (moving || !now.equals(shown)) {
+                orb.setAlpha(moving ? 1 : idleAlpha);
+                orb.invalidate();
+            }
             shown = now;
             ui.postDelayed(this, moving ? 33 : 250);
         }
@@ -246,44 +317,99 @@ public class FloatBallService extends Service {
 
     private final class Orb extends View {
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG), line = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), smooth = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final RectF r = new RectF();
         private float level;
+        /** 手指按着哪里：MIC 喊话键，0~3 旁边的句子，NONE 没按 */
+        int pressed = NONE;
 
         Orb(Context c) {
             super(c);
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeCap(Paint.Cap.ROUND);
+            text.setTextAlign(Paint.Align.CENTER);
+            text.setTypeface(Typeface.DEFAULT_BOLD);
             setContentDescription("车外喊话悬浮球");
         }
 
         @Override protected void onDraw(Canvas c) {
-            float cx = getWidth() / 2f, R = disc / 2f, room = getWidth() / 2f - R;
-            int s = state();
+            float R = disc / 2f, room = disc * 0.12f;
+            int s = state(), on = s == SOUND ? playing() : -1;
+            boolean card = "card".equals(form) && words > 0;
+            if (card) {
+                r.set(1.5f, 1.5f, getWidth() - 1.5f, getHeight() - 1.5f);
+                fill.setColor(DARK);
+                c.drawRoundRect(r, disc * 0.2f, disc * 0.2f, fill);
+                line.setColor(LINE);
+                line.setStrokeWidth(3);
+                c.drawRoundRect(r, disc * 0.2f, disc * 0.2f, line);
+            }
+            for (int i = 0; i < words; i++) word(c, spots[i], names[i], card, i == on, i == pressed);
+
             /* 上得快下得慢，外圈才不会一闪一闪 */
             float lv = s == IDLE || s == SOUND ? 0 : LiveMeter.level();
             level = lv > level ? lv : level * 0.8f;
             if (level > 0.03f) {
                 fill.setColor(s == REC ? 0x80FFFFFF : 0x80FF6A13);
-                c.drawCircle(cx, cx, R + room * level, fill);
+                c.drawCircle(cx, cy, R + room * level, fill);
             }
-            fill.setColor(s == TALK || s == SOUND ? ORANGE : s == REC ? WHITE : DARK);
-            c.drawCircle(cx, cx, R, fill);
-            if (s == IDLE || s == WAIT) {
+            float k = pressed == MIC ? 0.94f : 1;
+            c.save();
+            c.scale(k, k, cx, cy);
+            Bitmap pic = s == IDLE || s == SOUND && on >= 0 ? BallPic.get(FloatBallService.this) : null;
+            boolean loud = s == TALK || s == SOUND && on < 0;
+            fill.setColor(loud ? ORANGE : s == REC ? WHITE : card ? CELL : DARK);
+            c.drawCircle(cx, cy, R, fill);
+            if (pic != null) {
+                r.set(cx - R, cy - R, cx + R, cy + R);
+                c.drawBitmap(pic, null, r, smooth);
+            }
+            if (s == IDLE || s == WAIT || on >= 0) {
                 MusicEngine m = MusicEngine.peek();
                 boolean song = m != null && m.claims();
                 float w = s == WAIT || song ? R * 0.07f : 3;
                 line.setColor(s == WAIT || song ? ORANGE : LINE);
                 line.setStrokeWidth(w);
-                c.drawCircle(cx, cx, R - w / 2, line);
+                c.drawCircle(cx, cy, R - w / 2, line);
             }
-            int ink = s == TALK || s == SOUND || s == REC ? INK : s == WAIT ? ORANGE : WHITE;
-            if (s == SOUND) {
+            int ink = loud || s == REC ? INK : s == WAIT ? ORANGE : WHITE;
+            if (loud && s == SOUND) {
                 fill.setColor(ink);
-                r.set(cx - R * 0.3f, cx - R * 0.3f, cx + R * 0.3f, cx + R * 0.3f);
+                r.set(cx - R * 0.3f, cy - R * 0.3f, cx + R * 0.3f, cy + R * 0.3f);
                 c.drawRoundRect(r, R * 0.07f, R * 0.07f, fill);
-            } else {
-                mic(c, cx, cx, R * 1.02f, ink);
+            } else if (pic == null) {
+                mic(c, cx, cy, R * 1.02f, ink);
             }
+            c.restore();
+        }
+
+        /** 旁边的一句。小球里放不下长的，四个字以上分两行 */
+        private void word(Canvas c, RectF b, String n, boolean card, boolean on, boolean down) {
+            fill.setColor(on ? ORANGE : down ? LINE : card ? CELL : DARK);
+            float rad = card ? disc * 0.08f : b.width() / 2;
+            c.drawRoundRect(b, rad, rad, fill);
+            if (!card) {
+                line.setColor(LINE);
+                line.setStrokeWidth(3);
+                r.set(b.left + 1.5f, b.top + 1.5f, b.right - 1.5f, b.bottom - 1.5f);
+                c.drawRoundRect(r, rad, rad, line);
+            }
+            text.setColor(on ? INK : WHITE);
+            boolean two = !card && n.length() > 3;
+            float px = card ? disc * 0.17f : b.width() * 0.23f;
+            text.setTextSize(px);
+            float wide = b.width() - disc * 0.06f;
+            String a = two ? n.substring(0, (n.length() + 1) / 2) : n;
+            if (text.measureText(a) > wide) text.setTextSize(Math.max(px * 0.6f, px * wide / text.measureText(a)));
+            while (text.measureText(a) > wide && a.length() > 1) a = a.substring(0, a.length() - 1);
+            Paint.FontMetrics f = text.getFontMetrics();
+            float mid = b.centerY() - (f.ascent + f.descent) / 2, row = text.getTextSize() * 0.6f;
+            if (two) {
+                String z = n.substring((n.length() + 1) / 2);
+                while (text.measureText(z) > wide && z.length() > 1) z = z.substring(0, z.length() - 1);
+                c.drawText(a, b.centerX(), mid - row, text);
+                c.drawText(z, b.centerX(), mid + row, text);
+            } else c.drawText(a, b.centerX(), mid, text);
         }
 
         private void mic(Canvas c, float cx, float cy, float u, int color) {
@@ -324,10 +450,10 @@ public class FloatBallService extends Service {
                     startX = lp.x;
                     startY = lp.y;
                     moved = held = false;
-                    v.setScaleX(0.94f);
-                    v.setScaleY(0.94f);
-                    /* 车外正在响时按住没有意义，松手就停 */
-                    if (state() == IDLE) ui.postDelayed(hold, HOLD_MS);
+                    orb.pressed = hit(e.getX(), e.getY());
+                    orb.invalidate();
+                    /* 车外正在响时按住：松手播出可以接着说下一句，别的方式松手就停 */
+                    if (orb.pressed == MIC && (state() == IDLE || state() == SOUND && !TalkHost.get(FloatBallService.this).recMode())) ui.postDelayed(hold, HOLD_MS);
                     return true;
 
                 case MotionEvent.ACTION_MOVE: {
@@ -336,6 +462,8 @@ public class FloatBallService extends Service {
                     if (!moved && Math.max(Math.abs(dx), Math.abs(dy)) > disc / 9f) {
                         moved = true;
                         ui.removeCallbacks(hold);
+                        orb.pressed = NONE;
+                        orb.invalidate();
                     }
                     if (moved) {
                         lp.x = startX + (int) dx;
@@ -348,16 +476,25 @@ public class FloatBallService extends Service {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     ui.removeCallbacks(hold);
-                    v.setScaleX(1f);
-                    v.setScaleY(1f);
+                    int on = orb == null ? NONE : orb.pressed;
+                    if (orb != null) { orb.pressed = NONE; orb.invalidate(); }
                     if (held) endHold();
                     else if (moved) dropped();
-                    else if (e.getActionMasked() == MotionEvent.ACTION_UP) tapped();
+                    else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                        if (on == MIC) tapped();
+                        else if (on >= 0) { TalkHost.get(FloatBallService.this).tap(refs[on]); redraw(); }
+                    }
                     return true;
 
                 default:
                     return false;
             }
+        }
+
+        private int hit(float x, float y) {
+            if (Math.hypot(x - cx, y - cy) <= disc / 2f + disc * 0.06f) return MIC;
+            for (int i = 0; i < words; i++) if (spots[i].contains(x, y)) return i;
+            return words == 0 ? MIC : NONE;
         }
 
         private void tapped() {
@@ -474,9 +611,9 @@ public class FloatBallService extends Service {
         box.addView(row);
         box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
         WindowManager.LayoutParams p = overlay(box.getMeasuredWidth(), box.getMeasuredHeight());
-        boolean right = lp.x + win / 2 > screenW() / 2;
-        p.x = right ? lp.x - p.width - pad / 2 : lp.x + win + pad / 2;
-        p.y = Math.max(12, Math.min(lp.y + (win - p.height) / 2, screenH() - p.height - 12));
+        boolean right = lp.x + winW / 2 > screenW() / 2;
+        p.x = right ? lp.x - p.width - pad / 2 : lp.x + winW + pad / 2;
+        p.y = Math.max(12, Math.min(lp.y + Math.round(cy) - p.height / 2, screenH() - p.height - 12));
         try { wm.addView(box, p); } catch (Exception e) { Log.w(TAG, "面板加不上: " + e); return; }
         panel = box;
         ui.post(paintPanel);

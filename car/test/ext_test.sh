@@ -7,7 +7,7 @@ JB="$(cygpath -u "$JAVA_HOME")/bin"
 T="$(cygpath -m "$(mktemp -d)")"; mkdir -p "$T/obj" "$T/share"
 S=src/com/car/talk
 "$JB/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -d "$T/obj" test/android/util/Log.java \
-  $S/{QnxClient,LiveTalk,WavUtil,ChannelConfig,MixTrack,MusicOut,ExtStream,PieceOut,ExtPlayer}.java test/ExtHarness.java
+  $S/{QnxClient,LiveTalk,WavUtil,Rates,Feed,ChannelConfig,MixTrack,MusicOut,ExtStream,PieceOut,ExtPlayer}.java test/ExtHarness.java
 PORT=${PORT:-2323}
 # 实车喇叭允许前后两片短暂重叠（分片喊话就是这么放的），测分片时照这个来
 case " $* " in *" piece "*|*" full "*|*" again "*) export FAKE_MIX=1;; esac

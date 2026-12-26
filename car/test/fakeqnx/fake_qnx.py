@@ -1,13 +1,13 @@
 """假的车外系统：在电脑上模拟 QNX 的 telnet 登录、shell 和车外喇叭。
 
 命令由真的 sh / awk / dd / cksum 执行，所以能查出命令写错、时序不对、文件写坏；
-只有 /bin/wave（出声）、stty、pidin 是替身。喇叭替身按真实时间「播放」，
+只有 /bin/wave（出声）、ftp、stty、pidin 是替身。喇叭替身按真实时间「播放」，
 并把每一刻车外应该听到的声音记下来，供测试核对。
 
 终端按最不讲情面的情况来：命令回显；一行最多 255 字节，多的丢掉；
 接收程序没说「可以发了」之前到的音频数据全部丢掉。
 
-用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum]
+用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2]
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -26,6 +26,8 @@ ap.add_argument("--lose", default="", help="第几次按区块写入时丢一个
 ap.add_argument("--no-go", action="store_true", help="接收程序不会报「可以发了」")
 ap.add_argument("--slow-go", action="store_true", help="第一次传东西时「可以发了」晚 3.4 秒才报（刚开机很忙）")
 ap.add_argument("--no-cksum", action="store_true", help="没有 cksum 这个命令")
+ap.add_argument("--no-ftp", action="store_true", help="没有 ftp 这个命令")
+ap.add_argument("--ftp-hang", type=int, default=0, help="第几次用 ftp 取文件时卡死")
 ap.add_argument("--lose-up", default="", help="第几次整段上传时丢一个字节")
 ap.add_argument("--login-ms", type=int, default=1200, help="登录耗时")
 a = ap.parse_args()
@@ -48,6 +50,12 @@ mount() { :; }
 dd() {
   if [ -n "$FAKE_FULL" ]; then for x in "$@"; do case "$x" in seek=*) [ "${x#seek=}" -gt 300 ] && return 1;; esac; done; fi
   command dd "$@"
+}
+ftp() {
+  [ -n "$FAKE_NO_FTP" ] && { echo "sh: ftp: cannot execute - No such file or directory" >&2; return 127; }
+  echo "ftp $*" >> "$FAKE_SHARE/ftp_calls.txt"
+  [ "$(wc -l < "$FAKE_SHARE/ftp_calls.txt")" = "$FAKE_FTP_HANG" ] && sleep 25
+  [ "$1" = -o ] && "$FAKE_PY" -I "$FAKE_FTP" "$2" "$3"
 }
 hang() { echo "$*" >> "$FAKE_SHARE/.stalls"; sleep 25; }
 slog2info() {
@@ -95,7 +103,8 @@ def serve(c, peer):
         c.sendall(b"root\r\n# ")
         env = dict(os.environ, FAKE_SHARE=posix(SHARE), FAKE_SHARE_WIN=SHARE, FAKE_PY=posix(sys.executable),
                    FAKE_WAVE=os.path.join(HERE, "wave_stub.py"), FAKE_NO_N="1" if a.no_n else "", FAKE_FULL="1" if a.full else "",
-                   FAKE_NO_CKSUM="1" if a.no_cksum else "",
+                   FAKE_NO_CKSUM="1" if a.no_cksum else "", FAKE_NO_FTP="1" if a.no_ftp else "",
+                   FAKE_FTP=os.path.join(HERE, "ftp_stub.py"), FAKE_FTP_HANG=str(a.ftp_hang),
                    MSYS2_ARG_CONV_EXCL="*", MSYS_NO_PATHCONV="1")
         p = subprocess.Popen([a.bash, "--noprofile", "--norc", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env, bufsize=0)

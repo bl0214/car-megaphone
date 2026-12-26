@@ -12,7 +12,7 @@ mkdir -p "$B/gen" "$B/obj" "$B/dex"
 "$BT/aapt2.exe" compile --dir "$ROOT/res" -o "$B/res.zip"
 "$BT/aapt2.exe" link -o "$B/base.apk" -I "$JAR" --manifest "$ROOT/AndroidManifest.xml" \
     -R "$B/res.zip" --java "$B/gen" --auto-add-overlay -A "$ROOT/assets"
-find "$ROOT/src" "$B/gen" -name '*.java' | sed 's/\\/\//g' > "$B/sources.txt"
+find "$ROOT/src" "$ROOT/../shared/src" "$B/gen" -name '*.java' | sed 's/\\/\//g' > "$B/sources.txt"
 # -encoding 必须显式给：Windows 默认 GBK 会把源码里的中文编坏
 "$JB/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$JAR" -d "$B/obj" @"$B/sources.txt"
 "$JB/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$JAR" --output "$B/dex" \

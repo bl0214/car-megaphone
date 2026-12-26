@@ -9,32 +9,42 @@ import java.util.Map;
  * 零外部版权素材、安装后开箱即用。
  */
 public final class BuiltinSounds {
-    private static final int RATE = LiveTalk.SAMPLE_RATE;
+    private static final int RATE = Clip.MASTER;
 
     private BuiltinSounds() { }
 
-    /** 返回全部 6 条标准内置喊话提示音：显示名 → 8kHz 单声道 PCM */
-    public static Map<String, byte[]> all() {
-        Map<String, byte[]> m = new LinkedHashMap<String, byte[]>();
-        m.put("叮咚礼貌提醒", dingDong());
-        m.put("三声轻提示", tripleBeep());
-        m.put("倒车警示音", reverseAlert());
-        m.put("礼让行人弦音", warmChord());
-        m.put("双音气喇叭", dualHorn());
-        m.put("车队集合哨", convoyWhistle());
+    /** 返回全部 6 条内置提示音：显示名 → 声音 */
+    static Map<String, Clip> all() {
+        Map<String, Clip> m = new LinkedHashMap<String, Clip>();
+        m.put("叮咚礼貌提醒", clip(dingDong()));
+        m.put("三声轻提示", clip(tripleBeep()));
+        m.put("倒车警示音", clip(reverseAlert()));
+        m.put("礼让行人弦音", clip(warmChord()));
+        m.put("双音气喇叭", clip(dualHorn()));
+        m.put("车队集合哨", clip(convoyWhistle()));
         return m;
     }
 
-    /** 场景外放默认合成音效（8kHz PCM16 Mono）：开箱无需先传文件即可在各场景外放 */
-    public static byte[] sceneDefaultPcm(String sceneKey) {
+    private static Clip clip(byte[] pcm) { return new Clip(pcm, RATE, false); }
+
+    private static final Map<String, Clip> scenes = new java.util.HashMap<String, Clip>();
+
+    /** 场景外放默认合成音效：开箱无需先传文件即可在各场景外放 */
+    static synchronized Clip scene(String key) {
+        Clip c = scenes.get(key);
+        if (c == null) scenes.put(key, c = clip(scenePcm(key)));
+        return c;
+    }
+
+    private static byte[] scenePcm(String sceneKey) {
         if ("lock".equals(sceneKey)) return lockConfirmChime();
         if ("unlock".equals(sceneKey)) return unlockWelcomeChime();
         if ("reverse".equals(sceneKey)) return reverseSonarChime();
-        if ("turn".equals(sceneKey)) return turnTickChime();
-        if ("door".equals(sceneKey)) return doorSafetyChime();
+        if ("left".equals(sceneKey) || "right".equals(sceneKey)) return turnTickChime();
+        if ("door".equals(sceneKey) || "hazard".equals(sceneKey)) return doorSafetyChime();
         if ("charge".equals(sceneKey)) return chargePlugChime();
-        if ("drive".equals(sceneKey)) return driveReadyChime();
-        if ("park".equals(sceneKey)) return parkChime();
+        if ("drive".equals(sceneKey) || "start".equals(sceneKey)) return driveReadyChime();
+        if ("park".equals(sceneKey) || "off".equals(sceneKey)) return parkChime();
         return dingDong();
     }
 
@@ -294,8 +304,10 @@ public final class BuiltinSounds {
         return out;
     }
 
+    static Clip test() { return clip(testChimePcm()); }
+
     /** 通道自检专用：0.45 秒清脆双音测试提示 */
-    public static byte[] testChimePcm() {
+    private static byte[] testChimePcm() {
         int n = (int) (RATE * 0.45);
         byte[] out = new byte[n * 2];
         for (int i = 0; i < n; i++) {

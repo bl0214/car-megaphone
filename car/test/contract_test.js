@@ -18,7 +18,7 @@ const all = (re, s) => { const a = new Set(); s.replace(re, (m, x) => { a.add(x)
 const lack = (a, b) => a.filter(x => !b.includes(x));
 
 console.log('== 接口');
-const win = {location: {search: ''}, URLSearchParams, setInterval() { }, setTimeout() { }, Date, Math, JSON, Object, console};
+const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.json')), URLSearchParams, setInterval() { }, setTimeout() { }, Date, Math, JSON, Object, console};
 win.window = win;
 vm.runInNewContext(read('test/mock_host.js'), win);
 const mock = win.__mock.api;
@@ -26,15 +26,15 @@ const names = [].concat(...(ui.match(/\bapi\([^,)]+/g) || []).map(s => all(/'([a
 check(!lack(used, native).length, '页面用到的接口原生都有', lack(used, native).join(' ') || used.length + ' 个');
 check(!lack(native, used.concat('log')).length, '原生没有多余的接口', lack(native, used.concat('log')).join(' '));
 check(!lack(used, Object.keys(mock)).length, '假接口都有', lack(used, Object.keys(mock)).join(' '));
-const phoneUsed = all(/(\/(?:del_song|del|dl|api\/list))\b/g, phone).concat(all(/data-to="(\w+)"/g, phone).map(x => '/' + x));
-check(phoneUsed.length === 6 && phoneUsed.every(p => java.UploadServer.includes('path.equals("' + p + '")')), '手机传音频那一页的地址原生都有', phoneUsed.join(' '));
+const phoneUsed = all(/(\/(?:del_song|del|dl|api\/list|app\.apk))\b/g, phone).concat(all(/data-to="(\w+)"/g, phone).map(x => '/' + x));
+check(phoneUsed.length === 7 && phoneUsed.every(p => java.UploadServer.includes('path.equals("' + p + '")')), '手机传音频那一页的地址原生都有', phoneUsed.join(' '));
 
 console.log('== 字段');
 mock['music/play']({id: 'm1'});
-mock.play({id: 's1'});
+mock.play({ref: 'lib:s1'});
 const data = {
-  S: [mock.state(), ['TalkHost', 'RecShout']],
-  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa']],
+  S: [mock.state(), ['TalkHost', 'RecShout', 'PhoneLink']],
+  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink']],
   M: [mock.music({}).play, ['MusicEngine', 'MusicLib', 'TalkHost']],
   C: [mock.scene().scene, ['Scenes', 'SignalLearn']]
 };

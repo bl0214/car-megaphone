@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * 车机离线文字转语音（TTS）合成助手。
  *
  * 使用系统自带 TextToSpeech.synthesizeToFile(API 21+) 合成临时 WAV →
- * AudioDecoder 转 8 kHz 单声道 PCM → 裁去首尾静音，可直接车外播报或存入音效库。
+ * AudioDecoder 解成单声道 → 裁去首尾静音，可直接车外播报或存入音效库。
  * 若车机 ROM 未内置中文语音引擎，返回明确提示而不崩溃。
  */
 public final class TtsHelper {
@@ -26,7 +26,7 @@ public final class TtsHelper {
 
     private TtsHelper() { }
 
-    public static byte[] synthesizeToPcm8k(Context ctx, String text) throws Exception {
+    static Clip say(Context ctx, String text) throws Exception {
         if (text == null || text.trim().isEmpty()) throw new Exception("先打几个字");
         final String clean = text.trim();
         if (clean.length() > 80) throw new Exception("太长了，最多 80 个字");
@@ -92,10 +92,10 @@ public final class TtsHelper {
             }
 
             byte[] raw = readAll(tmp);
-            byte[] pcm8k = AudioDecoder.decodeToPcm8k(ctx, "tts.wav", raw);
-            pcm8k = AudioDecoder.trimSilence(pcm8k, TalkHost.RATE);
-            Log.w(TAG, "TTS 合成成功 \"" + clean + "\" → " + pcm8k.length + "B");
-            return pcm8k;
+            Clip c = AudioDecoder.decode(ctx, "tts.wav", raw, true);
+            c = new Clip(AudioDecoder.trimSilence(c.pcm, c.rate), c.rate, true);
+            Log.w(TAG, "合成 \"" + clean + "\" " + c.ms() + "ms");
+            return c;
         } finally {
             try { if (holder[0] != null) holder[0].shutdown(); } catch (Throwable ignore) { }
             try { tmp.delete(); } catch (Throwable ignore) { }

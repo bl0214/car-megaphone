@@ -16,12 +16,12 @@ import java.io.ByteArrayOutputStream;
 /**
  * 录音试听：先录下来，在车里听一遍，满意再播给车外；也可以存成音效反复用。
  *
- * 整段录完再处理，比实时喊话干净：可以先看完整段再估计底噪、去掉头尾空白。
- * 声音效果在播放时才加，所以录一次可以换着效果试听。
+ * 整段录完再处理，比实时喊话干净也响得多：可以先看完整段再估计底噪、定音量，
+ * 播的时候麦克风是关的，不会有回声。声音效果在播放时才加，录一次可以换着效果试听。
  */
 final class RecShout {
     private static final String TAG = "RecShout";
-    private static final int REC_RATE = TalkHost.PAGE_RATE, RATE = TalkHost.RATE;
+    private static final int REC_RATE = TalkHost.PAGE_RATE;
     static final int MAX_MS = 60000;
     static final int IDLE = 0, RECORDING = 1, READY = 2;
 
@@ -42,7 +42,7 @@ final class RecShout {
     private volatile int state = IDLE;
     private volatile long startAt;
     private volatile String error = "";
-    private volatile byte[] voice;
+    private volatile Clip voice;
     private volatile int[] outline = new int[0];
     private volatile int takeId = 0;
     private volatile Thread recThread;
@@ -56,8 +56,8 @@ final class RecShout {
     int state() { return state; }
     String error() { return error; }
     boolean previewing() { return previewing; }
-    byte[] voice() { return voice; }
-    int durMs() { byte[] v = voice; return v == null ? 0 : v.length / 16; }
+    Clip voice() { return voice; }
+    int durMs() { Clip v = voice; return v == null ? 0 : v.ms(); }
 
     synchronized void start() throws Exception {
         if (state == RECORDING) return;
@@ -117,19 +117,32 @@ final class RecShout {
         }
     }
 
+    static final String TOO_SHORT = "太短了，按住多说一会儿";
+
     private void finish(byte[] raw16k) {
-        if (raw16k.length < REC_RATE * 2 * 4 / 10) {
-            if (error.length() == 0) error = "太短了，按住多说一会儿";
+        Clip c = tidy(raw16k);
+        if (c == null) {
+            if (error.length() == 0) error = TOO_SHORT;
             state = IDLE;
             return;
         }
-        byte[] p = TalkHost.resample(raw16k, REC_RATE, RATE);
-        p = WavUtil.enhance(p, RATE, WavUtil.LEVEL_STD);
-        p = AudioDecoder.trimSilence(p, RATE);
-        voice = p;
-        outline = LiveMeter.outline(p, 120);
+        outline = LiveMeter.outline(c.pcm, 120);
+        voice = c;
         takeId++;
         state = READY;
+    }
+
+    /** 整理刚录下来的一段：去底噪、掐头去尾。太短或者没有声音返回 null */
+    static Clip tidy(byte[] raw16k) {
+        if (raw16k.length < REC_RATE * 2 * 4 / 10) return null;
+        byte[] p = AudioDecoder.trimSilence(WavUtil.clean(raw16k, REC_RATE), REC_RATE);
+        return p.length < REC_RATE / 4 ? null : new Clip(p, REC_RATE, true);
+    }
+
+    /** 加上现在选的声音效果 */
+    static Clip shaped(Clip c) {
+        int m = WavUtil.voiceMode;
+        return m == WavUtil.VOICE_NORMAL ? c : new Clip(new VoiceFx(c.rate, m).process(c.pcm), c.rate, true);
     }
 
     /** 停止录音，等处理完才返回 */
@@ -152,25 +165,18 @@ final class RecShout {
         state = IDLE;
     }
 
-    /** 车外会听到的样子：加上当前选的声音效果和音量 */
-    byte[] rendered() {
-        byte[] v = voice;
-        if (v == null) return null;
-        return WavUtil.applyOutputVolume(new VoiceFx(RATE, WavUtil.voiceMode).process(v));
-    }
-
-    /** 在车里放一遍；再调一次停止 */
+    /** 在车里放一遍车外会听到的样子；再调一次停止 */
     void togglePreview() {
         if (previewing) { stopPreview(); return; }
-        final byte[] pcm = rendered();
-        if (pcm == null) return;
+        final Clip v = voice;
+        if (v == null) return;
         final int seq = ++previewSeq;
         previewing = true;
         previewAt = System.currentTimeMillis();
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    LocalSpeaker.playOnce(pcm, RATE, new LocalSpeaker.CancelCheck() {
+                    LocalSpeaker.playOnce(Render.out(shaped(v), 0.6, 1, v.rate), v.rate, new LocalSpeaker.CancelCheck() {
                         @Override public boolean isCancelled() { return seq != previewSeq; }
                     });
                 } finally {

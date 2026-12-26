@@ -336,6 +336,16 @@ public class QnxClient {
         return ChannelConfig.isDefaultAudio() ? WAVE_ARGS : ChannelConfig.waveArgs();
     }
 
+    /** 高清（48 kHz）的播放参数：一个周期还是 48 毫秒，字节数就是 6 倍。way = 2 时不指定周期 */
+    static String hdWaveArgs(int way) {
+        String a = activeWaveArgs();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(" -f (\\d+)").matcher(a);
+        return m.find() ? a.substring(0, m.start()) + (way == 2 ? "" : " -f " + Integer.parseInt(m.group(1)) * 6) : a;
+    }
+
+    java.net.InetAddress localAddress() { return sock == null || !sock.isConnected() ? null : sock.getLocalAddress(); }
+    java.net.InetAddress peerAddress() { return sock == null ? null : sock.getInetAddress(); }
+
     public static String okMark(int n) { return "CTOK_" + n; }
 
     // ------------------------------------------------------------------

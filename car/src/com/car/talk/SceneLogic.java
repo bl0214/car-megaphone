@@ -12,8 +12,12 @@ final class SceneLogic {
         /** 电源状态：1/2 = 已断电，3 = ACC，4/5 = 通电；读不到是 -1 */
         int ignition = -1;
         /** null = 这台车读不到 */
-        Boolean locked, door, turn, charge;
+        Boolean locked, door, charge, hazard;
+        /** -1 读不到，0 没打，1 右转，2 左转 */
+        int turn = -1;
         boolean screen = true;
+        /** 车机刚开机：第一次读到通电就算启动 */
+        boolean fresh;
         long now;
     }
 
@@ -36,7 +40,7 @@ final class SceneLogic {
         prev = s;
         if (p == null) {
             if ("P".equals(s.gear)) parkedAt = s.now;
-            return null;
+            return s.fresh && s.ignition >= 4 ? once("start", s.now, 60000) : null;
         }
         String hit = null;
         if (!explicitLock) {
@@ -55,7 +59,11 @@ final class SceneLogic {
         if (hit == null && moved && "P".equals(s.gear) && p.gear.length() > 0) hit = once("park", s.now, 10000);
         if (hit == null && rose(s.charge, p.charge)) hit = once("charge", s.now, 6000);
         if (hit == null && rose(s.door, p.door) && s.kmh <= 3.5f) hit = once("door", s.now, 5000);
-        if (hit == null && rose(s.turn, p.turn) && s.kmh <= TURN_KMH) hit = once("turn", s.now, 1000);
+        if (hit == null && s.turn > 0 && s.turn != p.turn && p.turn >= 0 && s.kmh <= TURN_KMH) hit = once(s.turn == 2 ? "left" : "right", s.now, 1000);
+        if (hit == null && rose(s.hazard, p.hazard)) hit = once("hazard", s.now, 3000);
+        if (hit == null && moved && "N".equals(s.gear)) hit = once("neutral", s.now, 3000);
+        if (hit == null && s.ignition >= 4 && p.ignition >= 0 && p.ignition < 4) hit = once("start", s.now, 60000);
+        if (hit == null && s.ignition >= 0 && s.ignition < 4 && p.ignition >= 4) hit = once("off", s.now, 10000);
         return hit;
     }
 
@@ -88,7 +96,8 @@ final class SceneLogic {
     synchronized boolean holds(String key) {
         if (prev == null) return false;
         if ("reverse".equals(key)) return "R".equals(prev.gear);
-        if ("turn".equals(key)) return Boolean.TRUE.equals(prev.turn) && prev.kmh <= TURN_KMH;
+        if ("left".equals(key) || "right".equals(key)) return prev.turn == ("left".equals(key) ? 2 : 1) && prev.kmh <= TURN_KMH;
+        if ("hazard".equals(key)) return Boolean.TRUE.equals(prev.hazard);
         return true;
     }
 

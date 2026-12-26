@@ -15,7 +15,7 @@ grep -v "Picked up" "$T/pure.txt"
 echo "== 车外通道（假的车外系统）"
 # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来
 port=2331; pids=()
-for x in clip kill stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
+for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
          "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
          "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2"; do
   while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n || true; done

@@ -85,34 +85,65 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .sw.on:after{left:.62rem;background:var(--onT)}
 
 /* ---------------------------------------------------------------- 喊话 */
-#stage{flex:1;min-width:0;position:relative;background-color:var(--s1);touch-action:none;overflow:hidden}
+#stage{flex:none;width:10.4rem;position:relative;background-color:var(--s1);touch-action:none;overflow:hidden}
 #stage>*{pointer-events:none}
-/* 待机时中间一个大键；真的响了，颜色从这个键铺满整块 */
-#stage .key,#stage .ink{position:absolute;left:50%;bottom:31%;width:2.7rem;height:2.7rem;margin:0 0 -1.35rem -1.35rem;border-radius:50%;transform:scale(0)}
+/* 左手边：待机时一个大键；真的响了，颜色从这个键铺满整块 */
+#stage .key,#stage .ink{position:absolute;left:50%;bottom:33%;width:3.6rem;height:3.6rem;margin:0 0 -1.8rem -1.8rem;border-radius:50%;transform:scale(0)}
 #stage .key{background:var(--air);color:var(--airT);display:flex;align-items:center;justify-content:center;transition:transform .14s}
-#stage .key svg{width:1.4rem;height:1.4rem}
+#stage .key svg{width:1.9rem;height:1.9rem}
 #stage[data-s=idle] .key,#stage[data-s=recidle] .key{transform:none}
 #stage[data-s=recidle] .key{background:var(--on);color:var(--onT)}
 #stage .ink{will-change:transform}
-#stage[data-s=air] .ink,#stage[data-s=take] .ink{background:var(--air);transform:scale(11);transition:transform .26s ease-in}
-#stage[data-s=rec] .ink,#stage[data-s=dry] .ink{background:var(--on);transform:scale(11);transition:transform .26s ease-in}
-#stage .wv{position:absolute;left:0;bottom:0;width:100%;height:62%}
-#stage .txt{position:absolute;left:.7rem;top:.56rem;right:6rem}
-#stage h1{font-size:1.16rem;line-height:1.25}
+#stage[data-s=air] .ink,#stage[data-s=take] .ink{background:var(--air);transform:scale(5);transition:transform .26s ease-in}
+#stage[data-s=rec] .ink,#stage[data-s=dry] .ink,#stage[data-s=send] .ink{background:var(--on);transform:scale(5);transition:transform .26s ease-in}
+#stage .wv{position:absolute;left:0;bottom:0;width:100%;height:66%}
+#stage .txt{position:absolute;left:.6rem;top:.5rem;right:.6rem}
+#stage h1{font-size:1.08rem;line-height:1.25}
 #stage p{font-size:.36rem;color:var(--t2);margin-top:.1rem}
-#stage .clock{position:absolute;right:.7rem;top:.4rem;font-size:2rem;line-height:1.05}
+#stage .clock{position:absolute;right:.6rem;top:.42rem;font-size:1.6rem;line-height:1.05}
 #stage[data-s=air],#stage[data-s=take]{background-color:var(--air);color:var(--airT);transition:background-color 0s .26s}
 #stage[data-s=air] p,#stage[data-s=take] p{color:var(--airT)}
-#stage[data-s=rec],#stage[data-s=dry]{background-color:var(--on);color:var(--onT);transition:background-color 0s .26s}
-#stage[data-s=rec] p,#stage[data-s=dry] p{color:var(--onT)}
-#stage[data-s=ready] .wv,#stage[data-s=take] .wv{bottom:2.2rem;height:38%}
-#stage .acts{position:absolute;left:.7rem;right:.7rem;bottom:.6rem;display:flex;pointer-events:auto}
-#stage .acts .btn{height:1.5rem;flex:1;font-size:.4rem}
-#stage .acts .btn+.btn{margin-left:.2rem}
-#stage .acts .go{flex:1.7;font-size:.48rem}
-#stage .perm{position:absolute;left:.7rem;bottom:.6rem;pointer-events:auto}
+#stage[data-s=rec],#stage[data-s=dry],#stage[data-s=send]{background-color:var(--on);color:var(--onT);transition:background-color 0s .26s}
+#stage[data-s=rec] p,#stage[data-s=dry] p,#stage[data-s=send] p{color:var(--onT)}
+#stage[data-s=ready] .wv,#stage[data-s=take] .wv{bottom:3.8rem;height:30%}
+#stage .acts{position:absolute;left:.5rem;right:.5rem;bottom:.5rem;display:grid;grid-template-columns:1fr 1fr;grid-gap:.2rem;pointer-events:auto}
+#stage .acts .btn{height:1.5rem;font-size:.42rem}
+#stage .acts.one .btn{grid-column:1/3}
+#stage .acts .ghost{background:none;box-shadow:inset 0 0 0 .04rem currentColor}
+#stage .perm{position:absolute;left:.5rem;right:.5rem;bottom:.5rem;pointer-events:auto}
 
-/* ---------------------------------------------------------------- 音效 */
+.home{flex:1;min-width:0;display:flex;flex-direction:column;padding:.4rem}
+.home .row{flex:none;display:flex}
+.home .row>*+*{margin-left:.2rem}
+.home .mode,.home .vol{flex:1;min-width:0}
+.home .ph .btn{width:4.6rem}
+.home .fx .btn{width:4.6rem;height:1.3rem}
+.quick{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;grid-gap:.2rem;margin:.24rem 0}
+
+/* 一句话的方块 */
+.say{position:relative;min-width:0;background:var(--s1);border-radius:.2rem;padding:.3rem .32rem;text-align:left;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start}
+.say .b{position:relative;font-size:.42rem;line-height:1.3}
+.say .d{position:relative;font-size:.28rem;line-height:1.45;color:var(--t2);margin-top:.06rem}
+.say i,.tile i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--airS);border-radius:.2rem 0 0 .2rem}
+.say.play,.tile.play{background:var(--air);color:var(--airT)}
+.say.play .d{color:var(--airT)}
+.say:active{opacity:.6}
+.quick .say .b{font-size:.56rem}
+.quick .say .d{font-size:.3rem}
+.quick .add{align-items:center;justify-content:center;text-align:center;background:none;box-shadow:inset 0 0 0 .03rem var(--line);color:var(--t2);font-size:.34rem}
+.says{display:grid;grid-template-columns:repeat(5,1fr);grid-auto-rows:1.9rem;grid-gap:.16rem;margin:.12rem 0 .34rem}
+/* 挑到首页：选中的反白，右上角是排第几 */
+.say em,.tile em{position:absolute;z-index:1;right:.16rem;top:.14rem;min-width:.56rem;height:.56rem;padding:0 .1rem;border-radius:.28rem;background:var(--on);color:var(--onT);font-size:.44rem;line-height:.56rem;font-style:normal;text-align:center}
+
+/* ---------------------------------------------------------------- 声音 */
+.lib{flex:1;min-width:0;display:flex;flex-direction:column}
+.lib header{flex:none;display:flex;align-items:center;padding:.4rem .4rem 0}
+.lib header .seg{width:6.4rem}
+.lib header p{flex:1;padding-left:.4rem;font-size:.32rem;color:var(--t2)}
+.lib .scroll{height:auto;padding-top:.3rem}
+.two{display:flex}
+.two .btn{flex:1;padding:0}
+.two .btn+.btn{margin-left:.16rem}
 .scroll{flex:1;min-width:0;height:100%;overflow-y:auto;padding:.4rem}
 .scroll::-webkit-scrollbar{width:.08rem}
 .scroll::-webkit-scrollbar-thumb{background:var(--s3)}
@@ -122,8 +153,6 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .tile .n{position:absolute;right:.34rem;bottom:.3rem;font-size:.46rem;line-height:1;color:var(--t2)}
 .tile svg{position:absolute;left:.34rem;bottom:.3rem;width:2.4rem;height:.92rem;color:var(--s3)}
 .tile .ico{width:.56rem;height:.56rem;color:var(--t2)}
-.tile i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--airS);border-radius:.2rem 0 0 .2rem}
-.tile.play{background:var(--air);color:var(--airT)}
 .tile.play .n,.tile.play svg{color:var(--airT)}
 .adds{display:grid;grid-template-columns:1fr 1fr;grid-gap:.16rem}
 .adds button{height:1.8rem;background:var(--s2);border-radius:.18rem;font-size:.34rem;display:flex;flex-direction:column;align-items:center;justify-content:center}
@@ -201,6 +230,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .detail .foot>*+*{margin-left:.2rem}
 .detail .foot .lvl{flex:1;height:1.2rem}
 .pick{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.16rem;margin:.12rem 0 .3rem}
+.pick.big button{height:1.4rem;font-size:.4rem}
 .pick button{height:1rem;padding:0 .24rem;background:var(--s2);border-radius:.16rem;font-size:.32rem}
 .pick button.cur{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
 .sub{font-size:.3rem;color:var(--t2)}
@@ -211,10 +241,30 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .line .t{font-size:.38rem}
 .line .d{font-size:.29rem;color:var(--t2);line-height:1.45;margin-top:.02rem}
 .line .seg{width:7.6rem;height:1.1rem}
-.line .btn{height:1.1rem;min-width:2.6rem}
+.line .btn{height:1.1rem;min-width:2.6rem;max-width:5rem}
+/* 悬浮球：左边看样子，右边调 */
+.tune{display:flex;margin:.24rem 0}
+.tune .try{flex:1;display:flex;align-items:center;justify-content:center;height:4.1rem;border-radius:.24rem;background:var(--s2)}
+.tune>div:last-child{flex:none;width:7.6rem;margin-left:.3rem;display:flex;flex-direction:column;justify-content:space-between}
+.tune .lvl{height:1.2rem}
+.orbs{display:flex;align-items:center}
+.orb{flex:none;border-radius:50%;background-color:#16191D;color:#F2F3F5;box-shadow:inset 0 0 0 .03rem #4A515B;display:flex;align-items:center;justify-content:center;text-align:center;white-space:pre-line;line-height:1.2;font-family:H,sans-serif;font-weight:700}
+.orb svg{width:52%;height:52%}
+.orbs.duo{flex-direction:column}
+.orbs.duo .orb+.orb{margin-top:.08rem}
+.orbs.card{background:#16191D;border-radius:.4rem;padding:.14rem;box-shadow:inset 0 0 0 .03rem #4A515B}
+.orbs.card .orb{background-color:#262A30;box-shadow:none}
+.orbs .four{display:grid;grid-template-columns:1fr 1fr;grid-gap:.1rem;margin-left:.14rem}
+.orbs .four span{display:flex;align-items:center;justify-content:center;border-radius:.16rem;background:#262A30;color:#F2F3F5;font-family:H,sans-serif;font-weight:700;overflow:hidden;white-space:nowrap}
+.diag{font:400 .27rem/1.55 monospace;white-space:pre-wrap;word-break:break-all;-webkit-user-select:text;user-select:text}
+.ask{display:flex;align-items:center}
+.ask .n{flex:none;font-size:2.4rem;line-height:1.1;letter-spacing:.1rem}
+.ask>div:last-child{margin-left:.7rem;flex:1}
+.ask p{font-size:.4rem;line-height:1.5}
+.ask .sub{font-size:.32rem}
 
 /* ---------------------------------------------------------------- 弹层 */
-#mask{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.62);display:none;align-items:center;justify-content:center}
+#mask{position:fixed;z-index:5;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.62);display:none;align-items:center;justify-content:center}
 #mask.show{display:flex}
 #mask.type{align-items:flex-start;padding-top:.3rem}
 #mask.type header{padding-top:.14rem}
@@ -246,5 +296,5 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .para{font-size:.33rem;color:var(--t2);line-height:1.6}
 .para+*{margin-top:.24rem}
 
-#toast{position:fixed;left:50%;bottom:.5rem;transform:translateX(-50%);max-width:16rem;padding:.3rem .56rem;border-radius:.18rem;background:var(--on);color:var(--onT);font-size:.38rem;display:none;pointer-events:none;box-shadow:0 .06rem .4rem rgba(0,0,0,.4)}
+#toast{position:fixed;z-index:6;left:50%;bottom:.5rem;transform:translateX(-50%);max-width:16rem;padding:.3rem .56rem;border-radius:.18rem;background:var(--on);color:var(--onT);font-size:.38rem;display:none;pointer-events:none;box-shadow:0 .06rem .4rem rgba(0,0,0,.4)}
 #toast.show{display:block}

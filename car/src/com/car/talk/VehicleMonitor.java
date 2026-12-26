@@ -64,7 +64,8 @@ public final class VehicleMonitor {
     private static volatile Boolean doorLocked = null;
     private static volatile Boolean doorOpen = null;
     private static volatile int turnState = -1; // -1=未知, 0=关, 1=右转, 2=左转
-    private static volatile boolean hazardOn = false;
+    /** null = 读不到 */
+    private static volatile Boolean hazard = null;
     private static volatile Boolean chargeConnected = null;
     private static volatile boolean screenInteractive = true;
     private static volatile long lastEventMs = 0L;
@@ -115,14 +116,9 @@ public final class VehicleMonitor {
     public static int ignition() { return ignition; }
     public static Boolean doorLocked() { return doorLocked; }
     public static Boolean doorOpen() { return doorOpen; }
-    public static int turnState() { return turnState; }
-    public static boolean hazardOn() { return hazardOn; }
-    /** 左/右转向激活且非双闪时返回 true；明确关闭返回 false；未知或双闪返回 null */
-    public static Boolean turnActiveNoHazard() {
-        if (hazardOn) return Boolean.FALSE;
-        if (turnState < 0) return null;
-        return (turnState == 1 || turnState == 2) ? Boolean.TRUE : Boolean.FALSE;
-    }
+    public static Boolean hazard() { return hazard; }
+    /** -1 读不到，0 没打，1 右转，2 左转。双闪不算转向 */
+    public static int turnState() { return Boolean.TRUE.equals(hazard) && turnState > 0 ? 0 : turnState; }
     public static Boolean chargeConnected() { return chargeConnected; }
     public static boolean isScreenInteractive() { return screenInteractive; }
     public static boolean isAvailable() { return bound && (speedMps >= 0 || gear >= 0); }
@@ -401,8 +397,8 @@ public final class VehicleMonitor {
             // 3. 转向灯与双闪
             Object hz = safeGetVal(get, p, PROP_HAZARD, 0);
             if (hz == null) hz = safeGetVal(get, p, PROP_HAZARD_SW, 0);
-            if (hz instanceof Boolean) hazardOn = ((Boolean) hz).booleanValue();
-            else if (hz instanceof Number) hazardOn = ((Number) hz).intValue() != 0;
+            if (hz instanceof Boolean) hazard = (Boolean) hz;
+            else if (hz instanceof Number) hazard = ((Number) hz).intValue() != 0;
 
             Object tr = safeGetVal(get, p, PROP_TURN, 0);
             if (tr instanceof Number) turnState = ((Number) tr).intValue();

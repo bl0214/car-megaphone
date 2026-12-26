@@ -10,7 +10,7 @@ import android.util.Log;
 /**
  * 开机后在后台把悬浮球和场景音准备好，不打开界面。
  *
- * 场景音只要开着就会跟着开机启动，否则下车锁车那一下不会响；
+ * 场景音只要开着就会跟着开机启动，否则下车锁车那一下不会响；配对过手机的也是，手机一连上就能用；
  * 悬浮球要另外打开「开机自动显示」。
  * 有的车机会拦第三方软件自启，要在车机的「应用启动管理」里放行。
  */
@@ -21,7 +21,7 @@ public class BootReceiver extends BroadcastReceiver {
         /* 有的系统每次重启都关掉 USB 调试，而方向盘键的「松开」要靠它 */
         AdbGuard.ensureAdbOn(app);
         if (!app.getSharedPreferences("cartalk", Context.MODE_PRIVATE).getBoolean("autostart", false)
-                && !Scenes.get(app).anyOn()) return;
+                && !Scenes.get(app).anyOn() && !PhoneLink.known(app)) return;
         /* 刚开机时桌面还没铺好，立刻加悬浮窗偶尔会失败 */
         new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
             @Override public void run() {

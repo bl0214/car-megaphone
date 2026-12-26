@@ -38,6 +38,7 @@ import java.util.concurrent.Executors;
  *   POST /del?id=          删音效
  *   POST /del_song?name=   删歌
  *   GET  /dl?id=           把音效存回手机
+ *   GET  /app.apk          手机端安装包
  *
  * 平时不开：只在「手机传音频」那一页打开时运行，或者用户自己设成一直开着。
  */
@@ -147,6 +148,7 @@ public class UploadServer {
         if (!post) {
             if (path.equals("/")) send(out, 200, "text/html; charset=utf-8", asset("ui/upload.html"));
             else if (path.equals("/api/list")) json(out, list());
+            else if (path.equals("/app.apk")) app(out);
             else if (path.equals("/dl")) download(out, param(query, "id"));
             else fail(out, 404, "没有这个页面");
             return;
@@ -203,14 +205,32 @@ public class UploadServer {
             if (!f.isFile() || !MusicLib.playable(f.getName())) continue;
             b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0));
         }
-        return TalkHost.ok().put("sounds", a).put("songs", b);
+        return TalkHost.ok().put("sounds", a).put("songs", b).put("app", appSize());
+    }
+
+    /** 手机端安装包跟着车机端一起打包，手机扫码就能装，不用上网 */
+    private static final String APP = "phone/CarTalkPhone.apk";
+
+    private int appSize() {
+        try {
+            InputStream in = ctx.getAssets().open(APP);
+            try { return in.available(); } finally { in.close(); }
+        } catch (Exception e) { return 0; }
+    }
+
+    private void app(OutputStream out) throws Exception {
+        if (appSize() == 0) { fail(out, 404, "这个版本里没有带手机端"); return; }
+        byte[] b = asset(APP);
+        head(out, 200, "application/vnd.android.package-archive", b.length, "Content-Disposition: attachment; filename=CarTalkPhone.apk\r\n");
+        out.write(b);
+        out.flush();
     }
 
     private void download(OutputStream out, String id) throws Exception {
         SoundLib.Sound s = lib.byId(id);
-        byte[] pcm = s == null ? null : lib.getPcm(s);
-        if (pcm == null) { fail(out, 404, "这个音效已经不在了"); return; }
-        byte[] wav = WavUtil.pcmToWav(pcm, TalkHost.RATE);
+        Clip c = s == null ? null : lib.clip(s);
+        if (c == null) { fail(out, 404, "这个音效已经不在了"); return; }
+        byte[] wav = WavUtil.pcmToWav(c.pcm, c.rate);
         String n = java.net.URLEncoder.encode(s.name + ".wav", "UTF-8").replace("+", "%20");
         head(out, 200, "audio/wav", wav.length, "Content-Disposition: attachment; filename*=UTF-8''" + n + "\r\n");
         out.write(wav);
@@ -363,8 +383,18 @@ public class UploadServer {
     // U 盘与车机本地音频扫描
     // ================================================================
 
+    /** 挑文件用 */
+    interface Want { boolean ok(String name); }
+    static final Want SOUND = new Want() { @Override public boolean ok(String n) { return MusicLib.playable(n); } };
+    static final Want PICTURE = new Want() { @Override public boolean ok(String n) { return n.toLowerCase().matches(".+\\.(jpe?g|png|webp|bmp|gif)"); } };
+
     public static JSONArray scanUsb(int maxDepth) {
         JSONArray out = new JSONArray();
+        scanUsb(maxDepth, out, SOUND);
+        return out;
+    }
+
+    static void scanUsb(int maxDepth, JSONArray out, Want want) {
         String[] roots = {"/storage", "/mnt/media_rw", "/mnt/usb", "/udisk"};
         for (String root : roots) {
             File d = new File(root);
@@ -374,10 +404,9 @@ public class UploadServer {
             for (File k : kids) {
                 String n = k.getName();
                 if (n.equals("emulated") || n.equals("self") || n.equals("sdcard0")) continue;
-                walk(k, 0, maxDepth, out);
+                walk(k, 0, maxDepth, out, want);
             }
         }
-        return out;
     }
 
     /** 车机本地放音频的几个目录。App 自己存的音效不算，那些已经在音效页里了 */
@@ -389,7 +418,9 @@ public class UploadServer {
         return out;
     }
 
-    static void walk(File dir, int depth, int maxDepth, JSONArray out) {
+    static void walk(File dir, int depth, int maxDepth, JSONArray out) { walk(dir, depth, maxDepth, out, SOUND); }
+
+    static void walk(File dir, int depth, int maxDepth, JSONArray out, Want want) {
         if (depth > maxDepth || out.length() > 2000) return;
         File[] kids = dir.listFiles();
         if (kids == null) return;
@@ -402,9 +433,9 @@ public class UploadServer {
         });
         for (File f : kids) {
             if (f.isDirectory()) {
-                if (!f.getName().startsWith(".")) walk(f, depth + 1, maxDepth, out);
+                if (!f.getName().startsWith(".")) walk(f, depth + 1, maxDepth, out, want);
             } else {
-                if (f.getName().startsWith(".") || !MusicLib.playable(f.getName())) continue;
+                if (f.getName().startsWith(".") || !want.ok(f.getName())) continue;
                 try {
                     out.put(new JSONObject().put("path", f.getAbsolutePath()).put("name", f.getName())
                             .put("dir", dir.getName()).put("size", f.length()));

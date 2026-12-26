@@ -4,33 +4,31 @@ import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.media.AudioFormat;
-import android.media.AudioRecord;
-import android.media.AudioTimestamp;
-import android.media.MediaRecorder;
 import android.util.Log;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * 实时喊话：页面、悬浮球、方向盘语音键共用这一条通道。
+ * 实时喊话：页面、悬浮球、方向盘语音键、连着的手机共用这一条通道。
  *
- * 麦克风由原生直接采集（不经过网页）：悬浮球喊话时 App 在后台，网页拿不到麦克风。
- * 采集用 16 kHz（车机麦克风在 16 k 更稳），推给车外前降到 8 kHz。
+ * 声音从 {@link Mic} 来：车机的麦克风由原生直接采集（悬浮球喊话时 App 在后台，网页拿不到麦克风），
+ * 或者是手机从网络传来的。都是 16 kHz，推给车外前降到 8 kHz。
  *
- * 声音有两个去处，每一片都按当时的情况决定：
- *   · 车外没在放歌：LiveTalk 分片推过去，一秒左右车外出声；
+ * 声音有三个去处：
+ *   · 松手播出：先整段录着，松手才处理、播放。播的时候麦克风是关的，没有回声，所以能开到最响；
+ *   · 实时，车外没在放歌：LiveTalk 分片推过去，一秒左右车外出声；
  *   · 车外正在放歌：交给 MusicEngine，按说（唱）的那一刻叠到歌里，歌不断。
  */
 final class BallTalk {
 
     private static final String TAG = "BallTalk";
 
-    private static final int REC_RATE = TalkHost.PAGE_RATE;
+    private static final int REC_RATE = Mic.RATE;
     private static final int OUT_RATE = LiveTalk.SAMPLE_RATE;
 
     /** 首两片 480 ms，之后 960 ms：先出声再拉长，摊薄每片的固定开销 */
@@ -62,8 +60,12 @@ final class BallTalk {
     private final Context app;
     /** 按住开始的，松手很快就转成「一直开着」 */
     private volatile int kind;
-    /** 从哪里开始的：page / ball / key */
+    /** 从哪里开始的：page / ball / key / phone */
     private final String src;
+    /** 不为空 = 用这个手机话筒，不开车机的 */
+    private final PhoneMic phone;
+    /** 不为空 = 松手播出，录到的都先存在这里 */
+    private final ByteArrayOutputStream take;
     private volatile Listener listener;
     private final BlockingQueue<byte[]> queue = new ArrayBlockingQueue<byte[]>(LiveTalk.MAX_QUEUE);
 
@@ -88,20 +90,32 @@ final class BallTalk {
     private long lastLoudAt;
     private int noiseMin = Integer.MAX_VALUE;
     private volatile boolean autoStopped;
+    /** 录了又不想播了 */
+    private volatile boolean dropped;
 
     private Thread recThread, startThread, pipeThread;
 
-    private BallTalk(Context c, Listener l, int kind, String src) {
+    private BallTalk(Context c, Listener l, int kind, String src, PhoneMic phone, boolean defer) {
         this.app = c.getApplicationContext();
         this.listener = l;
         this.kind = kind;
         this.src = src;
+        this.phone = phone;
+        take = defer && kind != SING && song() == null ? new ByteArrayOutputStream(REC_RATE * 2 * 12) : null;
     }
 
     /** 从 Receiver 等外部收尾当前会话（没有实例引用时用） */
     static void endCurrent() {
         BallTalk t = CURRENT;
         if (t != null) t.end();
+    }
+
+    /** 停掉当前会话；松手播出时录到一半的不播 */
+    static void dropCurrent() {
+        BallTalk t = CURRENT;
+        if (t == null) return;
+        t.dropped = true;
+        t.end();
     }
 
     /** 是否真在喊话中。松手收尾是异步的（队列推完约几百毫秒），期间 CURRENT
@@ -114,6 +128,8 @@ final class BallTalk {
 
     int kind() { return kind; }
     String src() { return src; }
+    /** 松手播出：现在只是在录，车外还没有声音 */
+    boolean deferred() { return take != null; }
     long elapsedMs() { return System.currentTimeMillis() - downMs; }
     /** 车外真的响起来了。在这之前麦克风已经在录，第一句不会丢 */
     boolean isStarted() {
@@ -124,9 +140,13 @@ final class BallTalk {
     /**
      * 检查前置条件并开一条会话；失败会把原因交给 listener，不假装成功。
      * @param silenceAutoMs 松手监视离线时，静音这么久自动收尾（0=关闭）
+     * @param phone 手机话筒；空 = 用车机的
+     * @param defer 松手播出：先录，松手才播
      */
-    static synchronized BallTalk begin(Context c, Listener l, int kind, int silenceAutoMs, String src) {
+    static synchronized BallTalk begin(Context c, Listener l, int kind, int silenceAutoMs, String src, PhoneMic phone, boolean defer) {
         BallTalk old = CURRENT;
+        /* 手机正说着，车里的人按下来：换成车里的人说 */
+        if (old != null && !old.stopFlag && old.phone != phone) old.end();
         /* 上一轮如果已经在收尾（松手后还要把队列推完，约几百毫秒），
            再按住必须开新的会话，否则新声音会被旧会话的 stopFlag 直接吃掉 */
         if (old != null && !old.stopFlag) {
@@ -137,7 +157,7 @@ final class BallTalk {
             old.silenceStopMs = silenceAutoMs;
             return old;
         }
-        if (c.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+        if (phone == null && c.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             l.onTalkState(false, "没有麦克风权限");
             return null;
@@ -150,8 +170,8 @@ final class BallTalk {
         /* 只有用户真的按住 PTT 才起松手监视：进主界面/切开关都不碰系统连接。
            优先 Binder 直连（HardKeyService 推 action=3），不依赖
            ADB；Binder 不可用时才回退老的 adb logcat 流。 */
-        if (kind == HOLD) HardKeyBinderMonitor.start(c.getApplicationContext());
-        BallTalk t = new BallTalk(c, l, kind, src);
+        if (kind == HOLD && phone == null) HardKeyBinderMonitor.start(c.getApplicationContext());
+        BallTalk t = new BallTalk(c, l, kind, src, phone, defer);
         CURRENT = t;
         t.silenceStopMs = silenceAutoMs;
         t.downMs = System.currentTimeMillis();
@@ -169,7 +189,12 @@ final class BallTalk {
         SharedPreferences sp = app.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
         StreamDsp.NR_ON = sp.getBoolean("nr", false);
         StreamDsp.VB_ON = sp.getBoolean("vb", false);
-        dsp = new StreamDsp(OUT_RATE);
+        if (phone == null) {
+            dsp = new StreamDsp(OUT_RATE);
+            loud = new LiveLoud(OUT_RATE);
+        } else {
+            near = new Loud(OUT_RATE, 30, kind == SING ? 1.5 : Loud.push());
+        }
         setFx(kind == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode);
 
         /* 录音不等连接：连接要 1~2 秒，等它就会丢掉开口第一句 */
@@ -186,7 +211,10 @@ final class BallTalk {
         startThread = new Thread(new Runnable() {
             @Override public void run() {
                 ExtPlayer.get().stop(400);
-                if (song() != null) {
+                if (take != null) {
+                    started = true;
+                    listener.onTalkState(true, "正在录，松手播出");
+                } else if (song() != null) {
                     started = true;
                     listener.onTalkState(true, "正在歌上叠人声");
                 } else {
@@ -199,18 +227,20 @@ final class BallTalk {
         /* 硬超时兜底：每秒检查一次。end() 内部另起线程做队列排空，不会死锁 */
         new Thread(new Runnable() {
             @Override public void run() {
-                while (!stopFlag && elapsedMs() < MAX_MS[kind]) {
+                while (!stopFlag && elapsedMs() < maxMs()) {
                     try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
                     if (kind == LATCH && System.currentTimeMillis() - lastLoudAt > LATCH_IDLE_MS) break;
                 }
                 if (!stopFlag) {
-                    Log.w(TAG, "自动关麦（" + (elapsedMs() < MAX_MS[kind] ? "一直没人说话" : "到时长上限") + "）");
+                    Log.w(TAG, "自动关麦（" + (elapsedMs() < maxMs() ? "一直没人说话" : "到时长上限") + "）");
                     autoStopped = true;
                     end();
                 }
             }
         }, "ball-timeout").start();
     }
+
+    private long maxMs() { return take != null ? RecShout.MAX_MS : MAX_MS[kind]; }
 
     private void setFx(int mode) {
         fxMode = mode;
@@ -254,126 +284,137 @@ final class BallTalk {
 
     // ---------------------------------------------------------------- 采集
 
-    private Down8k songConv;
+    private RateStream songConv, nearConv;
+    private LiveLoud loud;
+    private Loud near;
     private long songBase;
 
     private void recordLoop() {
-        AudioRecord rec = null;
+        Mic mic = phone;
         try {
-            int bufSize = AudioRecord.getMinBufferSize(REC_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
-            if (bufSize <= 0) bufSize = 1280;
-            rec = new AudioRecord(MediaRecorder.AudioSource.MIC, REC_RATE,
-                    AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, bufSize * 4);
-            if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
-                Log.w(TAG, "AudioRecord 初始化失败");
-                fail = "麦克风正被别的软件占用";
-                end();
-                return;
-            }
-            rec.startRecording();
+            if (mic == null) mic = new CarMic();
             /* 一次读 20ms：音波才跟得上嘴，不会一顿一顿 */
             byte[] buf = new byte[REC_RATE / 50 * 2];
             ByteArrayOutputStream acc = new ByteArrayOutputStream();
             int pieces = 0;
             long frames = 0;          // 已经读到的采样数
 
-            while (!stopFlag) {
-                int n = rec.read(buf, 0, buf.length);
-                if (n < 0) { fail = "麦克风中断了"; end(); break; }
+            /* 手机松手时，路上还有几包声音，收完再停 */
+            while (!stopFlag || phone != null && !phone.drained()) {
+                int n = mic.read(buf);
+                if (n == Mic.GAP) {   // 手机那边一句说完了：把手里不满一片的先送出去，下一句重新从短片开始
+                    if (acc.size() > 2) emit(tail(acc, pieces), frames - acc.size() / 2, mic, frames);
+                    acc.reset();
+                    pieces = 0;
+                    continue;
+                }
                 if (n == 0) continue;
                 LiveMeter.push(buf, n, REC_RATE);
                 acc.write(buf, 0, n);
                 frames += n / 2;
 
-                int needMs = pieces < 2 || song() != null ? FIRST_MS : STD_MS;
-                int need = REC_RATE * needMs / 1000 * 2;
+                int need = pieceBytes(pieces);
                 while (acc.size() >= need) {
                     byte[] all = acc.toByteArray();
                     byte[] chunk = Arrays.copyOf(all, need);
                     acc.reset();
                     if (all.length > need) acc.write(all, need, all.length - need);
                     pieces++;
-                    emit(chunk, frames - all.length / 2, rec, frames);
+                    emit(chunk, frames - all.length / 2, mic, frames);
                 }
             }
 
-            /* 尾片补静音成完整片：不补的话最后半句会被丢掉 */
-            if (acc.size() > 2) {
-                int needMs = pieces < 2 || song() != null ? FIRST_MS : STD_MS;
-                int need = REC_RATE * needMs / 1000 * 2;
-                byte[] tail = Arrays.copyOf(acc.toByteArray(), Math.max(need, acc.size()));
-                emit(tail, frames - acc.size() / 2, rec, frames);
-            }
+            if (take != null) take.write(acc.toByteArray(), 0, acc.size());
+            else if (acc.size() > 2) emit(tail(acc, pieces), frames - acc.size() / 2, mic, frames);
         } catch (Exception e) {
             Log.w(TAG, "录音异常 " + e);
-            fail = "录音出错";
+            fail = e instanceof IOException ? e.getMessage() : "录音出错";
             end();
         } finally {
-            if (rec != null) {
-                try { rec.stop(); } catch (Exception ignore) { }
-                rec.release();
-            }
+            if (mic != null) mic.close();
         }
     }
 
-    private final AudioTimestamp ts = new AudioTimestamp();
+    private int pieceBytes(int pieces) { return REC_RATE * (pieces < 2 || song() != null ? FIRST_MS : STD_MS) / 1000 * 2; }
 
-    /** 第 frame 个采样进麦克风的时刻（System.nanoTime 时基） */
-    private long captureNano(AudioRecord rec, long frame, long read) {
-        if (rec.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS && ts.nanoTime > 0) {
-            return ts.nanoTime + (frame - ts.framePosition) * 1000000000L / REC_RATE;
-        }
-        return System.nanoTime() - (read - frame) * 1000000000L / REC_RATE;
+    /** 尾片补静音成完整片：不补的话最后半句会被丢掉 */
+    private byte[] tail(ByteArrayOutputStream acc, int pieces) {
+        return Arrays.copyOf(acc.toByteArray(), Math.max(pieceBytes(pieces), acc.size()));
     }
 
     /**
      * 降采样 → 去噪、自动增益 → 声音效果 → 音量 → 送出
      * @param first 这一片第一个采样的序号；read = 目前总共读到多少采样
      */
-    private void emit(byte[] pcm16k, long first, AudioRecord rec, long read) {
+    private void emit(byte[] pcm16k, long first, Mic mic, long read) {
+        if (take != null) {
+            take.write(pcm16k, 0, pcm16k.length);
+            watchSilence(peak(pcm16k));
+            return;
+        }
         MusicEngine m = song();
         byte[] raw;
         long nano = 0;
         if (m != null) {
             /* 叠到歌上的人声要一片接一片没有缝，用能跨片衔接的转换器 */
             if (songConv == null) {
-                songConv = new Down8k(REC_RATE, 1, false);
+                songConv = new RateStream(REC_RATE, 1, OUT_RATE, false);
                 songBase = first;
-                m.voiceStart();
+                m.voiceStart(phone != null);
             }
             long at = songBase + songConv.produced() * REC_RATE / OUT_RATE;
             raw = songConv.feed(pcm16k, pcm16k.length);
-            nano = captureNano(rec, at, read);
+            nano = mic.nano(at, read);
         } else {
             songConv = null;
-            raw = TalkHost.resample(pcm16k, REC_RATE, OUT_RATE);
+            if (phone == null) raw = TalkHost.resample(pcm16k, REC_RATE, OUT_RATE);
+            else {
+                if (nearConv == null) nearConv = new RateStream(REC_RATE, 1, OUT_RATE, false);
+                raw = nearConv.feed(pcm16k, pcm16k.length);
+            }
         }
         int n = ++emitted;
 
-        /* 静音判决看「进麦克风的原始电平」（DSP 之后有门控/增益，不适合当判据） */
         int pRaw = peak(raw);
+
+        /* 说话中途换了声音效果，从下一片起生效 */
+        int want = kind == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode;
+        if (want != fxMode) setFx(want);
+        byte[] out;
+        if (phone != null) {
+            /* 手机贴着嘴：说话声比车外传回来的响十几分贝，没人说话时手机又不发声音，所以能和录音一样推到最响 */
+            double[] x = Rates.doubles(fx.process(raw));
+            near.feed(x, x.length);
+            double g = Render.gain(WavUtil.effectiveLiveLevel());
+            for (int i = 0; i < x.length; i++) x[i] *= g;
+            out = Rates.bytes(x);
+        } else {
+            dsp.setMusicMode(kind == SING || want == WavUtil.VOICE_KTV);
+            dsp.setContinuous(m != null);
+            byte[] y = fx.process(dsp.process(raw));
+            /* 叠在歌上的、带混响的不压平：那是唱歌，要留住轻重 */
+            out = m == null && Loud.strength > 0 && want != WavUtil.VOICE_KTV
+                    ? loud.process(y, WavUtil.effectiveLiveLevel()) : WavUtil.applyOutputVolume(y);
+        }
+
+        /* 逐片电平：采集是「进麦克风多少」，输出是「送去车外多少」。
+           回声/啸叫在这两列上会表现为持续上升，门受压则表现为门值掉到 0.1 附近。 */
+        Log.w(TAG, "片" + n + " 采集=" + TalkHost.dbfs(pRaw) + " 输出=" + TalkHost.dbfs(peak(out))
+                + (dsp == null ? " 手机" : " 门=" + String.format(java.util.Locale.US, "%.2f", dsp.gate())) + (m != null ? " 叠到歌上" : ""));
+
+        if (m != null) m.voice(out, raw, nano, kind != SING);
+        else while (!queue.offer(out)) queue.poll();      // 队列满丢最旧，保实时不越拖越久
+
+        watchSilence(pRaw);
+    }
+
+    /** 看进麦克风的原始电平（处理之后有门控和增益，不适合当判据） */
+    private void watchSilence(int pRaw) {
         long nowTs = System.currentTimeMillis();
         /* 底噪取历史最小值：开口即说也不会把阈值抬到听不见 */
         if (pRaw < noiseMin) noiseMin = pRaw;
         int thr = Math.max(600, Math.min(4000, noiseMin * 2));
         if (pRaw > thr) lastLoudAt = nowTs;
-
-        /* 说话中途换了声音效果，从下一片起生效 */
-        int want = kind == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode;
-        if (want != fxMode) setFx(want);
-        dsp.setMusicMode(kind == SING || want == WavUtil.VOICE_KTV);
-        dsp.setContinuous(m != null);
-        byte[] out = WavUtil.applyOutputVolume(fx.process(dsp.process(raw)));
-
-        /* 逐片电平：采集是「进麦克风多少」，输出是「送去车外多少」。
-           回声/啸叫在这两列上会表现为持续上升，门受压则表现为门值掉到 0.1 附近。 */
-        Log.w(TAG, "片" + n + " 采集=" + TalkHost.dbfs(pRaw) + " 输出=" + TalkHost.dbfs(peak(out))
-                + " 门=" + String.format(java.util.Locale.US, "%.2f", dsp.gate()) + (m != null ? " 叠到歌上" : ""));
-
-        if (m != null) m.voice(out, raw, nano, kind != SING);
-        else while (!queue.offer(out)) queue.poll();      // 队列满丢最旧，保实时不越拖越久
-
         /* 说完了停顿够久就自己收尾。任一松手监视在线时不猜——松开事件会即时到达，
            静音判决反而会切断说话停顿。两条监视都要判断，只看 ADB 会在 Binder 在线时误启用。 */
         boolean keyUpOnline = HardKeyBinderMonitor.isReady() || VrKeyUpMonitor.isOnline();
@@ -432,9 +473,11 @@ final class BallTalk {
         /* 不能和 connect() 抢同一把锁：连接要一两秒，松手会卡住界面 */
         if (!stopping.compareAndSet(false, true)) return;
         stopFlag = true;
+        if (phone != null) phone.close();       // 已经收到的照样送完，后面来的不要了
         new Thread(new Runnable() {
             @Override public void run() {
                 joinQuiet(recThread, 3000);
+                if (take != null) { sendTake(); return; }
                 joinQuiet(startThread, 6000);
                 while (!queue.offer(END)) queue.poll();
                 joinQuiet(pipeThread, 20000);
@@ -449,6 +492,22 @@ final class BallTalk {
                 listener.onTalkState(false, fail);
             }
         }, "ball-finish").start();
+    }
+
+    /** 松手播出：录完了，整段处理好交给车外 */
+    private void sendTake() {
+        while (!queue.offer(END)) queue.poll();
+        long t0 = System.currentTimeMillis();
+        Clip c = dropped ? null : RecShout.tidy(take.toByteArray());
+        /* 手机中途断线的，已经收到的照样播 */
+        if (c != null) fail = "";
+        else if (!dropped && fail.length() == 0) fail = RecShout.TOO_SHORT;
+        if (CURRENT == this) CURRENT = null;
+        if (c != null) {
+            Log.w(TAG, "松手播出 " + c.ms() + "ms，处理用了 " + (System.currentTimeMillis() - t0) + "ms");
+            TalkHost.get(app).sendClip(c);
+        }
+        listener.onTalkState(false, fail);
     }
 
     private static void joinQuiet(Thread t, long ms) {

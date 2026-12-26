@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
  * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
- * 场景: clip stream stall crowd again overlay piece selftest long kill full late
+ * 场景: clip pull nopull hang stream stall crowd again overlay piece selftest long kill full late
  */
 public class ExtHarness {
     static Path play;
@@ -61,6 +61,9 @@ public class ExtHarness {
             switch (a[i]) {
                 case "clip": clip(); break;
                 case "kill": kill(); break;
+                case "pull": pull(); break;
+                case "nopull": nopull(); break;
+                case "hang": hang(); break;
                 case "long": longClip(); break;
                 case "stream": stream(); break;
                 case "stall": stall(); break;
@@ -83,12 +86,12 @@ public class ExtHarness {
         final byte[] pcm = tone(700, 440, 20000);
         ExtPlayer p = ExtPlayer.get();
         long t0 = System.currentTimeMillis();
-        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), () -> pcm);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
         Object[] r = last(0);
         long first = (Long) r[1] - t0;
         check(Arrays.equals((byte[]) r[0], pcm), "车外听到的内容与原声完全一致（首次，含登录与上传，" + first + "ms 出声）");
         t0 = System.currentTimeMillis();
-        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), () -> pcm);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
         r = last(0);
         long again = (Long) r[1] - t0;
         check(Arrays.equals((byte[]) r[0], pcm) && again < 900, "第二次不再上传，" + again + "ms 出声");
@@ -98,19 +101,78 @@ public class ExtHarness {
         loop.hold = () -> n[0] < 1;
         new Thread(() -> { try { Thread.sleep(2300); } catch (InterruptedException e) { } n[0] = 1; }).start();
         t0 = System.currentTimeMillis();
-        p.play(loop, () -> pcm);
+        p.play(loop, src(pcm));
         long d = System.currentTimeMillis() - t0;
         check(loop.round >= 2 && d < 2700, "循环播放在条件消失后停下（播了 " + loop.round + " 遍，" + d + "ms）");
+    }
+
+    static ExtPlayer.Pcm src(final byte[] pcm) {
+        return new ExtPlayer.Pcm() {
+            public int ms() { return pcm.length / 16; }
+            public byte[] get(int rate) { return Rates.convert(pcm, 8000, rate); }
+        };
+    }
+
+    static int ftps() throws IOException {
+        File f = new File(play.getParent().toFile(), "ftp_calls.txt");
+        return f.exists() ? Files.readAllLines(f.toPath()).size() : 0;
+    }
+
+    /** 车外自己来取文件，以及 48 kHz 高清 */
+    static void pull() throws Exception {
+        final byte[] pcm = tone(2500, 440, 20000);
+        ExtPlayer p = ExtPlayer.get();
+        check(!p.canPull() && p.keepAlive() && p.canPull(), "待命时试出来车外能自己取文件");
+        long t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "普通"), src(pcm));
+        long first = (Long) last(0)[1] - t0;
+        check(Arrays.equals((byte[]) last(0)[0], pcm) && ftps() == 2, "普通音质也走快的那条路，内容一致（" + first + "ms 出声）");
+        ExtPlayer.hdWay = 1;
+        t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "高清"), src(pcm));
+        first = (Long) last(0)[1] - t0;
+        byte[] hd = Rates.convert(pcm, 8000, 48000);
+        check(Arrays.equals((byte[]) last(0)[0], hd), "高清 48 kHz 内容一致（" + hd.length / 1024 + " KB，" + first + "ms 出声）");
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "a", "又一次");
+        int n = ftps();
+        t0 = System.currentTimeMillis();
+        p.play(j, src(pcm));
+        check(ftps() == n && System.currentTimeMillis() - t0 < 3200, "高清的第二次播放不用再传");
+        final byte[] lng = tone(16000, 300, 9000);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "16 秒"), src(lng));
+        check(((byte[]) last(0)[0]).length == lng.length * 6, "16 秒的高清也是整段放");
+    }
+
+    /** 假系统带 --no-ftp */
+    static void nopull() throws Exception {
+        ExtPlayer p = ExtPlayer.get();
+        ExtPlayer.hdWay = 1;
+        check(p.keepAlive() && !p.canPull(), "没有 ftp 命令的车外认得出来");
+        final byte[] pcm = tone(700, 440, 20000);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
+        check(Arrays.equals((byte[]) last(0)[0], pcm), "照旧从终端传，照样响");
+    }
+
+    /** 假系统带 --ftp-hang 2：试的时候好好的，真要用时卡死了 */
+    static void hang() throws Exception {
+        ExtPlayer p = ExtPlayer.get();
+        p.keepAlive();
+        ExtPlayer.hdWay = 1;
+        final byte[] pcm = tone(1200, 440, 20000);
+        long t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
+        check(Arrays.equals((byte[]) last(0)[0], pcm), "取文件卡死时改用普通音质，还是响了（" + ((Long) last(0)[1] - t0) + "ms 出声）");
+        check(p.keepAlive() && p.canPull(), "下次待命会再试，好了就接着用");
     }
 
     static void kill() throws Exception {
         final byte[] pcm = tone(5000, 500, 20000);
         final ExtPlayer p = ExtPlayer.get();
-        p.prepare(pcm);
+        p.prepare(src(pcm));
         final long[] at = {0};
         Thread t = new Thread(() -> { try { Thread.sleep(1500); } catch (InterruptedException e) { } at[0] = System.currentTimeMillis(); p.stop(1000); });
         t.start();
-        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "长"), () -> pcm);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "长"), src(pcm));
         t.join();
         long took = System.currentTimeMillis() - at[0];
         Thread.sleep(200);
@@ -119,13 +181,13 @@ public class ExtHarness {
         check(took < 500 && ((byte[]) r[0]).length < pcm.length + 1, "按停止后 " + took + "ms 内结束");
         /* 喇叭要真的空出来：紧接着播另一段必须成功 */
         final byte[] q = tone(400, 700, 20000);
-        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "b", "短"), () -> q);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "b", "短"), src(q));
         check(count() == before + 1 && Arrays.equals((byte[]) last(0)[0], q), "停止后马上能播下一段");
         /* 正在播时点另一个：旧的停、新的响 */
-        Thread t2 = new Thread(() -> { try { p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "长"), () -> pcm); } catch (IOException e) { e.printStackTrace(); } });
+        Thread t2 = new Thread(() -> { try { p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "长"), src(pcm)); } catch (IOException e) { e.printStackTrace(); } });
         t2.start();
         Thread.sleep(1200);
-        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "b", "短"), () -> q);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "b", "短"), src(q));
         t2.join(2000);
         check(!t2.isAlive() && Arrays.equals((byte[]) last(0)[0], q), "播放中直接切到另一个音效");
     }
@@ -135,7 +197,7 @@ public class ExtHarness {
         Random rnd = new Random(1);
         for (int i = 0; i < pcm.length / 2; i++) put(pcm, i, rnd.nextGaussian() * 3000);
         long t0 = System.currentTimeMillis();
-        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "20秒"), () -> pcm);
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "20秒"), src(pcm));
         Object[] r = last(0);
         byte[] got = (byte[]) r[0];
         check(got.length >= pcm.length && Arrays.equals(Arrays.copyOf(got, pcm.length), pcm),
@@ -234,7 +296,7 @@ public class ExtHarness {
         Thread.sleep(2500);
         final byte[] pcm = tone(700, 440, 20000);
         long t0 = System.currentTimeMillis();
-        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), () -> pcm);
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
         check(Arrays.equals((byte[]) last(0)[0], pcm), "登录名额满了，音效拿一条待命的连接照样响（" + ((Long) last(0)[1] - t0) + "ms 出声）");
         LiveTalk.warmup();
         Thread.sleep(300);
@@ -370,7 +432,7 @@ public class ExtHarness {
 
     /** 假系统带 --full（存储快满了）或 --no-go（只认老写法）：整首放不进去，得改成一片一片放 */
     static void full() throws Exception {
-        ExtPlayer.get().prepare(tone(300, 440, 9000));      // 和真的一样，第一次传东西时弄清楚车外认哪种写法
+        ExtPlayer.get().prepare(src(tone(300, 440, 9000)));      // 和真的一样，第一次传东西时弄清楚车外认哪种写法
         MixTrack t = new MixTrack(new MixTrack.Mem(music(40)), 0.8);
         ExtStream s = new ExtStream(t, 0);
         String said = "";
@@ -380,13 +442,13 @@ public class ExtHarness {
         piece();
         final byte[] pcm = tone(16000, 440, 9000);
         int n0 = count();
-        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "16秒"), () -> pcm);
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "l", "16秒"), src(pcm));
         check(count() - n0 == 17, "16 秒长音频也改成一片一片放（" + (count() - n0) + " 片）");
     }
 
     /** 假系统带 --slow-go：第一次「可以发了」报得晚，不能就此认定车外不会报 */
     static void late() throws Exception {
-        ExtPlayer.get().prepare(tone(300, 440, 9000));
+        ExtPlayer.get().prepare(src(tone(300, 440, 9000)));
         QnxClient q = new QnxClient();
         q.connect();
         q.drainInput();

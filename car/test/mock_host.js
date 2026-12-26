@@ -9,14 +9,17 @@
     for (var i = 0; i < n; i++) a.push(Math.round(Math.abs(Math.sin(i * 0.21 + seed) * Math.sin(i * 0.053 + seed * 2)) * 92 + 4));
     return a;
   }
-  var names = ['叮咚礼貌提醒', '三声轻提示', '倒车警示音', '礼让行人弦音', '双音气喇叭', '车队集合哨', '谢谢礼让', '前车请起步', '露营开饭啦', '录音 1'];
-  var sounds = names.map(function (n, i) { return {id: 's' + i, name: n, dur: 900 + i * 730, wave: envelope(64, i + 1)}; });
+  var names = ['叮咚礼貌提醒', '三声轻提示', '倒车警示音', '礼让行人弦音', '双音气喇叭', '车队集合哨', '谢谢礼让', '前车请起步', '露营开饭啦', '孩子录的'];
+  /* 编号 v 开头的是说话声，放在「行车语 → 我的」里 */
+  var sounds = names.map(function (n, i) { var v = i > 7; return {id: (v ? 'v' : 's') + i, name: n, voice: v, dur: 900 + i * 730, wave: envelope(64, i + 1)}; });
+  var SAY = window.__SAY || [];
   var d = {
-    talk: {on: false, kind: '', src: '', started: false, at: 0}, mode: 'live',
+    talk: {on: false, kind: '', src: '', started: false, at: 0}, mode: 'send', quick: 'say:thanks,say:sorry,say:after_you,say:excuse,say:beam,say:light,say:move,say:reverse',
+    phone: {on: true, peer: '', open: false, ask: null, list: [{id: 'p1', name: '小米 14'}]},
     rec: {state: 'idle', at: 0, dur: 0, take: 0, error: '', preview: 0, outline: []},
     fx: 0, now: null, cabin: '', vol: {talk: 8, sfx: 7}, notice: {seq: 0, text: ''}, sandbox: false, link: 'ok', theme: q.get('theme') || 'dark',
     music: {track: null, playing: false, at: 0, pos: 0, level: 6, align: 0, scanning: false},
-    set: {ball: true, ball_sz: 'm', ball_tap: 'open', ball_dbl: '', autostart: true, nr: false, vb: false, vrkey: true},
+    set: {ball: true, ball_sz: 'm', ball_tap: 'open', ball_dbl: '', ball_form: 'one', ball_op: 10, ball_pic: '', loud: 2, hd: 0, say_who: 'f', ext_play: false, autostart: true, nr: false, vb: false, vrkey: true},
     up: {on: false, keep: false}, store: q.get('store') !== '0', seq: 0, wave: []
   };
   var songs = [['晴朗的一天', '山野乐队', 243000, 'U 盘'], ['公路向西', '沿途', 218000, 'U 盘'], ['篝火旁边', '老友记', 256000, '手机传来'], ['落日飞车去看海', '海岸线', 231000, '手机传来'], ['十二月', '', 198000, '车机本地'],
@@ -25,7 +28,13 @@
     ['unlock', '解锁', '解锁时响一次', true, 'default', '默认提示音', null, 'guess', '读不到车门锁，暂时按“停车断电后中控熄屏”判断'],
     ['reverse', '倒车', '挂进 R 挡就响，退出立刻停', true, 'default', '默认提示音', true, 'ok', '能读到挡位，现在是 P 挡'],
     ['drive', '起步', '从 P 挡挂到 D 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡'],
-    ['park', '停车', '挂回 P 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡']];
+    ['park', '停车', '挂回 P 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡'],
+    ['left', '左转', '打左转灯时响', false, 'say:left', '左转', false, 'ok', '能读到转向灯'],
+    ['right', '右转', '打右转灯时响', false, 'say:right', '右转', false, 'ok', '能读到转向灯'],
+    ['start', '上电', '车辆通电时响一次', false, 'default', '默认提示音', null, 'ok', '能读到电源状态'],
+    ['off', '熄火', '车辆断电时响一次', false, 'default', '默认提示音', null, 'ok', '能读到电源状态'],
+    ['hazard', '双闪', '打开双闪时响', false, 'default', '默认提示音', true, 'ok', '能读到双闪'],
+    ['door', '开门', '打开车门时响一次', false, 'say:step', '下车当心', null, 'ok', '能读到车门']];
   var scene = {level: 7, last_key: 'lock', last_note: '响过了', last_at: now() - 42 * 60000, learned: false,
     learn: {state: 'idle', ms: 0, count: 0, file: '', items: []},
     list: KEYS.map(function (k) { return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8]}; })};
@@ -48,24 +57,36 @@
     d.now = j;
     setTimeout(function () { if (d.now === j && !loop) d.now = null; }, dur + 450);
   }
+  function find(ref) {
+    var i = ref.indexOf(':'), id = ref.slice(i + 1), from = ref.slice(0, i);
+    if (from === 'say') { var p = SAY.filter(function (x) { return x.id === id; })[0]; return p && {name: p.name, text: p.text, dur: 2200}; }
+    var s = sounds.concat(chimes.map(function (c) { return {id: c.file, name: c.name, dur: c.dur * 1000}; })).filter(function (x) { return x.id === id; })[0];
+    return s && {name: s.name, text: s.voice ? '我的' : '音效', dur: s.dur};
+  }
   function pos() { var m = d.music; return m.playing ? m.pos + now() - m.at : m.pos; }
   function state() {
     var t = d.talk, r = d.rec, j = d.now;
-    return {ok: true, talk: {on: t.on, kind: t.kind, src: t.src, started: t.on && now() - t.at > 900, ms: t.on ? now() - t.at : 0},
+    return {ok: true, talk: {on: t.on, kind: t.kind, src: t.src, started: t.on && now() - t.at > 900, deferred: t.on && !!t.deferred, ms: t.on ? now() - t.at : 0},
       shout_mode: d.mode, fx: d.fx,
       rec: {state: r.state, ms: r.state === 'rec' ? now() - r.at : 0, max: 60000, dur: r.dur, take: r.take, error: r.error, preview: !!r.preview, preview_ms: r.preview ? now() - r.preview : 0, outline: r.outline},
-      now: j && {kind: j.kind, id: j.id, label: j.label, sounding: now() > j.at, loop: j.loop, round: j.round, dur: j.dur, ms: Math.max(0, now() - j.at)},
+      now: j && {kind: j.kind, id: j.id, label: j.label, sounding: now() > j.at, loop: j.loop, round: j.round, dur: j.dur, ms: Math.max(0, now() - j.at), outline: j.kind === 'take' ? envelope(120, 3) : undefined},
       cabin: d.cabin, song: d.music.playing, vol: d.vol, sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox, link: d.link, theme: d.theme,
+      quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
+      phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask},
       dark: d.theme !== 'light'};
   }
   var api = {
     state: state,
     'talk/start': function (b) {
       if (d.now) d.now = null;
-      if (!d.talk.on) d.talk = {on: true, src: 'page', at: now()};
+      if (!d.talk.on || d.talk.src === 'phone') d.talk = {on: true, src: 'page', at: now(), deferred: d.mode !== 'live' && !b.sing};
       d.talk.kind = b.sing ? 'sing' : b.latch ? 'latch' : 'hold';
     },
-    'talk/stop': function () { d.talk.on = false; },
+    'talk/stop': function (b) {
+      var t = d.talk;
+      if (t.on && t.deferred && !b.drop) sound('take', 'take', '你说的话', now() - t.at);
+      t.on = false;
+    },
     shout_mode: function (b) { d.mode = b.mode; d.talk.on = false; },
     fx: function (b) { d.fx = b.mode; },
     'rec/start': function () { d.rec = {state: 'rec', at: now(), dur: 0, take: d.rec.take, error: '', preview: 0, outline: []}; },
@@ -77,17 +98,28 @@
     },
     'rec/discard': function () { d.rec.state = 'idle'; d.rec.preview = 0; },
     'rec/preview': function () { var r = d.rec; r.preview = r.preview ? 0 : now(); if (r.preview) setTimeout(function () { r.preview = 0; }, r.dur); },
-    'rec/send': function () { sound('take', 'take', '录音喊话', d.rec.dur); },
-    'rec/save': function () { sounds.push({id: 's' + sounds.length, name: '录音 2', dur: d.rec.dur, wave: envelope(64, 5)}); return {name: '录音 2'}; },
-    play: function (b) { var s = sounds.filter(function (x) { return x.id === b.id; })[0]; sound('clip', s.id, s.name, s.dur, b.loop); },
-    stop: function () { d.talk.on = false; d.now = null; d.music.pos = pos(); d.music.playing = false; },
+    'rec/send': function () { sound('take', 'take', '你说的话', d.rec.dur); },
+    'rec/save': function () { sounds.push({id: 'v' + sounds.length, name: '录音 2', voice: true, dur: d.rec.dur, wave: envelope(64, 5)}); return {name: '录音 2'}; },
+    say: function () { return {list: SAY, who: d.set.say_who}; },
+    play: function (b) { var s = find(b.ref); sound('clip', b.ref, s.name, s.dur, b.loop); },
+    stop: function (b) { d.now = null; if (b.sound) return; d.talk.on = false; d.music.pos = pos(); d.music.playing = false; },
     volume: function (b) { Object.assign(d.vol, b); },
     listen: function (b) { d.cabin = d.cabin === b.ref ? '' : b.ref; setTimeout(function () { d.cabin = ''; }, 1500); },
     'sound/delete': function (b) { sounds = sounds.filter(function (x) { return x.id !== b.id; }); },
     'sound/rename': function (b) { sounds.forEach(function (x) { if (x.id === b.id) x.name = b.name; }); },
     'sound/builtins': function () { return {added: 0}; },
     tts: function (b) { if (b.act === 'play') sound('clip', 'tts', b.text, 2400); return {name: b.text}; },
-    files: function () { return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}]}; },
+    phone: function (b) {
+      var p = d.phone;
+      if (b.op === 'allow') { p.peer = p.ask.name; p.list.push({id: 'p' + (p.list.length + 1), name: p.ask.name}); }
+      if (b.op === 'allow' || b.op === 'deny') p.ask = null;
+      if (b.op === 'kick') p.peer = '';
+      if (b.op === 'forget') p.list = p.list.filter(function (x) { return x.id !== b.id; });
+    },
+    diag: function () { return {text: '车外喊话 1.4.0\n车机 Android 9，2880×1080\n车外系统 193.18.1.200:23 已接通\nQNX qnx 7.0.0 aarch64le', file: '/sdcard/CarTalk/诊断_1226_211500.txt'}; },
+    reset: function () { d.set.loud = 2; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
+    hd: function (b) { if (b.set) d.set.hd = b.way; else sound('clip', 'hd' + b.way, b.way ? '高清音质' : '普通音质', 2600); },
+    files: function (b) { if (b.pic) return {pics: [{path: '/sdcard/Download/猫.jpg', name: '猫.jpg', dir: 'Download'}]}; return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}]}; },
     'import': function (b) { return {name: b.path.split('/').pop()}; },
     upload: function (b) { d.up.on = b.on !== false; if ('keep' in b) d.up.keep = b.keep; return {on: d.up.on, url: 'http://192.168.43.1:8088', qr: QR, keep: d.up.keep, got: 0, last: ''}; },
     music: function (b) {
@@ -109,7 +141,7 @@
         if (x.key !== b.key) return;
         if ('on' in b) x.on = b.on;
         if ('loop' in b) x.loop = b.loop;
-        if ('sound' in b) { x.sound = b.sound; x.sound_name = b.sound === 'default' ? '默认提示音' : (chimes.concat(sounds).filter(function (c) { return b.sound === 'chime:' + c.file || b.sound === 'lib:' + c.id; })[0] || {}).name; }
+        if ('sound' in b) { x.sound = b.sound; x.sound_name = b.sound === 'default' ? '默认提示音' : find(b.sound).name; }
       });
       return api.scene();
     },
@@ -122,10 +154,11 @@
       L.ms = L.state === 'run' ? now() - L.at : 0;
       return api.scene();
     },
-    settings: function (b) { Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else d.set[k] = b[k]; }); },
+    settings: function (b) { Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else if (k === 'quick') d.quick = b.quick; else if (k === 'phone') d.phone.on = b.phone; else d.set[k] = b[k]; }); },
     setup: function () {
       var s = d.set;
-      return {version: '1.3.0-t400', ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl}, autostart: s.autostart, nr: s.nr, vb: s.vb,
+      return {version: '1.4.0', ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
+        loud: s.loud, hd: {way: s.hd, can: true}, ext_play: s.ext_play, phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, list: d.phone.list}, autostart: s.autostart, nr: s.nr, vb: s.vb,
         vrkey: s.vrkey, vrkey_link: 'direct', iccoa: true,
         channel: {host: '193.18.1.200', port: 23, user: 'root', has_pass: false, device: '0:4', hw_vol: 100, frag: 768, share_dir: '/usr/nfs_share/common/', car: '坦克 400', wave_args: '', hint: '', is_default: true},
         upload: api.upload({on: d.up.on}), car: {gear: 'P', kmh: 0}};
@@ -135,7 +168,7 @@
     'channel/set': function () { }, 'channel/reset': function () { },
     'channel/test': function () { sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
   };
-  var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe'], QR = '';
+  var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag'], QR = '';
   window.__mock = {d: d, api: api, scene: scene, say: say, qr: function (s) { QR = s; }};
   window.CarTalkHost = {
     call: function (s) {

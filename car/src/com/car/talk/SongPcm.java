@@ -86,7 +86,7 @@ final class SongPcm implements MixTrack.Source {
     private void decode() {
         long t0 = System.currentTimeMillis();
         try {
-            AudioDecoder.stream(path, true, new AudioDecoder.Sink() {
+            AudioDecoder.stream(path, LiveTalk.SAMPLE_RATE, true, new AudioDecoder.Sink() {
                 @Override public boolean put(byte[] p) throws IOException {
                     append(p);
                     return !closed && ready <= MAX_MS * MixTrack.BYTES_PER_MS;

@@ -110,6 +110,14 @@ public class WavUtil {
         return enhance(pcm, rate, LEVEL_STD);
     }
 
+    /** 整段录音去低频隆隆声、去底噪。响度留给 Loud 做，这里不动 */
+    static byte[] clean(byte[] pcm, int rate) {
+        double[] x = Rates.doubles(pcm);
+        highpass2(x, rate, 120);
+        spectralSubtract(x, rate, 1.1);
+        return Rates.bytes(x);
+    }
+
     /** 二阶 Butterworth 高通，就地处理 */
     private static void highpass2(double[] x, double rate, double fc) {
         double w = 2 * Math.PI * fc / rate;
@@ -146,7 +154,7 @@ public class WavUtil {
      * 保留 8% 噪声底避免「音乐噪声」，再做帧间平滑。
      */
     private static void spectralSubtract(double[] x, double rate, double strength) {
-        final int N = 256, HOP = 128;
+        final int N = rate > 12000 ? 512 : 256, HOP = N / 2;
         int frames = (x.length - N) / HOP + 1;
         if (frames < 3) return;
 

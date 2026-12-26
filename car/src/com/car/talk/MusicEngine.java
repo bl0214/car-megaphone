@@ -61,8 +61,18 @@ final class MusicEngine {
     private final Object outLock = new Object();
 
     private volatile int level;
-    private volatile int userAlignMs, autoLagMs, extraLeadMs;
-    private volatile boolean aligned;
+    private volatile int userAlignMs, extraLeadMs;
+
+    /** 人声比歌晚多少毫秒。车机麦克风和手机差得多，各量各的 */
+    private static final class Lag {
+        final String key;
+        final AlignFinder finder = new AlignFinder();
+        volatile int ms;
+        volatile boolean known;
+        Lag(String key, int ms) { this.key = key; this.ms = ms; }
+    }
+    private final Lag carLag, phoneLag;
+    private volatile Lag lag;
     private int voiceNext = -1, lateRow = 0;
 
     private volatile Thread probing;
@@ -74,7 +84,8 @@ final class MusicEngine {
         lib = new MusicLib(c);
         level = sp.getInt("music_level", 6);
         userAlignMs = sp.getInt("music_align", 0);
-        autoLagMs = sp.getInt("music_lag_auto", 0);
+        lag = carLag = new Lag("music_lag_auto", sp.getInt("music_lag_auto", 0));
+        phoneLag = new Lag("music_lag_phone", sp.getInt("music_lag_phone", carLag.ms + 60));
         extraLeadMs = sp.getInt("music_lead_extra", 0);
         HandlerThread t = new HandlerThread("music");
         t.start();
@@ -177,7 +188,7 @@ final class MusicEngine {
             o.put("lag", outOn ? lagMs : 0);
             o.put("level", level);
             o.put("align", userAlignMs);
-            o.put("aligned", aligned);
+            o.put("aligned", lag.known);
             o.put("scanning", lib.scanning());
         } catch (Exception ignore) { }
         return o;
@@ -480,7 +491,13 @@ final class MusicEngine {
     }
 
     /** 开麦或换了一次开麦时调用：下一段人声重新对位置 */
-    void voiceStart() { voiceNext = -1; lateRow = 0; micLen = 0; }
+    /** 开始往歌上叠一段新的人声。phone = 声音从手机来 */
+    void voiceStart(boolean phone) {
+        voiceNext = -1;
+        lateRow = 0;
+        micLen = 0;
+        lag = phone ? phoneLag : carLag;
+    }
 
     /**
      * 麦克风的一段声音，叠到「唱它的那一刻」歌放到的位置。
@@ -493,7 +510,7 @@ final class MusicEngine {
         int pos = songByteAt(nano);
         if (pos < 0) { voiceNext = -1; return; }
         measure(raw, pos);
-        int at = pos + (userAlignMs - autoLagMs) * B;
+        int at = pos + (userAlignMs - lag.ms) * B;
         /* 时间戳每次有几毫秒的抖动，跟着它走会在接缝处听到咔嗒声；偏得不多就紧接着上一段放 */
         if (voiceNext >= 0 && Math.abs(at - voiceNext) < 60 * B) at = voiceNext;
         voiceNext = at + voice.length;
@@ -512,11 +529,11 @@ final class MusicEngine {
 
     private final byte[] micBuf = new byte[AlignFinder.WIN * 2];
     private int micLen = 0, micAt = 0;
-    private final AlignFinder finder = new AlignFinder();
     private volatile boolean measuring;
 
     private void measure(byte[] raw, int pos) {
-        if (aligned || measuring || raw == null) return;
+        final Lag l = lag;
+        if (l.known || measuring || raw == null) return;
         if (micLen > 0 && Math.abs(pos - (micAt + micLen)) > 30 * B) micLen = 0;
         if (micLen == 0) micAt = pos;
         int n = Math.min(raw.length, micBuf.length - micLen);
@@ -534,14 +551,14 @@ final class MusicEngine {
                     byte[] seg = new byte[(AlignFinder.WIN + AlignFinder.MAX_LAG - AlignFinder.MIN_LAG) * 2];
                     int skip = Math.max(0, -from);
                     if (s != null && skip < seg.length) s.read(from + skip, seg, skip, seg.length - skip);
-                    AlignFinder.Hit hit = finder.add(mic, shorts(seg));
+                    AlignFinder.Hit hit = l.finder.add(mic, shorts(seg));
                     Log.w(TAG, "量到车里的歌晚 " + hit.ms() + "ms 可信度 " + Math.round(hit.score));
-                    if (finder.trusted(hit)) {
-                        autoLagMs = hit.ms();
-                        aligned = true;
+                    if (l.finder.trusted(hit)) {
+                        l.ms = hit.ms();
+                        l.known = true;
                         voiceNext = -1;
-                        sp.edit().putInt("music_lag_auto", autoLagMs).apply();
-                        Log.w(TAG, "人声自动对齐：提前 " + autoLagMs + "ms");
+                        sp.edit().putInt(l.key, l.ms).apply();
+                        Log.w(TAG, "人声自动对齐：提前 " + l.ms + "ms");
                     }
                 } catch (Exception e) {
                     Log.w(TAG, "量延迟失败: " + e);

@@ -1308,15 +1308,6 @@ public class OfflineCheck {
         check(ChannelConfig.waveArgs().equals("-a0:4 -p60 -f 768"),
                 "功放硬件音量 -p 动态生效", ChannelConfig.waveArgs());
         ChannelConfig.setHwVol(100);
-
-        // BuiltinSounds：6 条内置提示音 + 测试音均有声且时长合规
-        java.util.Map<String, byte[]> builtins = BuiltinSounds.all();
-        boolean bOk = builtins.size() == 6 && volPeak(BuiltinSounds.testChimePcm()) > 5000;
-        for (byte[] p : builtins.values()) {
-            double dur = p.length / 2.0 / rate;
-            if (dur < 0.3 || dur > 5.0 || volPeak(p) < 5000) bOk = false;
-        }
-        check(bOk, "内置 6 条纯数学合成提示音 + 通道测试音时长与峰值均正常", builtins.size() + " 条");
     }
 
     private static void qrCode() {

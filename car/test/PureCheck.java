@@ -1,5 +1,8 @@
 package com.car.talk;
 
+import com.car.talk.link.Pair;
+import com.car.talk.link.Wire;
+
 import java.util.*;
 
 /**
@@ -18,13 +21,176 @@ public class PureCheck {
         String only = a.length > 0 ? a[0] : "";
         if (only.isEmpty() || only.equals("align")) align();
         if (only.isEmpty() || only.equals("down")) down();
+        if (only.isEmpty() || only.equals("loud")) loud();
         if (only.isEmpty() || only.equals("scene")) scene();
         if (only.isEmpty() || only.equals("signal")) signal();
         if (only.isEmpty() || only.equals("dsp")) dsp();
         if (only.isEmpty() || only.equals("wav")) wav();
         if (only.isEmpty() || only.equals("cmd")) cmd();
+        if (only.isEmpty() || only.equals("link")) link();
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
+    }
+
+    // ---------------------------------------------------------------- 手机和车机之间的连接
+
+    /** 一头：认识谁、看到的数字、怎么回答 */
+    static class Side implements Pair.Book {
+        final Map<String, byte[]> keys = new HashMap<String, byte[]>();
+        final int answer;
+        final long think;
+        volatile String code = "", error = "";
+        volatile Pair.Peer peer;
+        volatile Wire wire;
+        private long asked;
+        Side(int answer, long think) { this.answer = answer; this.think = think; }
+        @Override public byte[] token(String id) { return keys.get(id); }
+        @Override public int show(String id, String name, String c) {
+            if (code.length() == 0) { code = c; asked = System.currentTimeMillis(); }
+            return System.currentTimeMillis() - asked < think ? 0 : answer;
+        }
+    }
+
+    interface Tap { void run(java.net.Socket phone, java.net.Socket car) throws Exception; }
+
+    /** 两头各跑一个线程认人，等两边都有结果。tap 不为空 = 中间插一个人 */
+    static void meet(final Side car, final Side phone, final Tap tap) throws Exception {
+        final java.net.InetAddress lo = java.net.InetAddress.getLoopbackAddress();
+        final java.net.ServerSocket ss = new java.net.ServerSocket(0, 5, lo);
+        java.net.ServerSocket mid = ss;
+        if (tap != null) {
+            final java.net.ServerSocket m = mid = new java.net.ServerSocket(0, 5, lo);
+            new Thread() { public void run() { try { tap.run(m.accept(), new java.net.Socket(lo, ss.getLocalPort())); } catch (Exception ignore) { } } }.start();
+        }
+        final int port = mid.getLocalPort();
+        car.code = phone.code = car.error = phone.error = "";
+        car.peer = phone.peer = null;
+        Thread c = new Thread() { public void run() {
+            try { car.wire = new Wire(ss.accept()); car.peer = Pair.car(car.wire, "car1", "坦克 400", car); if (car.peer.fresh) car.keys.put(car.peer.id, car.peer.token); }
+            catch (Exception e) { car.error = String.valueOf(e.getMessage()); car.wire.close(); }
+        } };
+        Thread h = new Thread() { public void run() {
+            try { phone.wire = new Wire(new java.net.Socket(lo, port)); phone.peer = Pair.phone(phone.wire, "ph1", "小米 14", phone); if (phone.peer.fresh) phone.keys.put(phone.peer.id, phone.peer.token); }
+            catch (Exception e) { phone.error = String.valueOf(e.getMessage()); phone.wire.close(); }
+        } };
+        c.start(); h.start();
+        c.join(15000); h.join(15000);
+        ss.close();
+    }
+
+    static void link() throws Exception {
+        System.out.println("== 手机连接");
+        Side car = new Side(1, 600), phone = new Side(0, 0);
+        meet(car, phone, null);
+        check(car.peer != null && phone.peer != null && car.code.length() == 4 && car.code.equals(phone.code), "第一次配对：两边数字一样 " + car.code + "，点允许就连上 " + car.error + phone.error);
+        check(Arrays.equals(car.peer.token, phone.peer.token) && car.peer.name.equals("小米 14") && phone.peer.name.equals("坦克 400"), "两边算出同一个密钥，名字对得上");
+        car.wire.send(Wire.JSON, "车到手机");
+        phone.wire.send(Wire.AUDIO, new byte[640], 640);
+        check(phone.wire.read().text().equals("车到手机") && car.wire.read().data.length == 640, "连上以后两边收发正常");
+
+        meet(car, phone, null);
+        check(car.peer != null && phone.peer != null && !car.peer.fresh && phone.code.isEmpty(), "第二次直接认出来，不用再点");
+        /* 传文件的速度：加解密不能拖后腿 */
+        final Wire up = phone.wire;
+        final byte[] piece = new byte[65536];
+        long t0 = System.nanoTime();
+        new Thread() { public void run() { try { for (int i = 0; i < 640; i++) up.send(Wire.FILE, piece, piece.length); } catch (Exception ignore) { } } }.start();
+        long n = 0;
+        while (n < 640L * 65536) n += car.wire.read().data.length;
+        double mb = 40 / ((System.nanoTime() - t0) / 1e9);
+        check(mb > 20, String.format("传文件 40 MB，每秒 %.0f MB", mb));
+
+        Side forgot = new Side(1, 0);
+        meet(forgot, phone, null);
+        check(phone.peer != null && phone.peer.fresh && forgot.code.equals(phone.code), "车机忘了这台手机：重新配对，不会卡住");
+        car = new Side(1, 0);
+        meet(car, phone, null);
+        phone.keys.clear();
+        meet(car, phone, null);
+        check(car.peer != null && phone.peer != null && car.peer.fresh && Arrays.equals(car.peer.token, phone.peer.token), "手机忘了这台车：也能重新配对");
+        Side stranger = new Side(0, 0);
+        stranger.keys.put("car1", new byte[32]);
+        meet(car, stranger, null);
+        check(stranger.peer == null && car.peer == null, "拿着假密钥的手机登录不了：" + stranger.error);
+        Side no = new Side(-1, 300), fresh = new Side(0, 0);
+        meet(no, fresh, null);
+        check(no.peer == null && fresh.peer == null && fresh.error.contains("不允许"), "点不允许：手机上说清楚「" + fresh.error + "」");
+        Side wait = new Side(0, 60000), quit = new Side(-1, 1500);
+        t0 = System.currentTimeMillis();
+        meet(wait, quit, null);
+        check(wait.peer == null && System.currentTimeMillis() - t0 < 9000, "手机自己取消了，车机这边不会一直问：" + wait.error);
+
+        /* 有人夹在中间，跟两边各配各的：两边数字对不上，人一看就知道 */
+        final Side evilCar = new Side(1, 300), evilPhone = new Side(0, 0);
+        Side c2 = new Side(1, 500), p2 = new Side(0, 0);
+        int same = 0;
+        for (int i = 0; i < 3; i++) {
+            evilCar.keys.clear(); evilPhone.keys.clear(); c2.keys.clear(); p2.keys.clear();
+            meet(c2, p2, new Tap() { public void run(final java.net.Socket ph, final java.net.Socket ca) throws Exception {
+                Thread t = new Thread() { public void run() { try { Pair.car(new Wire(ph), "car1", "坦克 400", evilCar); } catch (Exception ignore) { } } };
+                t.start();
+                try { Pair.phone(new Wire(ca), "ph1", "小米 14", evilPhone); } catch (Exception ignore) { }
+                t.join();
+            } });
+            if (c2.code.equals(p2.code)) same++;
+            evilCar.code = evilPhone.code = "";
+        }
+        check(same == 0, "有人冒充：手机和车机上的数字不一样（" + p2.code + " / " + c2.code + "）");
+
+        /* 认完以后改一个字节 */
+        final int[] frame = new int[1];
+        meet(car, phone, new Tap() { public void run(final java.net.Socket ph, final java.net.Socket ca) throws Exception {
+            Thread back = new Thread() { public void run() { try { byte[] b = new byte[4096]; for (int k; (k = ca.getInputStream().read(b)) > 0; ) { ph.getOutputStream().write(b, 0, k); } } catch (Exception ignore) { } } };
+            back.start();
+            java.io.DataInputStream in = new java.io.DataInputStream(ph.getInputStream());
+            while (true) {
+                byte[] h = new byte[4];
+                in.readFully(h);
+                byte[] b = new byte[(h[1] & 255) << 16 | (h[2] & 255) << 8 | h[3] & 255];
+                in.readFully(b);
+                if (h[0] == Wire.JSON && ++frame[0] == 2) b[5] ^= 1;
+                ca.getOutputStream().write(h);
+                ca.getOutputStream().write(b);
+            }
+        } });
+        phone.wire.send(Wire.JSON, "one");
+        phone.wire.send(Wire.JSON, "two");
+        String got = car.wire.read().text(), bad = "";
+        try { car.wire.read(); } catch (java.io.IOException e) { bad = e.getMessage(); }
+        check(got.equals("one") && bad.contains("密钥对不上"), "路上改了一个字节就不认");
+
+        /* 手机话筒：断断续续到的声音按顺序拿出来，算得出每个采样是什么时候说的 */
+        final PhoneMic mic = new PhoneMic();
+        final long start = System.nanoTime();
+        new Thread() { public void run() {
+            try {
+                Random r = new Random(3);
+                for (int i = 0; i < 40; i++) {
+                    byte[] b = new byte[640];
+                    for (int k = 0; k < 640; k += 2) { int v = i * 320 + k / 2; b[k] = (byte) v; b[k + 1] = (byte) (v >> 8); }
+                    long due = start + (i + 1) * 20000000L + 8000000L + (i % 7 == 0 ? r.nextInt(60000000) : 0);
+                    while (System.nanoTime() < due) Thread.sleep(1);
+                    mic.push(b);
+                }
+                mic.pause();
+            } catch (Exception ignore) { }
+        } }.start();
+        byte[] b = new byte[640];
+        int read = 0, wrong = 0;
+        long off = 0;
+        for (int k; (k = mic.read(b)) != Mic.GAP; ) {
+            for (int i = 0; i < k; i += 2) if ((short) (b[i] & 255 | b[i + 1] << 8) != (short) (read + i / 2)) wrong++;
+            if (read > 6000) off = Math.max(off, Math.abs(mic.nano(read, read + k / 2) - (start + read * 62500L + 8000000L)));
+            read += k / 2;
+        }
+        check(read == 12800 && wrong == 0, "手机的声音一个采样都不少");
+        check(off < 12000000, String.format("网络抖动几十毫秒，算出来的时刻误差只有 %.1f 毫秒", off / 1e6));
+        mic.push(b);
+        while (mic.read(b) != 0) { }
+        t0 = System.currentTimeMillis();
+        String cut = "";
+        try { while (System.currentTimeMillis() - t0 < 4000) mic.read(b); } catch (java.io.IOException e) { cut = e.getMessage(); }
+        check(cut.contains("断了") && System.currentTimeMillis() - t0 < 2200, "说到一半没声音了，一秒半就收尾：" + cut);
     }
 
     // ---------------------------------------------------------------- 发到车外的命令
@@ -109,7 +275,7 @@ public class PureCheck {
 
     static short[] readWav(byte[] w) throws Exception {
         final java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
-        AudioDecoder.wav(w, new AudioDecoder.Sink() {
+        AudioDecoder.wav(w, 8000, new AudioDecoder.Sink() {
             @Override public boolean put(byte[] p) { o.write(p, 0, p.length); return true; }
         });
         return shorts(o.toByteArray());
@@ -284,7 +450,7 @@ public class PureCheck {
             short[] in = new short[n * ch];
             for (int i = 0; i < n; i++) for (int k = 0; k < ch; k++) in[i * ch + k] = clip(9000 * Math.sin(2 * Math.PI * 1000 * i / rate) + (rate > 16000 ? 6000 * Math.sin(2 * Math.PI * 6500.0 * i / rate) : 0));
             byte[] all = bytes(in);
-            Down8k whole = new Down8k(rate, ch, false), parts = new Down8k(rate, ch, false);
+            RateStream whole = new RateStream(rate, ch, 8000, false), parts = new RateStream(rate, ch, 8000, false);
             byte[] a = whole.feed(all, all.length);
             java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
             Random r = new Random(3);
@@ -307,10 +473,129 @@ public class PureCheck {
             double g = i < in.length / 4 ? 1200 : 16000;
             in[i * 2] = in[i * 2 + 1] = clip(g * Math.sin(2 * Math.PI * 440 * i / 44100.0));
         }
-        Down8k d = new Down8k(44100, 2, true);
+        RateStream d = new RateStream(44100, 2, 8000, true);
         short[] s = shorts(d.feed(bytes(in), in.length * 2));
         double q = rms(s, 8000 * 15, 8000 * 19), l = rms(s, 8000 * 35, 8000 * 39);
         check(l / q < 1.8, String.format("一首歌里轻的和响的拉近（原来差 13 倍，现在 %.1f 倍）", l / q));
+    }
+
+    // ---------------------------------------------------------------- 响度
+
+    static byte[] scaled(byte[] pcm, double k) {
+        double[] x = Rates.doubles(pcm);
+        for (int i = 0; i < x.length; i++) x[i] *= k;
+        return Rates.bytes(x);
+    }
+
+    /** 说话部分的平均响度，dB */
+    static double active(byte[] pcm, int rate) {
+        double[] x = Rates.doubles(pcm);
+        int f = rate / 50;
+        double top = 0, sum = 0;
+        double[] e = new double[x.length / f];
+        for (int k = 0; k < e.length; k++) {
+            for (int i = k * f; i < (k + 1) * f; i++) e[k] += x[i] * x[i] / f;
+            top = Math.max(top, e[k]);
+        }
+        int n = 0;
+        for (double v : e) if (v > top * 0.1) { sum += v; n++; }
+        return 10 * Math.log10(sum / Math.max(1, n) + 1e-12);
+    }
+
+    static double top(byte[] pcm) {
+        double p = 0;
+        for (double v : Rates.doubles(pcm)) p = Math.max(p, Math.abs(v));
+        return p;
+    }
+
+    static double[] tone(int rate, double hz, double amp, int ms) {
+        double[] x = new double[rate * ms / 1000];
+        for (int i = 0; i < x.length; i++) x[i] = amp * Math.sin(2 * Math.PI * hz * i / rate);
+        return x;
+    }
+
+    /** 某个频率还剩多少（对原幅度的倍数），掐掉头尾 */
+    static double left(double[] y, int rate, double hz) {
+        double re = 0, im = 0;
+        int a = rate / 10, b = y.length - rate / 10;
+        for (int i = a; i < b; i++) { double w = 2 * Math.PI * hz * i / rate; re += y[i] * Math.cos(w); im += y[i] * Math.sin(w); }
+        return 2 * Math.hypot(re, im) / (b - a);
+    }
+
+    static double worst(double[] y, int rate) {
+        double p = 0;
+        for (int i = rate / 10; i < y.length - rate / 10; i++) p = Math.max(p, Math.abs(y[i]));
+        return p;
+    }
+
+    static void loud() throws Exception {
+        System.out.println("== 响度与整段转采样");
+        check(Math.abs(left(Rates.convert(tone(24000, 1000, 0.5, 600), 24000, 8000), 8000, 1000) - 0.5) < 0.005
+                && Math.abs(left(Rates.convert(tone(24000, 9000, 0.5, 600), 24000, 48000), 48000, 9000) - 0.5) < 0.01, "转采样：该留的频率原样保留");
+        double fold = worst(Rates.convert(tone(24000, 5200, 0.5, 600), 24000, 8000), 8000), ghost = left(Rates.convert(tone(8000, 1000, 0.5, 600), 8000, 48000), 48000, 7000);
+        check(fold < 0.002 && ghost < 0.002, String.format("转采样：不折叠、不长毛刺（%.4f / %.4f）", fold, ghost));
+
+        byte[] v8 = java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("test/say8k.wav"));
+        final byte[] voice = Arrays.copyOfRange(v8, 44, v8.length);
+        Clip normal = new Clip(scaled(voice, 0.25 / top(voice)), 8000, true), soft = new Clip(scaled(voice, 0.03 / top(voice)), 8000, true);
+        double[] want = {-13, -10, -8.5};
+        double last = -99;
+        for (int s = 0; s <= 2; s++) {
+            Loud.strength = s;
+            byte[] a = Render.out(normal, 1, 1, 8000), b = Render.out(soft, 1, 1, 8000);
+            double la = active(a, 8000), lb = active(b, 8000);
+            check(top(a) < 0.99 && top(b) < 0.99 && la > want[s] && la > last + 0.8 && Math.abs(la - lb) < 1.5 && a.length == normal.pcm.length,
+                    String.format("%s：正常说话 %.1f dB，轻声说话 %.1f dB，不削顶", new String[]{"自然", "响亮", "最响"}[s], la, lb));
+            last = la;
+        }
+        double old = active(WavUtil.applyOutputVolume(normal.pcm), 8000);
+        check(last > old + 3, String.format("最响比原来实时喊话的 7 档高 %.1f dB", last - old));
+        byte[] hd = Render.out(normal, 1, 1, 48000);
+        check(hd.length == normal.pcm.length * 6 && Math.abs(active(hd, 48000) - last) < 2 && top(hd) < 0.99, String.format("转成 48 kHz 也差不多响（%.1f dB）", active(hd, 48000)));
+        check(Render.out(normal, 1, 1, 8000) == Render.out(normal, 1, 1, 8000) && Math.abs(top(Render.out(normal, 0.5, 1, 8000)) - top(Render.out(normal, 1, 1, 8000)) / 2) < 0.01, "同样的参数不重算，音量按比例");
+        check(top(Render.out(new Clip(new byte[16000], 8000, true), 1, 1, 48000)) < 0.001, "全是静音的不会被放大成噪声");
+        boolean all = BuiltinSounds.all().size() == 6 && top(BuiltinSounds.test().pcm) > 0.15;
+        for (Clip c : BuiltinSounds.all().values()) all &= c.ms() >= 300 && c.ms() <= 5000 && top(c.pcm) > 0.15;
+        for (String k : new String[]{"lock", "unlock", "reverse", "left", "right", "drive", "park", "start", "off", "neutral", "hazard", "door", "charge"}) all &= BuiltinSounds.scene(k).ms() >= 200 && top(BuiltinSounds.scene(k).pcm) > 0.15;
+        check(all, "自带提示音、场景默认音都有声音，长短合适");
+        boolean up = Render.gain(0) == 0 && Render.gain(10) == 1;
+        for (int i = 1; i <= 10; i++) up &= Render.gain(i) > Render.gain(i - 1) * 1.02;
+        check(up, "音量每一档都比前一档响，10 档满幅");
+
+        /* 实时喊话：低音（会传回麦克风的那部分）的放大倍数不能比原来大 */
+        double worstLow = 0;
+        String at = "";
+        for (int vol : new int[]{5, 7, 10}) for (double amp : new double[]{0.002, 0.01, 0.05, 0.2}) for (double hz : new double[]{150, 300, 500, 700}) {
+            WavUtil.volumeLevel = vol;
+            byte[] in = Rates.bytes(tone(8000, hz, amp, 960));
+            LiveLoud l = new LiveLoud(8000);
+            byte[] y = null;
+            for (int k = 0; k < 4; k++) y = l.process(in, vol);
+            double g = left(Rates.doubles(y), 8000, hz) / left(Rates.doubles(WavUtil.applyOutputVolume(in)), 8000, hz);
+            if (g > worstLow) { worstLow = g; at = "音量 " + vol + "，" + (int) hz + " Hz，幅度 " + amp; }
+        }
+        WavUtil.volumeLevel = 7;
+        check(worstLow < 1.02, String.format("实时喊话 700 Hz 以下的放大倍数没有超过原来（最多 %.2f 倍，%s）", worstLow, at));
+        LiveLoud one = new LiveLoud(8000), two = new LiveLoud(8000);
+        byte[] whole = one.process(normal.pcm, 7);
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        for (int i = 0; i < normal.pcm.length; i += 3840) o.write(two.process(Arrays.copyOfRange(normal.pcm, i, Math.min(normal.pcm.length, i + 3840)), 7));
+        check(Arrays.equals(whole, o.toByteArray()) && top(whole) < 0.99, "实时喊话一片片处理没有接缝");
+        /* 和车上一样先过一遍 StreamDsp 再比 */
+        for (int vol : new int[]{7, 10}) {
+            WavUtil.volumeLevel = vol;
+            StreamDsp d = new StreamDsp(8000);
+            LiveLoud l = new LiveLoud(8000);
+            java.io.ByteArrayOutputStream was = new java.io.ByteArrayOutputStream(), now = new java.io.ByteArrayOutputStream();
+            for (int i = 0; i + 15360 <= normal.pcm.length; i += 15360) {
+                byte[] y = d.process(Arrays.copyOfRange(normal.pcm, i, i + 15360));
+                was.write(WavUtil.applyOutputVolume(y));
+                now.write(l.process(y, vol));
+            }
+            double a = active(was.toByteArray(), 8000), b = active(now.toByteArray(), 8000);
+            check(b > a, String.format("实时喊话音量 %d：%.1f dB（原来 %.1f）", vol, b, a));
+        }
+        WavUtil.volumeLevel = 7;
     }
 
     static double rms(short[] s, int a, int b) {
@@ -338,7 +623,7 @@ public class PureCheck {
         String r = play(new SceneLogic(), snap(0, "P", 0, 4, true), snap(20, "R", 0, 4, true), snap(21, "R", 3, 4, true),
                 snap(30, "D", 0, 4, true), snap(60, "D", 40, 4, true), snap(100, "P", 0, 4, true),
                 snap(130, "P", 0, 1, true), snap(140, "P", 0, 1, false), snap(141, "P", 0, 1, false), snap(700, "P", 0, 1, true), snap(705, "P", 0, 4, true), snap(712, "D", 0, 4, true));
-        check(r.equals("reverse@20 park@100 lock@140 unlock@700 drive@712"), "一趟完整的行程：" + r);
+        check(r.equals("reverse@20 park@100 off@130 lock@140 unlock@700 start@705 drive@712"), "一趟完整的行程：" + r);
 
         r = play(new SceneLogic(), snap(0, "P", 0, 4, true), snap(10, "P", 0, 4, false), snap(40, "P", 0, 4, true));
         check(r.isEmpty(), "车没熄火时手动关屏，不当成锁车" + r);
@@ -372,6 +657,22 @@ public class PureCheck {
         a.door = false; b.door = true; c.door = false; d.door = true;
         r = play(new SceneLogic(), a, b, c, d);
         check(r.startsWith("door@5") && !r.contains("door@9"), "停着开门才提醒：" + r);
+
+        l = new SceneLogic();
+        a = snap(0, "D", 20, 4, true); b = snap(5, "D", 20, 4, true); c = snap(9, "D", 20, 4, true); d = snap(12, "D", 60, 4, true);
+        a.turn = 0; b.turn = 2; c.turn = 1; d.turn = 1;
+        r = play(l, a, b);
+        boolean left = l.holds("left") && !l.holds("right");
+        r += " " + play(l, c);
+        boolean right = l.holds("right") && !l.holds("left");
+        l.step(d);
+        check(r.equals("left@5 right@9") && left && right && !l.holds("right"), "左转、右转分开响，开快了就停：" + r);
+        a = snap(0, "P", 0, 4, true); a.fresh = true;
+        b = snap(200, "N", 0, 4, true); b.hazard = false; c = snap(210, "N", 0, 4, true); c.hazard = true;
+        r = play(new SceneLogic(), a, b, c);
+        check(r.equals("start@0 neutral@200 hazard@210"), "刚开机就通着电算启动，空挡、双闪也认：" + r);
+        r = play(new SceneLogic(), snap(0, "P", 0, 4, true), snap(9, "P", 0, 4, true));
+        check(r.isEmpty(), "开着车时重开软件，不当成启动" + r);
     }
 
     // ---------------------------------------------------------------- 锁车信号

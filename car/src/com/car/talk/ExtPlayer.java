@@ -3,8 +3,10 @@ package com.car.talk;
 import android.util.Log;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -24,18 +26,25 @@ final class ExtPlayer {
 
     static final int CLIP = 1, SHOUT = 2, SCENE = 3;
     private static final int RATE = LiveTalk.SAMPLE_RATE;
+    /**
+     * 高清音质的采样率。坦克400 上 16 kHz 不出声、8 kHz 正常；同门的猛龙放 48 kHz。
+     * 所以默认只用 8 kHz，用户在设置里亲耳听过 48 kHz 能响才打开。
+     */
+    static final int HD = 48000;
     /** 从启动进程到真正出声、以及收尾排空的固定开销 */
     private static final int EDGE_MS = 110;
     /** 超过这个长度就边传边播，不等整段传完 */
     private static final int LONG_MS = 15000;
-    private static final int CACHE_MAX = 40;
+    /** 高清的整段传过去再放，不用边传边播 */
+    private static final int HD_MS = 30000;
+    private static final int CACHE_MAX = 40, CACHE_BYTES = 16 << 20;
 
-    /** 每一轮开播前取一次声音，循环播放中途调音量才能生效 */
-    interface Pcm { byte[] get(); }
+    /** 每一轮开播前取一次声音，循环播放中途调音量才能生效。rate 是要的采样率 */
+    interface Pcm { int ms(); byte[] get(int rate); }
     /** 每一轮开播前问一次；返回 false 就不再重复（倒车音：退出倒挡即停） */
     interface Hold { boolean ok(); }
     /** 另有去处时由它接手并返回 true：演练模式在车里放，歌在放时叠到歌上 */
-    interface Route { boolean play(Job j, byte[] pcm) throws IOException; }
+    interface Route { boolean play(Job j, Pcm src) throws IOException; }
     static volatile Route route;
 
     static final class Job {
@@ -46,6 +55,8 @@ final class ExtPlayer {
         int rounds = 1;
         /** 喇叭被系统占用时最多等多久 */
         int busyWaitMs = 900;
+        /** 指定用哪种高清参数放（试听高清音质用），0 = 按设置来 */
+        int hdWay = 0;
         Hold hold;
         volatile boolean stop;
         volatile boolean sounding;
@@ -53,6 +64,8 @@ final class ExtPlayer {
         volatile int round;
         volatile long startAt;
         volatile int durMs;
+        /** 刚说的话的样子，界面画音波用；音效没有 */
+        int[] outline;
 
         Job(int kind, String id, String label) {
             this.kind = kind;
@@ -65,7 +78,7 @@ final class ExtPlayer {
     private QnxClient link;
     private boolean swept;
     /** 本次运行里确认已经在车外的文件，按最近使用排序 */
-    private final LinkedHashMap<String, Boolean> known = new LinkedHashMap<String, Boolean>(32, 0.75f, true);
+    private final LinkedHashMap<String, Integer> known = new LinkedHashMap<String, Integer>(32, 0.75f, true);
     private volatile Job current;
 
     Job current() { return current; }
@@ -91,14 +104,14 @@ final class ExtPlayer {
         }
         try {
             while (!j.stop && (j.rounds == 0 || j.round < j.rounds) && (j.hold == null || j.hold.ok())) {
-                byte[] pcm = src.get();
-                if (pcm == null || pcm.length < 2) break;
-                j.durMs = pcm.length / (RATE / 500);
+                j.durMs = src.ms();
+                if (j.durMs <= 0) break;
                 j.round++;
                 Route r = route;
-                if (r != null && r.play(j, pcm)) { /* 已经放完 */ }
-                else if (j.durMs > LONG_MS) playLong(j, pcm);
-                else playShort(j, pcm);
+                if ((r == null || !r.play(j, src)) && !playHd(j, src)) {
+                    if (j.durMs > LONG_MS) playLong(j, src.get(RATE));
+                    else playShort(j, src.get(RATE), RATE, QnxClient.activeWaveArgs());
+                }
                 if (j.rounds == 0 || j.round < j.rounds) pause(j, j.gapMs);
             }
         } finally {
@@ -108,10 +121,31 @@ final class ExtPlayer {
         }
     }
 
-    private void playShort(Job j, byte[] pcm) throws IOException {
-        byte[] wav = WavUtil.pcmToWav(pcm, RATE);
-        String f = ensure(wav);
-        int pid = launch(j, wav, f);
+    /** 用户听过、确认能响的高清参数（见 QnxClient.hdWaveArgs），0 = 没开 */
+    static volatile int hdWay = 0;
+    /** 车外能不能自己来取文件：0 还没试，1 能，-1 不能 */
+    private volatile int pull = 0;
+
+    boolean canPull() { return pull == 1; }
+    private boolean hd(int ms) { return hdWay > 0 && pull == 1 && ms <= HD_MS; }
+
+    /** 车外取不到文件：高清的数据量大，从终端传来不及，改放普通音质 */
+    private static final class NoPull extends IOException { NoPull() { super("车外取不到声音文件"); } }
+
+    private boolean playHd(Job j, Pcm src) throws IOException {
+        if (j.hdWay == 0 && !hd(j.durMs)) return false;
+        try { playShort(j, src.get(HD), HD, QnxClient.hdWaveArgs(j.hdWay > 0 ? j.hdWay : hdWay)); }
+        catch (NoPull e) {
+            if (j.hdWay > 0) throw e;
+            return false;
+        }
+        return true;
+    }
+
+    private void playShort(Job j, byte[] pcm, int rate, String args) throws IOException {
+        byte[] wav = WavUtil.pcmToWav(pcm, rate);
+        String f = ensure(wav, rate);
+        int pid = launch(j, wav, f, rate, args);
         if (pid <= 0) return;
         long end = j.startAt + j.durMs + EDGE_MS;
         while (!j.stop && System.currentTimeMillis() < end) {
@@ -122,14 +156,14 @@ final class ExtPlayer {
     }
 
     /** 启动播放。启动后马上确认进程还在：喇叭被占用时它会立刻退出，等一下再试 */
-    private int launch(Job j, byte[] wav, String f) throws IOException {
+    private int launch(Job j, byte[] wav, String f, int rate, String args) throws IOException {
         long giveUp = System.currentTimeMillis() + j.busyWaitMs;
         for (int miss = 0; !j.stop; ) {
-            String out = command(QnxClient.buildLaunch(QnxClient.activeWaveArgs(), f));
+            String out = command(QnxClient.buildLaunch(args, f));
             if (out.contains("CTMISS_")) {
                 if (++miss > 2) throw new IOException("车外的声音文件总是不见，稍后再试");
                 synchronized (known) { known.remove(f); }
-                f = ensure(wav);
+                f = ensure(wav, rate);
                 continue;
             }
             int pid = QnxClient.parsePid(out);
@@ -177,10 +211,13 @@ final class ExtPlayer {
     }
 
     /** 提前把一段声音传到车外，之后播放只需要一条命令。正在播放时不抢连接 */
-    void prepare(byte[] pcm) throws IOException {
-        if (pcm == null || pcm.length < 2 || current != null) return;
-        if (pcm.length / (RATE / 500) > LONG_MS) return;
-        ensure(WavUtil.pcmToWav(pcm, RATE));
+    void prepare(Pcm src) throws IOException {
+        int ms = src.ms();
+        if (ms <= 0 || current != null) return;
+        if (hd(ms)) {
+            try { ensure(WavUtil.pcmToWav(src.get(HD), HD), HD); return; } catch (NoPull ignore) { }
+        }
+        if (ms <= LONG_MS) ensure(WavUtil.pcmToWav(src.get(RATE), RATE), RATE);
     }
 
     static String remoteName(byte[] wav) {
@@ -188,24 +225,38 @@ final class ExtPlayer {
     }
 
     /** 确保文件已在车外，返回远端路径。文件名里带内容的校验和，在不在、全不全都用 cksum 核对 */
-    private String ensure(byte[] wav) throws IOException {
+    private String ensure(byte[] wav, int rate) throws IOException {
         String name = remoteName(wav), f = ChannelConfig.shareDir() + name;
         synchronized (known) { if (known.get(f) != null) return f; }
         synchronized (linkLock) {
-            try { upload(link(), wav, f); }
+            try { upload(link(), wav, f, rate); }
             catch (QnxClient.NotWritten e) { throw e; }
+            catch (NoPull e) { throw e; }
             catch (IOException e) {
                 Log.w(TAG, "上传失败，重连后再传: " + e.getMessage());
                 dropLink();
-                upload(link(), wav, f);
+                upload(link(), wav, f, rate);
             }
-            remember(link(), f);
+            remember(link(), f, wav.length);
         }
         return f;
     }
 
-    private void upload(QnxClient q, byte[] wav, String f) throws IOException {
+    private void upload(QnxClient q, byte[] wav, String f, int rate) throws IOException {
         if (whole(q, wav, f)) return;
+        if (pull == 1) {
+            try {
+                Feed.send(q, wav, f);
+                if (whole(q, wav, f)) return;
+                Log.w(TAG, "车外取回去的文件不对");
+            } catch (IOException e) {
+                Log.w(TAG, "车外没把文件取走: " + e.getMessage());
+                q.close();              // 那条命令可能还挂着，这条连接不能再用
+            }
+            pull = 0;                   // 下次待命时再试一遍
+        }
+        if (rate == HD) throw new NoPull();
+        if (!q.isOpen()) throw new IOException("连接已关闭");
         for (int i = 0; i < 3; i++) {
             try { q.writeBlocks(wav, f, -1, Math.max(4000, wav.length / 16)); }
             catch (IOException e) {
@@ -229,17 +280,37 @@ final class ExtPlayer {
         return ok;
     }
 
-    private void remember(QnxClient q, String f) throws IOException {
-        String drop = null;
+    private void remember(QnxClient q, String f, int len) throws IOException {
+        List<String> drop = new ArrayList<String>();
         synchronized (known) {
-            known.put(f, Boolean.TRUE);
-            if (known.size() > CACHE_MAX) {
-                Iterator<Map.Entry<String, Boolean>> it = known.entrySet().iterator();
-                drop = it.next().getKey();
+            known.put(f, len);
+            long sum = 0;
+            for (int n : known.values()) sum += n;
+            for (Iterator<Map.Entry<String, Integer>> it = known.entrySet().iterator(); known.size() > 1 && (known.size() > CACHE_MAX || sum > CACHE_BYTES); ) {
+                Map.Entry<String, Integer> e = it.next();
+                sum -= e.getValue();
+                drop.add(e.getKey());
                 it.remove();
             }
         }
-        if (drop != null) q.run("rm -f " + drop, 2000);
+        for (String s : drop) q.run("rm -f " + s, 2000);
+    }
+
+    /** 试一次让车外自己来取文件。待命时做，不耽误播放 */
+    private void tryPull(QnxClient q) {
+        byte[] b = new byte[1024];
+        new java.util.Random().nextBytes(b);
+        String f = ChannelConfig.shareDir() + "ct_try";
+        try {
+            Feed.send(q, b, f);
+            pull = whole(q, b, f) ? 1 : -1;
+            q.run("rm -f " + f, 2000);
+        } catch (IOException e) {
+            Log.w(TAG, "试取文件: " + e.getMessage());
+            pull = -1;
+            dropLink();
+        }
+        Log.w(TAG, pull == 1 ? "车外能自己取文件，传声音走快的那条路" : "车外不能自己取文件，照旧从终端传");
     }
 
     /** 发一条短命令；连接断了就重连一次再发 */
@@ -253,6 +324,9 @@ final class ExtPlayer {
             }
         }
     }
+
+    /** 诊断用：发一条只读的命令，返回它输出的内容 */
+    String ask(String cmd) throws IOException { return command(cmd); }
 
     /** 车外连接的状况，界面据此提示：空 = 还没试过，ok = 通，其余是连不上的原因 */
     static volatile String linkState = "";
@@ -282,9 +356,9 @@ final class ExtPlayer {
     /** 历史缓存太多时整体清掉，用到了会自动重传。只动我们自己命名的文件 */
     private static void sweep(QnxClient q) throws IOException {
         String d = ChannelConfig.shareDir();
-        String out = q.run("echo CT\"\"N_$(ls " + d + " | grep -c '^ct_')_", 4000);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("CTN_(\\d+)_").matcher(out);
-        if (m.find() && Integer.parseInt(m.group(1)) > 90) q.run("rm -f " + d + "ct_*.wav", 5000);
+        String out = q.run("ls -l " + d + " | awk '/ ct_/{n++;s+=$5} END{print \"CT\" \"N_\" n+0 \"_\" int(s/1024) \"_\"}'", 4000);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("CTN_(\\d+)_(\\d+)_").matcher(out);
+        if (m.find() && (Integer.parseInt(m.group(1)) > 90 || Long.parseLong(m.group(2)) > 40 << 10)) q.run("rm -f " + d + "ct_*.wav", 5000);
     }
 
     private void dropLink() {
@@ -294,7 +368,7 @@ final class ExtPlayer {
 
     /** 换了通道地址：旧连接和旧缓存记录全部作废 */
     void reset() {
-        synchronized (linkLock) { dropLink(); swept = false; canSum = null; }
+        synchronized (linkLock) { dropLink(); swept = false; canSum = null; pull = 0; }
         synchronized (known) { known.clear(); }
         QnxClient.forgetWay();
     }
@@ -306,6 +380,7 @@ final class ExtPlayer {
             try {
                 if (link != null) link.run("true", 1500);
                 else link();
+                if (pull == 0) tryPull(link());
                 return true;
             } catch (IOException e) {
                 dropLink();
