@@ -51,10 +51,10 @@ final class PhoneLink {
 
     /** 手机能用的接口。会开车里麦克风、会读车里文件、改车外连接参数的都不给 */
     private static final Set<String> OPEN = new HashSet<String>(Arrays.asList(
-            "state", "setup", "talk/stop", "shout_mode", "fx", "say", "play", "stop", "volume",
-            "sound/delete", "sound/rename", "sound/builtins", "music", "music/scan", "music/play", "music/toggle",
-            "music/step", "music/seek", "music/level", "music/align", "scene", "scene/set", "scene/test",
-            "settings", "hd", "channel/test", "diag"));
+            "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
+            "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
+            "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test",
+            "settings", "hd", "diag"));
     /** 要好几秒的，另开线程，别挡住调音量 */
     private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag"));
 
@@ -234,7 +234,7 @@ final class PhoneLink {
             new Thread(new Runnable() {
                 @Override public void run() {
                     try { greet(new Wire(s)); }
-                    catch (Exception e) { Log.w(TAG, "手机连接结束: " + e.getMessage()); }
+                    catch (Exception e) { Log.w(TAG, "手机连接结束: " + e); }
                     finally { open.decrementAndGet(); try { s.close(); } catch (IOException ignore) { } }
                 }
             }, "phone-link").start();
@@ -333,6 +333,7 @@ final class PhoneLink {
                     else if ("talk".equals(t)) talk(o);
                     else if ("gap".equals(t)) { PhoneMic x = mic; if (x != null) x.pause(); }
                     else if ("always".equals(t)) always = o.optBoolean("on");
+                    else if ("ping".equals(t)) event("{\"t\":\"pong\"}");        // 手机靠它知道车机还在
                 }
             }
         }
@@ -363,18 +364,20 @@ final class PhoneLink {
                 return;
             }
             final PhoneMic x = new PhoneMic();
+            final int n = o.optInt("n");
             String why = TalkHost.get(app).phoneTalk(o.optString("kind"), o.optBoolean("defer"), x, new BallTalk.Listener() {
                 @Override public void onTalkState(boolean on, String msg) {
                     if (on) return;
                     if (mic == x) mic = null;
-                    said(false, msg);
+                    said(n, msg);
                 }
             });
-            if (why == null) mic = x; else said(false, why);
+            if (why == null) mic = x; else said(n, why);
         }
 
-        private void said(boolean on, String why) {
-            try { event(new JSONObject().put("t", "talk").put("on", on).put("why", why).toString()); }
+        /** 第 n 场结束了；why 不为空 = 没开成，或者中途出错 */
+        private void said(int n, String why) {
+            try { event(new JSONObject().put("t", "talk").put("on", false).put("n", n).put("why", why).toString()); }
             catch (Exception ignore) { }
         }
 
@@ -383,11 +386,11 @@ final class PhoneLink {
             String last = "";
             while (!dead) {
                 TalkHost h = TalkHost.get(app);
-                boolean busy = ExtPlayer.get().current() != null, own = h.micBusy();
-                String now = h.sig() + (busy ? "b" : "") + (own ? "o" : "");
+                boolean busy = ExtPlayer.get().current() != null, own = h.micBusy(), song = h.songOn();
+                String now = h.sig() + (busy ? "b" : "") + (own ? "o" : "") + (song ? "s" : "");
                 if (!now.equals(last)) {
                     last = now;
-                    event("{\"t\":\"sig\",\"busy\":" + busy + ",\"own\":" + own + ",\"air\":" + h.phoneOnAir() + "}");
+                    event("{\"t\":\"sig\",\"busy\":" + busy + ",\"own\":" + own + ",\"air\":" + h.phoneOnAir() + ",\"song\":" + song + "}");
                 }
                 try { Thread.sleep(80); } catch (InterruptedException e) { return; }
             }

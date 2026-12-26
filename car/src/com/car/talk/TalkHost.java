@@ -225,6 +225,9 @@ public class TalkHost {
         return rec.state() == RecShout.RECORDING || BallTalk.isLive() && t != null && !"phone".equals(t.src());
     }
 
+    /** 车外正在放歌，说的话要叠到歌上 */
+    boolean songOn() { return music.claims(); }
+
     /** 手机说的话，车外已经响起来了 */
     boolean phoneOnAir() {
         BallTalk t = BallTalk.CURRENT;

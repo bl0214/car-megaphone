@@ -1,0 +1,190 @@
+package com.car.talk.phone;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.HapticFeedbackConstants;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.ValueCallback;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** 界面都在 assets/ui 里，这里只管壳：权限、选文件、返回键、音量键、状态栏颜色 */
+public class MainActivity extends Activity {
+    private static final int MIC = 1, NOTICE = 2, STORE = 3, PICK = 4;
+
+    private WebView web;
+    private Hub hub;
+    private boolean ready;
+    private final List<String> later = new ArrayList<String>();
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        hub = Hub.get(this);
+        WebView.setWebContentsDebuggingEnabled(true);   // 插上数据线、开了 USB 调试才看得到，排障用
+        web = new WebView(this);
+        web.setBackgroundColor(night() ? 0xFF101214 : 0xFFE9EBEE);
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setTextZoom(100);
+        s.setAllowFileAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        web.addJavascriptInterface(new Host(this), "PhoneHost");
+        web.setWebViewClient(new WebViewClient() {
+            /* 只显示自带的界面，链接一律交给浏览器 */
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException ignore) { }
+                return true;
+            }
+            @Override public void onPageFinished(WebView v, String url) {
+                ready = true;
+                for (String j : later) v.evaluateJavascript(j, null);
+                later.clear();
+            }
+        });
+        setContentView(web);
+        web.loadUrl("file:///android_asset/ui/index.html");
+        shared(getIntent());
+    }
+
+    @Override protected void onStart() { super.onStart(); hub.attach(this); hub.changed(); }
+    @Override protected void onStop() { hub.detach(this); super.onStop(); }
+    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); hub.changed(); }
+    @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); shared(i); }
+
+    private boolean night() { return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+
+    void js(final String s) {
+        runOnUiThread(new Runnable() { @Override public void run() { if (ready) web.evaluateJavascript(s, null); else later.add(s); } });
+    }
+
+    String version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (PackageManager.NameNotFoundException e) { return ""; }
+    }
+
+    // ---------------------------------------------------------------- 权限
+
+    void askMic() {
+        if (hub.talker.allowed()) return;
+        runOnUiThread(new Runnable() { @Override public void run() {
+            /* 点过「不再询问」以后系统不会再弹，只能带到设置页 */
+            boolean before = getPreferences(0).getBoolean("asked", false);
+            if (before && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+                try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))); } catch (ActivityNotFoundException ignore) { }
+                return;
+            }
+            getPreferences(0).edit().putBoolean("asked", true).apply();
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC);
+        } });
+    }
+
+    /** 通知栏上能看到话筒开着、能直接关。不给也能用 */
+    void askNotice() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED || getPreferences(0).getBoolean("noticed", false)) return;
+        getPreferences(0).edit().putBoolean("noticed", true).apply();
+        runOnUiThread(new Runnable() { @Override public void run() { requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTICE); } });
+    }
+
+    boolean canSave() {
+        if (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) return true;
+        runOnUiThread(new Runnable() { @Override public void run() { requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, STORE); } });
+        return false;
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { hub.changed(); }
+
+    // ---------------------------------------------------------------- 选文件
+
+    void pick(final String type) {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType(type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            try { startActivityForResult(i, PICK); } catch (ActivityNotFoundException e) { hub.toast("手机上没有能选文件的软件"); }
+        } });
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent d) {
+        if (code != PICK || result != RESULT_OK || d == null) return;
+        List<Uri> u = new ArrayList<Uri>();
+        ClipData c = d.getClipData();
+        if (c != null) for (int i = 0; i < c.getItemCount(); i++) u.add(c.getItemAt(i).getUri());
+        else if (d.getData() != null) u.add(d.getData());
+        picked(u);
+    }
+
+    /** 在别的软件里点「分享」到这里 */
+    private void shared(Intent i) {
+        if (i == null) return;
+        List<Uri> u = new ArrayList<Uri>();
+        if (Intent.ACTION_SEND.equals(i.getAction())) {
+            Uri x = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (x != null) u.add(x);
+        } else if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+            List<Uri> x = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (x != null) u.addAll(x);
+        }
+        i.setAction(null);
+        picked(u);
+    }
+
+    private void picked(final List<Uri> u) {
+        if (u.isEmpty()) return;
+        new Thread(new Runnable() { @Override public void run() { js("__picked(" + hub.files.pick(u) + ")"); } }).start();
+    }
+
+    String view(final Intent i) {
+        if (i == null) return "这个文件不在了";
+        try { startActivity(i); return null; } catch (Exception e) { return "手机上没有能打开它的软件"; }
+    }
+
+    // ---------------------------------------------------------------- 按键和外观
+
+    @Override public void onBackPressed() {
+        web.evaluateJavascript("window.goBack&&goBack()", new ValueCallback<String>() { @Override public void onReceiveValue(String v) { if (!"true".equals(v)) moveTaskToBack(true); } });
+    }
+
+    /** 音量键调的是车外的音量 */
+    @Override public boolean onKeyDown(int k, KeyEvent e) {
+        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && hub.link.on()) {
+            js("window.volKey&&volKey(" + (k == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1) + ")");
+            return true;
+        }
+        return super.onKeyDown(k, e);
+    }
+    @Override public boolean onKeyUp(int k, KeyEvent e) { return (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && hub.link.on() || super.onKeyUp(k, e); }
+
+    void buzz() { runOnUiThread(new Runnable() { @Override public void run() { web.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } }); }
+
+    /** 状态栏跟着上半屏的颜色走。dark = 上面是深色，图标用白的 */
+    void bar(final String top, final String bottom, final boolean dark) {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            Window w = getWindow();
+            try { w.setStatusBarColor(Color.parseColor(top)); w.setNavigationBarColor(Color.parseColor(bottom)); } catch (Exception e) { return; }
+            int f = w.getDecorView().getSystemUiVisibility() & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            if (!dark) f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (!night()) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            w.getDecorView().setSystemUiVisibility(f);
+            if (hub.talker.always() && getSharedPreferences("phone", 0).getBoolean("awake", true)) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } });
+    }
+}

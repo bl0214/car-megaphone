@@ -1,0 +1,178 @@
+/*
+ * 在浏览器里像手指一样点一遍手机端界面，并截图。
+ * 用法: node --experimental-websocket phone/test/browser.js <chrome.exe> <输出目录> [只跑某几步,逗号分隔]
+ */
+const {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
+const [chrome, out, only] = process.argv.slice(2);
+const HTTP = 8900 + process.pid % 700, CDP = HTTP + 1000, W = +process.env.W || 390, HH = +process.env.H || 780;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+let ws, id = 0, fails = 0;
+const wait = {};
+const send = (method, params) => new Promise((ok, no) => { wait[++id] = [ok, no]; ws.send(JSON.stringify({id, method, params: params || {}})); });
+async function js(code) {
+  const r = await send('Runtime.evaluate', {expression: code, awaitPromise: true, returnByValue: true});
+  if (r.exceptionDetails) throw new Error(code.slice(0, 80) + ' → ' + JSON.stringify(r.exceptionDetails.exception || r.exceptionDetails).slice(0, 400));
+  return r.result.value;
+}
+const touch = (type, x, y) => send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x, y}]});
+async function at(sel, n) {
+  const p = await js(`(function(){var e=document.querySelectorAll(${JSON.stringify(sel)})[${n || 0}];if(!e)return null;e.scrollIntoView({block:'nearest'});var r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+  if (!p) throw new Error('页面上没有 ' + sel);
+  return p;
+}
+async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(200); }
+async function shot(name) { const r = await send('Page.captureScreenshot', {format: 'png'}); fs.writeFileSync(path.join(out, 'p-' + name + '.png'), Buffer.from(r.data, 'base64')); }
+function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
+const doing = d => `[data-do="${d}"]`, h1 = () => js(`document.querySelector('#stage h1').textContent`), st = () => js(`document.querySelector('#stage').dataset.s`);
+const open = async q => { await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/' + (q || '')}); await sleep(700); await js('document.fonts.ready.then(function(){return 1})'); };
+const key = () => at('#stage .key');
+
+const STEPS = {
+  async join() {
+    await open('?phase=find&first=1'); await shot('find');
+    await open('?phase=none&first=1&lan=0'); check(await js(`!!document.querySelector('[data-do=wifi]')`), '没连 Wi-Fi 时带去系统设置'); await shot('none');
+    await tap(doing('find')); await sleep(900);
+    check((await h1()).includes('找到'), '找到车机后让用户点连接'); await shot('pick');
+    await tap('#stage .acts .btn'); await sleep(300);
+    check(await st() === 'code' && (await js(`document.querySelector('.code').textContent`)) === '4821', '配对时显示四位数字'); await shot('pair');
+    await sleep(1700);
+    check(await st() === 'idle' && await js(`document.querySelectorAll('.quick button').length`) === 8, '车机点了允许就进首页');
+  },
+  async hold() {
+    await shot('hold');
+    const [x, y] = await key();
+    await touch('touchStart', x, y); await sleep(400);
+    check(await st() === 'wait', '按住：马上开始'); await sleep(1100);
+    check(await st() === 'air' && (await js('__phone.d.bar.top')).toUpperCase() === '#FF6A13', '车外响了整块变橙，状态栏也跟着变'); await shot('hold-air');
+    await touch('touchEnd'); await sleep(400);
+    check(await st() === 'idle' && await js('__phone.sent.length') === 2 && !await js('__phone.sent[1].drop'), '松手就停');
+    await tap('#stage .top button');
+    check(await js('Q.defer'), '右上角换成说完再播');
+    await touch('touchStart', x, y); await sleep(1200);
+    check(await st() === 'rec', '说完再播：按着只是录'); await shot('hold-rec');
+    await touch('touchMove', x, y - 260); await sleep(120);
+    check((await h1()).includes('不播'), '往上滑提示松手不播');
+    await touch('touchEnd'); await sleep(200);
+    check(await js('__phone.sent[3].drop'), '滑出去松手，不播');
+    await touch('touchStart', x, y); await sleep(1000); await touch('touchEnd'); await sleep(900);
+    check(await st() === 'air' && (await h1()).includes('正在响'), '松手后车外播这一句'); await shot('hold-take');
+    await sleep(2600);
+    await touch('touchStart', x, y); await sleep(60); await touch('touchEnd'); await sleep(200);
+    check(await js('__phone.sent[__phone.sent.length-1].drop') && /按住/.test(await js(`document.querySelector('#toast').textContent`)), '误碰一下不会播，提示怎么用');
+  },
+  async open() {
+    await tap(doing('mode:open')); await shot('open');
+    const [x, y] = await key();
+    await touch('touchStart', x, y); await sleep(50); await touch('touchEnd'); await sleep(300);
+    check(await js('Q.always'), '点一下打开');
+    await sleep(1300);
+    check(await st() === 'air', '有人说话，车外响'); await shot('open-air');
+    for (let i = 0; i < 60 && await st() !== 'ear'; i++) await sleep(100);
+    check(await st() === 'ear' && (await h1()) === '在听', '说完回到在听'); await shot('open-ear');
+    await js(`__phone.d.own=true;__me()`); await sleep(200);
+    check((await h1()).includes('车里的人'), '车里的人用车机喊话时，手机先不听');
+    await js(`__phone.d.own=false;__me()`);
+    await touch('touchStart', x, y); await sleep(50); await touch('touchEnd'); await sleep(300);
+    check(!await js('Q.always') && await st() === 'idle', '再点一下关掉');
+    await js('volKey(1)'); await sleep(100);
+    check(await js('__mock.d.vol.talk') === 9, '手机音量键调的是车外音量');
+    await tap('.quick button', 1); await sleep(300);
+    check(await js('__mock.d.now.id') === 'say:sorry' && await js(`document.querySelectorAll('.quick .play').length`) === 1, '常用句一点就播'); await shot('quick');
+    await tap('.quick button', 1); await sleep(200);
+    check(!await js('__mock.d.now'), '再点一下停');
+    check((await js('goBack()')) === false, '首页按返回键退到后台');
+  },
+  async sound() {
+    await tap('[data-tab=sound]'); await sleep(300); await shot('say');
+    check(await js(`document.querySelectorAll('.say').length`) === 31, '行车语都在，自己的排最前');
+    await tap(doing('who:m')); await sleep(200); check(await js('SAY.who') === 'm', '换男声');
+    await tap(doing('kind:sfx')); await sleep(200); await shot('sfx');
+    const [x, y] = await at('.say', 2);
+    await touch('touchStart', x, y); await sleep(650); await touch('touchEnd'); await sleep(200);
+    check(await js(`!!document.querySelector('#newName')`) && !await js('__mock.d.now'), '长按弹出改名、删除，不会顺带播出去'); await shot('sheet-item');
+    await tap('[data-do^="del:"]'); check(await js(`document.querySelector('[data-do^="del:"]').textContent`) === '确定删除', '删除要点两下');
+    await tap('[data-do^="del:"]'); await sleep(200); check(await js(`S.sounds.length`) === 9, '删掉了');
+    await tap(doing('add')); await shot('sheet-add'); await tap(doing('rec')); await sleep(200);
+    const b = await at('.recbox'); await touch('touchStart', b[0], b[1]); await sleep(1200); await shot('sheet-rec-on'); await touch('touchEnd'); await sleep(300);
+    check(await js(`!!document.querySelector('#recName')`), '录一句，松手就能听、能存'); await shot('sheet-rec');
+    await tap(doing('recDo:save')); await sleep(300); check(!await js('sheetPaint') && await js('S.sounds.length') === 10, '存进行车语');
+    await tap(doing('add')); await tap(doing('tts')); await js(`document.querySelector('#ttsText').value='前面掉头，麻烦等一下'`); await shot('sheet-tts');
+    await tap(doing('ttsDo:play')); await sleep(500); check(await js('__mock.d.now.id') === 'tts', '打字念给车外'); await tap(doing('close'));
+    await tap(doing('kind:song')); await sleep(300); await tap('.row', 1); await sleep(500);
+    check(await js('__mock.d.music.playing') && await js(`document.querySelector('.deck').className`) === 'deck air', '点歌就放'); await shot('song');
+    await tap(doing('sing')); await sleep(300); check((await h1()).includes('唱') || (await h1()).includes('开麦'), '放着歌去开麦'); await shot('sing');
+  },
+  async file() {
+    await tap('[data-tab=file]'); await sleep(300); await shot('file');
+    await tap(doing('pick:*/*')); await sleep(300); await shot('sheet-send');
+    await tap(doing('send:song')); await sleep(500); check(await js(`document.querySelectorAll('.job').length`) === 1, '传文件看得到进度'); await shot('file-run');
+    await sleep(1600); check(/已放进车机的歌单/.test(await js(`document.querySelector('.job').textContent`)), '传完说清楚放到哪了');
+    await tap(doing('carFile:0')); await shot('sheet-file'); await tap('[data-do^="getFile:"]'); await sleep(1900);
+    check(/打开/.test(await js(`document.querySelectorAll('.job')[1].textContent`)), '从车机取文件，取完能打开'); await shot('file-got');
+    await js(`__pickNext=[{id:9,name:'a.pdf',size:9,type:'application/pdf'},{id:10,name:'b.jpg',size:9,type:'image/jpeg'}]`);
+    await tap(doing('pick:*/*')); await sleep(400); check(!await js('sheetPaint') && await js('Q.jobs.length') === 3, '别的文件不多问，直接放进 Download');
+  },
+  async setup() {
+    await tap('[data-tab=setup]'); await sleep(300); await shot('setup');
+    await tap(doing('me.sense:2')); check(await js('__phone.d.sense') === 2, '灵敏度');
+    await tap(doing('page:loud')); await shot('set-loud'); await tap(doing('car.loud:0')); await sleep(200); check(await js('__mock.d.set.loud') === 0, '改车机的响度');
+    await tap(doing('hd')); await tap(doing('hdOp:play')); await shot('sheet-hd'); await tap(doing('hdOp:yes')); await sleep(200); check(await js('__mock.d.set.hd') === 1, '高清：听到了才打开');
+    check(await js('goBack()') && await js('page') === '', '返回键回上一层');
+    await tap(doing('page:scene')); await sleep(200); await shot('set-scene'); await tap(doing('sceneOn.door:1')); await sleep(150);
+    check(await js(`__mock.scene.list.filter(function(x){return x.key==='door'})[0].on`), '开场景');
+    await tap(doing('scene:reverse')); await sleep(200); await shot('set-one'); await tap(doing('sceneSound:say:reverse')); await sleep(150);
+    check(await js(`__mock.scene.list.filter(function(x){return x.key==='reverse'})[0].sound`) === 'say:reverse', '换场景声音');
+    await tap('.back'); await tap('.back'); await tap(doing('page:ball')); await shot('set-ball'); await tap(doing('car.ball_form:card')); await sleep(150); check(await js('__mock.d.set.ball_form') === 'card', '悬浮球形状');
+    await tap('.back'); await tap(doing('page:look')); await shot('set-look'); await tap('.back'); await tap(doing('page:way')); await shot('set-way'); await tap('.back');
+    await tap(doing('page:fx')); await shot('set-fx'); await tap('.back');
+    await tap(doing('diag')); await sleep(400); await shot('sheet-diag'); await tap(doing('close'));
+    await tap(doing('page:link')); await shot('set-link'); await tap(doing('host')); await shot('sheet-host'); await tap(doing('close')); await tap('.back');
+    await tap(doing('page:about')); await shot('set-about');
+  },
+  /* 每页量一遍：能点的不小于 43，字不小于 11，不挤、不出屏 */
+  async size() {
+    const seen = {};
+    for (const t of ['talk', 'sound', 'kind:sfx', 'kind:song', 'file', 'setup', 'page:loud', 'page:way', 'page:scene', 'page:ball', 'page:look', 'page:link', 'page:about']) {
+      if (t.startsWith('page:')) { await js(`page='';go('setup')`); await tap(doing(t)); } else if (t.startsWith('kind:')) await tap(doing(t)); else await tap(`[data-tab=${t}]`);
+      await sleep(250);
+      const r = await js(`(function(){var u=parseFloat(document.documentElement.style.fontSize)/100,o=[];
+        document.querySelectorAll('button,.lvl,.bar,[data-do]').forEach(function(e){if(/sw|bar/.test(e.className))return;var b=e.getBoundingClientRect();if(b.width&&Math.min(b.width,b.height)/u<43.5)o.push(['小',e.textContent.slice(0,12)||e.className,Math.round(b.width/u),Math.round(b.height/u)])});
+        document.querySelectorAll('body *').forEach(function(e){if(!e.childNodes.length||![].some.call(e.childNodes,function(n){return n.nodeType===3&&n.data.trim()}))return;if(!e.getBoundingClientRect().width)return;var f=parseFloat(getComputedStyle(e).fontSize)/u;if(f<10.9)o.push(['字',e.textContent.slice(0,12),f])});
+        document.querySelectorAll('.btn span,.seg button,.pick button,h1,.lvl span,.row .t').forEach(function(e){if(e.scrollWidth>e.clientWidth+1&&e.clientWidth)o.push(['溢出',e.textContent.slice(0,14),e.scrollWidth,e.clientWidth])});
+        document.querySelectorAll('button,.lvl,[data-do],h1').forEach(function(e){var b=e.getBoundingClientRect(),p=e.parentElement;if(!b.width)return;while(p&&!/auto|scroll/.test(getComputedStyle(p).overflow+getComputedStyle(p).overflowY+getComputedStyle(p).overflowX))p=p.parentElement;if(!p&&(b.bottom>innerHeight+1||b.right>innerWidth+1||b.top<-1||b.left<-1))o.push(['出屏',e.textContent.slice(0,12),Math.round(b.right/u),Math.round(b.bottom/u)])});
+        if(document.documentElement.scrollWidth>innerWidth)o.push(['页面横向溢出']);return o})()`);
+      if (r.length) seen[t] = r;
+    }
+    check(!Object.keys(seen).length, '所有按钮够大、文字够大、没有挤出去的字 ' + (Object.keys(seen).length ? JSON.stringify(seen) : ''));
+  }
+};
+
+(async () => {
+  fs.mkdirSync(out, {recursive: true});
+  const srv = spawn(process.execPath, [path.join(__dirname, 'preview_server.js'), HTTP], {stdio: 'ignore'});
+  const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-chrome-'));
+  const cr = spawn(chrome, ['--headless', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof, '--window-size=' + W + ',' + HH, 'about:blank'], {stdio: 'ignore'});
+  const errors = [];
+  try {
+    let page;
+    for (let i = 0; i < 80 && !page; i++) { await sleep(150); try { page = (await (await fetch('http://127.0.0.1:' + CDP + '/json')).json()).find(x => x.type === 'page'); } catch (e) { } }
+    ws = new WebSocket(page.webSocketDebuggerUrl);
+    await new Promise(r => { ws.onopen = r; });
+    ws.onmessage = m => {
+      const d = JSON.parse(m.data);
+      if (d.id) { const [ok, no] = wait[d.id]; delete wait[d.id]; d.error ? no(new Error(JSON.stringify(d.error))) : ok(d.result); }
+      else if (d.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(d.params.exceptionDetails).slice(0, 500));
+      else if (d.method === 'Runtime.consoleAPICalled') errors.push(d.params.args.map(a => a.value).join(' ').slice(0, 500));
+    };
+    await send('Runtime.enable'); await send('Page.enable');
+    await send('Emulation.setDeviceMetricsOverride', {width: W, height: HH, deviceScaleFactor: 2, mobile: true});
+    await send('Emulation.setTouchEmulationEnabled', {enabled: true});
+    for (const k of only ? only.split(',') : Object.keys(STEPS)) {
+      console.log('== ' + k);
+      try { await open(process.env.Q); await STEPS[k](); const e = await js('window.__err||""'); if (e) check(false, e); } catch (e) { check(false, e.message); }
+    }
+    check(!errors.length, '页面没有报错 ' + errors.slice(0, 3).join('\n'));
+  } finally { cr.kill(); srv.kill(); }
+  console.log(fails ? fails + ' 项失败' : '全部通过');
+  process.exit(fails ? 1 : 0);
+})();

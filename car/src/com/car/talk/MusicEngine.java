@@ -85,7 +85,7 @@ final class MusicEngine {
         level = sp.getInt("music_level", 6);
         userAlignMs = sp.getInt("music_align", 0);
         lag = carLag = new Lag("music_lag_auto", sp.getInt("music_lag_auto", 0));
-        phoneLag = new Lag("music_lag_phone", sp.getInt("music_lag_phone", carLag.ms + 60));
+        phoneLag = new Lag("music_lag_phone", sp.getInt("music_lag_phone", carLag.ms + 90));    // 手机话筒、预读、网络加起来大约晚这么多，唱两句会自己校准
         extraLeadMs = sp.getInt("music_lead_extra", 0);
         HandlerThread t = new HandlerThread("music");
         t.start();

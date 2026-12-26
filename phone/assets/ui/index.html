@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>车外喊话</title>
+<script>
+/* 按 390 像素宽的手机设计，1rem = 其中的 100px；大屏手机放大一点点，平板不再放大。矮的屏幕收紧首页 */
+function fit(){
+  var e=document.documentElement,u=Math.min(innerWidth,460)/3.9,h=innerHeight/u;
+  e.style.fontSize=u+'px';e.className=h<6.4?'short tiny':h<7.3?'short':'';
+}
+fit();addEventListener('resize',fit);
+</script>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body class="dark">
+<main id="view"></main>
+<nav id="tabs">
+  <button data-tab="talk"></button>
+  <button data-tab="sound"></button>
+  <button data-tab="file"></button>
+  <button data-tab="setup"></button>
+</nav>
+<div id="mask"><section id="sheet"></section></div>
+<div id="toast"></div>
+<script src="ui.js"></script>
+</body>
+</html>

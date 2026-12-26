@@ -49,12 +49,15 @@ public final class Pair {
         byte[] token(String id);
         /**
          * 把数字亮给用户看。车机这边由用户决定，手机那边只是显示。
+         * 手机这边，数字还没算出来时会先用空的 code 问一次：愿不愿意和这台车配对。
          * @return 还没决定返回 0，允许返回 1，不允许返回 -1。会反复调用直到有结果
          */
         int show(String id, String name, String code);
     }
 
     private static final int STEP = 200, GONE = 6000, WAIT = 90000;
+    /** 对方不认识这台设备，或者记的密钥对不上 */
+    public static final String NEW = "要重新配对";
 
     // ---------------------------------------------------------------- 车机
 
@@ -69,7 +72,7 @@ public final class Pair {
 
         Map<String, String> r = get(w);
         if (r.containsKey("mac")) {
-            if (token == null || !same(unhex(r.get("mac")), mac(token, "phone|" + nc + "|" + np))) { put(w, "err", "密钥对不上，要重新配对"); throw new Refused("登录没通过"); }
+            if (token == null || !same(unhex(r.get("mac")), mac(token, "phone|" + nc + "|" + np))) { put(w, "err", NEW); throw new Refused("登录没通过"); }
             put(w, "ok", "1");
             w.secure(mac(token, "key|" + np + "|" + nc), true);
             return new Peer(id, name, token, false);
@@ -123,6 +126,7 @@ public final class Pair {
             return new Peer(id, name, token, false);
         }
 
+        if (book.show(id, name, "") < 0) throw new Refused(NEW);
         KeyPair me = keys();
         byte[] rp = random(16), pp = me.getPublic().getEncoded();
         put(w, "commit", hex(sha(pp, rp)));

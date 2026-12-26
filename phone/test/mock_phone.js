@@ -1,0 +1,77 @@
+/*
+ * 假的手机原生接口，让手机端界面能在电脑浏览器里跑。车机那头直接用 car/test/mock_host.js 的假接口。
+ * 字段和 Host.java 一致，由 contract_test.js 核对。
+ */
+(function () {
+  var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
+  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: '1.4.0',
+    found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
+    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.0.0', dark: q.get('theme') !== 'light'};
+  if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
+  var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '车外喊话诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
+  var hold = false, speaking = false, rec = false, wave = [], seq = 0, no = 0, sent = [];
+  function me() { if (window.__me) window.__me(); }
+  function talking() { return hold || rec || d.always && Math.sin((now() - t0) / 900) > -0.2; }
+
+  setInterval(function () {
+    if (!(hold || rec || d.always)) return;
+    var t = seq / 50, on = talking() && !d.busy ? 1 : 0.05;
+    wave.push(Math.round(Math.max(3, Math.min(100, on * (30 + 60 * Math.pow(Math.abs(Math.sin(t * 9.3 + Math.sin(t * 2.1))), 1.6) + Math.random() * 12)))));
+    if (wave.length > 512) wave.shift();
+    seq++;
+    var s = !!on && on === 1;
+    if (s !== speaking) { speaking = s; if (d.always && d.defer && !s) take(); me(); }
+    var air = !d.defer && speaking && !rec && now() - t0 > 900;
+    if (air !== d.air) { d.air = air; me(); }
+  }, 20);
+
+  /** 说完再播：交给车机放 */
+  function take() {
+    var ms = 2600;
+    car.d.now = {kind: 'take', id: 'take', label: '你说的话', dur: ms, loop: false, at: now() + 200, round: 1};
+    d.busy = true;
+    setTimeout(function () { d.busy = false; car.d.now = null; me(); }, ms + 300);
+  }
+  function busyNow() { d.song = car.d.music.playing; if (!d.busy) return; }
+
+  var api = {
+    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always ? now() - t0 : 0}, d); },
+    'me/find': function () { d.phase = 'find'; d.why = ''; setTimeout(function () { d.phase = 'pick'; d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}]; me(); }, 700); },
+    'me/join': function (b) { if (!/^\d+(\.\d+){3}/.test(b.host)) return {ok: false, error: '地址要像 192.168.43.1 这样'}; d.phase = 'pair'; setTimeout(function () { d.phase = 'on'; me(); }, 1500); },
+    'me/cancel': function () { d.phase = 'none'; me(); }, 'me/leave': function () { d.phase = 'off'; d.always = false; }, 'me/forget': function (b) { d.cars = d.cars.filter(function (c) { return c.id !== b.id; }); },
+    'me/hold': function (b) { if (b.on) { hold = true; t0 = now(); } else { hold = false; if (d.defer && !b.drop) take(); d.air = false; } sent.push(b); setTimeout(me, 20); },
+    'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
+    'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { }, 'me/bar': function (b) { d.bar = b; },
+    'me/pick': function (b) { setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
+    'me/send': function (b) { run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', open: false}); },
+    'me/get': function (b) { run({id: ++no, up: false, kind: b.kind, name: b.name, size: 482133, done: 0, state: 'run', why: '', open: true}); },
+    'me/drop': function (b) { d.jobs = d.jobs.filter(function (j) { return j.id !== b.id; }); }, 'me/open': function () { },
+    'me/rec': function (b) {
+      if (b.op === 'start') { rec = true; t0 = now(); }
+      if (b.op === 'stop') { rec = false; var a = []; for (var i = 0; i < 90; i++) a.push(Math.round(Math.abs(Math.sin(i * 0.21) * Math.sin(i * 0.053 + 1)) * 92 + 4)); return {ms: now() - t0, wave: a}; }
+      if (b.op === 'save') car.api['rec/save']({});
+    },
+    'me/tts': function (b) { if (b.op === 'play') car.api.tts({act: 'play', text: b.text}); return {name: b.text}; },
+    'me/ls': function () { return {list: files, free: 25125558681}; },
+    'me/rm': function (b) { files = files.filter(function (f) { return f.name !== b.name; }); }
+  };
+  function run(j) {
+    d.jobs.push(j);
+    var t = setInterval(function () { j.done = Math.min(j.size, j.done + j.size / 12); if (j.done >= j.size) { j.state = 'ok'; clearInterval(t); } me(); }, 120);
+  }
+  window.__phone = {d: d, api: api, sent: sent};
+  window.PhoneHost = {
+    call: function (s) {
+      var r = JSON.parse(s), f = r.path.indexOf('car/') ? api[r.path] : car.api[r.path.slice(4)];
+      if (!f) throw new Error('没有这个接口 ' + r.path);
+      var out = Object.assign({ok: true}, f(r.body) || {});
+      if (r.path.indexOf('car/') && !/me\/(ls|rm|tts|rec)/.test(r.path)) return JSON.stringify({sync: true, data: out});
+      setTimeout(function () { window.__res(r.id, JSON.parse(JSON.stringify(out))); if (/play|stop|toggle/.test(r.path)) setTimeout(me, 60); }, 15);
+      return JSON.stringify({sync: false});
+    },
+    live: function (from) {
+      var a = Math.max(Math.max(0, seq - 200), Math.min(seq, from));
+      return seq + '|' + wave.slice(wave.length - (seq - a)).join(',') + '|' + ((hold || d.always ? 1 : 0) | (speaking ? 2 : 0) | (rec ? 16 : 0));
+    }
+  };
+})();
