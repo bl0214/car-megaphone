@@ -227,7 +227,7 @@ V.talk = {
       : !S.mic ? '<div class="perm">' + btn('perm', '麦克风没有授权，点这里去允许', 'hi') + '</div>' : '');
     put($('.mode'), seg('mode', S.shout_mode, MODES));
     var p = S.phone;
-    put($('.ph'), btn('phone', p.peer || '手机当话筒', 'cut ' + (far && !S.sandbox && s === 'air' ? 'go' : p.peer ? 'hi' : ''), 'phone'));
+    put($('.ph'), '<button class="btn ' + (far && !S.sandbox && s === 'air' ? 'go' : p.peer ? 'hi' : '') + '" data-do="phone">' + svg('phone') + '<span class="cut">' + esc(p.peer || '手机当话筒') + '</span></button>');
     put($('.quick'), S.quick.map(function (x) { return sayTile(x.ref, x.name, x.text, ''); }).join('')
       + (S.quick.length < 8 ? '<button class="say add" data-do="goPick">' + (S.quick.length ? '再挑几句' : '挑几句常用的放在这里') + '</button>' : ''));
     if (!drag) put($('.vol'), lvl('talk', '喊话音量', S.vol.talk));
@@ -544,7 +544,7 @@ var P = {
   look: function () {
     return line('外观', '自动会跟着车机的白天和夜间模式切换', seg('set.theme', S.theme, [['auto', '自动'], ['dark', '深色'], ['light', '浅色']]))
       + line('允许别的软件触发', '自动化软件发广播 com.car.talk.PLAY，带上 name（声音的名字）就会播到车外', sw('set.ext_play', U.ext_play))
-      + line('读到的车辆状态', '挡位 ' + (U.car.gear || '读不到') + '，车速 ' + U.car.kmh + ' km/h')
+      + line('读到的车辆状态', !U.car.gear && U.car.kmh < 0 ? '挡位和车速都读不到' : '挡位 ' + (U.car.gear || '读不到') + '，车速' + (U.car.kmh < 0 ? '读不到' : ' ' + U.car.kmh + ' km/h'))
       + line('恢复默认设置', '录音、音效、配对过的手机都会留着', btn('reset', '恢复'));
   },
   about: function () {

@@ -203,7 +203,7 @@ public class FloatBallService extends Service {
         lp = overlay(winW, winH);
         SharedPreferences pos = getSharedPreferences("cartalk_ball_pos", MODE_PRIVATE);
         boolean known = pos.getInt("screen_w", 0) == screenW() && pos.getInt("screen_h", 0) == screenH();
-        lp.x = known ? pos.getInt("x", 0) : screenW();
+        lp.x = known ? pos.getInt("x", 0) : 0;            // 头一次放左边，离主驾的手最近
         lp.y = known ? pos.getInt("y", 0) : (screenH() - winH) / 2;
         clampToEdge();
         try {

@@ -93,7 +93,8 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     @Override public void talkOver(int n, String why) { talker.over(n, why); }
 
     @Override public void stopAll() {
-        if (talker.always()) { talker.always(false); toast("车机上点了停止"); }
+        if (talker.on()) toast("车机上点了停止");
+        talker.always(false);
         talker.hold(false, true);
     }
 }

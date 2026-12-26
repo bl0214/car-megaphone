@@ -9,7 +9,7 @@
     busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.0.0', dark: q.get('theme') !== 'light'};
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '车外喊话诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
-  var hold = false, speaking = false, rec = false, wave = [], seq = 0, no = 0, sent = [];
+  var hold = false, gone = false, speaking = false, rec = false, wave = [], seq = 0, no = 0, sent = [];
   function me() { if (window.__me) window.__me(); }
   function talking() { return hold || rec || d.always && Math.sin((now() - t0) / 900) > -0.2; }
 
@@ -39,7 +39,7 @@
     'me/find': function () { d.phase = 'find'; d.why = ''; setTimeout(function () { d.phase = 'pick'; d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}]; me(); }, 700); },
     'me/join': function (b) { if (!/^\d+(\.\d+){3}/.test(b.host)) return {ok: false, error: '地址要像 192.168.43.1 这样'}; d.phase = 'pair'; setTimeout(function () { d.phase = 'on'; me(); }, 1500); },
     'me/cancel': function () { d.phase = 'none'; me(); }, 'me/leave': function () { d.phase = 'off'; d.always = false; }, 'me/forget': function (b) { d.cars = d.cars.filter(function (c) { return c.id !== b.id; }); },
-    'me/hold': function (b) { if (b.on) { hold = true; t0 = now(); } else { hold = false; if (d.defer && !b.drop) take(); d.air = false; } sent.push(b); setTimeout(me, 20); },
+    'me/hold': function (b) { if (b.on) { hold = true; gone = false; t0 = now(); } else { hold = false; if (d.defer && !b.drop) take(); d.air = false; } sent.push(b); setTimeout(me, 20); },
     'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
     'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { }, 'me/bar': function (b) { d.bar = b; },
     'me/pick': function (b) { setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
@@ -59,7 +59,7 @@
     d.jobs.push(j);
     var t = setInterval(function () { j.done = Math.min(j.size, j.done + j.size / 12); if (j.done >= j.size) { j.state = 'ok'; clearInterval(t); } me(); }, 120);
   }
-  window.__phone = {d: d, api: api, sent: sent};
+  window.__phone = {d: d, api: api, sent: sent, cut: function () { gone = true; }};
   window.PhoneHost = {
     call: function (s) {
       var r = JSON.parse(s), f = r.path.indexOf('car/') ? api[r.path] : car.api[r.path.slice(4)];
@@ -71,7 +71,7 @@
     },
     live: function (from) {
       var a = Math.max(Math.max(0, seq - 200), Math.min(seq, from));
-      return seq + '|' + wave.slice(wave.length - (seq - a)).join(',') + '|' + ((hold || d.always ? 1 : 0) | (speaking ? 2 : 0) | (rec ? 16 : 0));
+      return seq + '|' + wave.slice(wave.length - (seq - a)).join(',') + '|' + ((hold || d.always ? 1 : 0) | (speaking ? 2 : 0) | (hold && !gone ? 4 : 0) | (rec ? 16 : 0));
     }
   };
 })();

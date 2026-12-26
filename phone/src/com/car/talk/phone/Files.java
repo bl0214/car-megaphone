@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
@@ -173,23 +174,26 @@ final class Files {
 
     private void put(Wire w, Job j) throws IOException, JSONException {
         File copy = null;
-        try {
-            if (j.size <= 0) {                  // 有的来源不说多大，先存一份量一量
-                copy = File.createTempFile("up", null, app.getCacheDir());
-                try (InputStream in = open(j.uri); OutputStream o = new FileOutputStream(copy)) { byte[] b = new byte[PIECE]; for (int k; (k = in.read(b)) > 0; ) o.write(b, 0, k); }
-                j.size = copy.length();
-                if (j.size == 0) throw new Said("这是个空文件");
-            }
-            try (InputStream in = copy == null ? open(j.uri) : new FileInputStream(copy)) { push(w, j.kind, j.name, in, j.size, j); }
+        try (InputStream in = open(j)) {
+            if (j.size > 0) { push(w, j.kind, j.name, in, j.size, j); return; }
+            copy = new File(app.getCacheDir(), "send-" + j.id + ".tmp");        // 有的来源不说多大，先存一份量一量
+            try (OutputStream o = new FileOutputStream(copy)) { byte[] b = new byte[PIECE]; for (int k; !j.quit && (k = in.read(b)) > 0; ) o.write(b, 0, k); }
+            catch (IOException e) { throw new Said("读不出这个文件，也可能是手机存储满了"); }
+            if (j.quit) throw new Said("已取消");
+            j.size = copy.length();
+            if (j.size == 0) throw new Said("这是个空文件");
+            try (InputStream c = new FileInputStream(copy)) { push(w, j.kind, j.name, c, j.size, j); }
         } finally { if (copy != null) copy.delete(); }
     }
 
-    private InputStream open(Uri u) throws IOException {
+    /** 打开要传的文件，顺便量准大小：有的来源报的数不对，照着传会少一截 */
+    private InputStream open(Job j) throws Said {
         try {
-            InputStream in = app.getContentResolver().openInputStream(u);
-            if (in == null) throw new IOException("打不开这个文件");
-            return in;
-        } catch (SecurityException e) { throw new Said("系统不让读这个文件，重新选一次"); }
+            AssetFileDescriptor f = app.getContentResolver().openAssetFileDescriptor(j.uri, "r");
+            if (f == null) throw new IOException();
+            if (f.getLength() >= 0) j.size = f.getLength();
+            return f.createInputStream();
+        } catch (IOException | RuntimeException e) { Log.w(TAG, "打不开「" + j.name + "」: " + e); throw new Said("手机读不到这个文件，重新选一次"); }
     }
 
     private JSONObject push(Wire w, String kind, String name, InputStream in, long size, Job j) throws IOException, JSONException {
@@ -198,8 +202,9 @@ final class Files {
         byte[] b = new byte[PIECE];
         long told = 0;
         for (long left = size; left > 0; ) {
-            int k = in.read(b, 0, (int) Math.min(b.length, left));
-            if (k < 0) throw new IOException("文件读到一半没有了");
+            int k;
+            try { k = in.read(b, 0, (int) Math.min(b.length, left)); } catch (IOException e) { k = -1; }
+            if (k < 0) throw new IOException("文件读到一半，读不出来了");
             w.send(Wire.FILE, b, k);
             left -= k;
             if (j == null) continue;

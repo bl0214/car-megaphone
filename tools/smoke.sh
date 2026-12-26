@@ -14,8 +14,8 @@ open() {   # 名字 包名 主界面 宽x高 密度 界面上该有的字
   local seen=1 i
   for i in 1 2 3 4 5 6 7 8 9 10; do
     sleep 3
-    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1
-    adb shell cat /sdcard/ui.xml | grep -q "$6" && { seen=0; break; }
+    adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1      # 画面一直在动时会失败，下一轮再试
+    adb shell cat /sdcard/ui.xml 2> /dev/null | grep -q "$6" && { seen=0; break; }
   done
   adb exec-out screencap -p > "$OUT/$1.png"
   say $seen "$1：界面出来了（有「$6」）"

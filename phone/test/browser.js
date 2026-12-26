@@ -59,6 +59,10 @@ const STEPS = {
     await sleep(2600);
     await touch('touchStart', x, y); await sleep(60); await touch('touchEnd'); await sleep(200);
     check(await js('__phone.sent[__phone.sent.length-1].drop') && /按住/.test(await js(`document.querySelector('#toast').textContent`)), '误碰一下不会播，提示怎么用');
+    await touch('touchStart', x, y); await sleep(1000); await js('__phone.cut()'); await sleep(900);
+    check((await h1()).includes('停了') && await st() === 'idle', '还按着，车机先停了：告诉他已经停了'); await shot('hold-cut');
+    await touch('touchEnd'); await sleep(200);
+    check((await h1()) === '按住说话' && await js('__phone.sent[__phone.sent.length-1].drop'), '松手后能重新来');
   },
   async open() {
     await tap(doing('mode:open')); await shot('open');
@@ -122,7 +126,10 @@ const STEPS = {
     check(await js(`__mock.scene.list.filter(function(x){return x.key==='door'})[0].on`), '开场景');
     await tap(doing('scene:reverse')); await sleep(200); await shot('set-one'); await tap(doing('sceneSound:say:reverse')); await sleep(150);
     check(await js(`__mock.scene.list.filter(function(x){return x.key==='reverse'})[0].sound`) === 'say:reverse', '换场景声音');
-    await tap('.back'); await tap('.back'); await tap(doing('page:ball')); await shot('set-ball'); await tap(doing('car.ball_form:card')); await sleep(150); check(await js('__mock.d.set.ball_form') === 'card', '悬浮球形状');
+    const cut = async () => { await js(`__phone.d.phase='find';__me()`); await sleep(200); const gone = await js('page') === ''; await js(`__phone.d.phase='on';__me()`); await sleep(400); return gone; };
+    check(await cut() && await js('page') === 'one' && (await js(`document.querySelector('h1').textContent`)) === '倒车', '断一下再连上，还在刚才那一页');
+    check(await js('goBack()') && await js('page') === 'scene' && await js('goBack()') && await js('page') === '', '返回键一层一层回');
+    await tap(doing('page:ball')); await shot('set-ball'); check(await cut() && await js('page') === 'ball', '车机设置页也一样'); await tap(doing('car.ball_form:card')); await sleep(150); check(await js('__mock.d.set.ball_form') === 'card', '悬浮球形状');
     await tap('.back'); await tap(doing('page:look')); await shot('set-look'); await tap('.back'); await tap(doing('page:way')); await shot('set-way'); await tap('.back');
     await tap(doing('page:fx')); await shot('set-fx'); await tap('.back');
     await tap(doing('diag')); await sleep(400); await shot('sheet-diag'); await tap(doing('close'));

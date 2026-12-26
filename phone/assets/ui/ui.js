@@ -108,7 +108,7 @@ function closeSheet() {
 }
 window.goBack = function () {
   if (closeSheet()) return true;
-  if (tab === 'setup' && page) { Do.page(''); return true; }
+  if (tab === 'setup' && page) { Do.page(page === 'one' ? 'scene' : ''); return true; }
   if (tab !== 'talk') { go('talk'); return true; }
   return false;
 };
@@ -172,7 +172,7 @@ function tinyWave(a) {
 
 var V = {};
 function since() { return S ? Date.now() - S.at : 0; }
-function held() { return press && press.live; }
+function held() { return press && press.live && !press.cut; }
 
 /* ---------- 喊话 ---------- */
 
@@ -216,6 +216,8 @@ V.talk = {
     } else if (Q.always) {
       T = Q.own ? ['车里的人在说', '说完接着听'] : sing ? ['麦克风开着', '人声会合到歌里。点一下关掉'] : s === 'air' ? ['车外正在响', Q.busy ? '响完接着听。点一下关掉' : '停下来就不响了。点一下关掉']
         : s === 'rec' ? ['在录', '说完停一下，就播到车外'] : bits & 2 ? ['听到了', '车外马上响'] : ['在听', '开口就播到车外，不用碰手机。点一下关掉'];
+    } else if (press && press.cut) {
+      T = ['已经停了', '松手，再按住就能接着说'];
     } else if (s === 'air') {
       T = ['车外正在响', '按住可以接着说下一句'];
     } else T = sing ? (open ? ['点一下开麦', '跟着车里的歌唱，车外听到的是合在一起的'] : ['按住唱', '跟着车里的歌唱，车外听到的是合在一起的'])
@@ -429,7 +431,16 @@ function send(where) { closeSheet(); api('me/send', {kind: where}).then(function
 /* ---------- 设置 ---------- */
 
 var U = null, C = null, chimes = [], page = '', hdStep = 0, scenePick = '';
-function pullSetup() { return api('car/setup', null, true).then(function (d) { if (d.ok) { U = d; if (tab === 'setup') V.setup.paint(); if (sheetPaint) sheetPaint(); } }); }
+function pullSetup() { return api('car/setup', null, true).then(function (d) { if (d.ok) { U = d; comeBack(); if (tab === 'setup') V.setup.paint(); if (sheetPaint) sheetPaint(); } }); }
+/** 切到别的软件、信号断一下，再连上时回到刚才那一页 */
+var away = '';
+function comeBack() {
+  var p = away;
+  away = '';
+  if (!p || page || tab !== 'setup') return;
+  if (p !== 'scene' && p !== 'one') page = p;
+  else api('car/scene', null, true).then(function (d) { if (d && d.scene && !page && tab === 'setup') { page = p; gotScene(d); } });
+}
 function gotScene(d) { if (!d || !d.scene) return; C = d.scene; chimes = d.chimes; if (tab === 'setup') V.setup.paint(); }
 
 var LOUD = ['自然', '响亮', '最响'], FX = ['原声', '大喇叭', '对讲机', '低沉', '混响'], WAY = {send: '松手播出', live: '实时喊话', rec: '录音试听'};
@@ -444,7 +455,7 @@ V.setup = {
   paint: function () {
     if (!$('.head')) return;
     skin(css('--bg'), Q.dark);
-    if (page && page !== 'link' && page !== 'about' && !on()) page = '';
+    if (page && page !== 'link' && page !== 'about' && !on()) { away = page; page = ''; }
     put($('.head'), (page ? '<button class="back" data-do="page:' + (page === 'one' ? 'scene' : '') + '">' + svg('back') + '</button>' : '') + '<h1 class="cut">' + (page === 'one' ? scene().name : page ? NAMES[page] : '设置') + '</h1>');
     if (!drag) put($('.scroll'), P[page || 'root']());
   }
@@ -607,7 +618,7 @@ var Do = {
   song: function (id) { api(M && M.track && M.track.id === id ? 'car/music/toggle' : 'car/music/play', {id: id}).then(later); },
   toggle: function () { api('car/music/toggle').then(later); },
   step: function (d) { api('car/music/step', {d: +d}).then(later); },
-  sing: function () { go('talk'); toast(M && M.playing ? '歌放着，按住就能唱' : '先放歌，再来这里开麦'); },
+  sing: function () { go('talk'); toast(M && M.playing ? '歌放着，' + (Q.mode === 'open' ? '点一下' : '按住') + '就能唱' : '先放歌，再来这里开麦'); },
 
   open: function (id) { api('me/open', {id: +id}); },
   drop: function (id) { api('me/drop', {id: +id}).then(pull); },
@@ -650,7 +661,7 @@ document.addEventListener('click', function (e) {
   if (Date.now() - held0 < 400) return;
   if (e.target.id === 'mask') { closeSheet(); return; }
   var el = e.target.closest('[data-tab]');
-  if (el) { if (el.dataset.tab === 'setup') page = ''; go(el.dataset.tab); return; }
+  if (el) { page = away = ''; go(el.dataset.tab); return; }
   el = e.target.closest('[data-do]');
   if (!el) return;
   var s = el.dataset['do'], i = s.indexOf(':');
@@ -721,7 +732,7 @@ document.addEventListener('pointerdown', function (e) {
 document.addEventListener('pointermove', function (e) {
   if (longTimer && (Math.abs(e.movementX) > 3 || Math.abs(e.movementY) > 3)) { clearTimeout(longTimer); longTimer = 0; }
   if (drag && drag.id === e.pointerId) { slide(e); return; }
-  if (!press || !press.live || !Q.defer || Q.song) return;
+  if (!held() || !Q.defer || Q.song) return;
   var out = e.clientY < press.y - 1.6 * unit();
   if (out !== !!press.away) { press.away = out; api('me/buzz', null, true); paint(); }
 });
@@ -744,10 +755,10 @@ function release(e) {
     api('me/rec', {op: 'stop'}).then(function (d) { take = d.ok ? d : null; sheetPaint && sheetPaint(); });
   } else if (p.tap) {
     if (e.type === 'pointerup') api('me/always', {on: !Q.always}).then(pull);
-  } else {
+  } else if (!p.cut) {
     api('me/hold', {on: false, drop: !!p.away || quick || e.type !== 'pointerup'}).then(pull);
     if (quick) toast('按住说，松手停。想一直开着，点下面的「一直开着」');
-    if (e.type === 'pointerup' && !p.away && !quick && S.now && S.now.kind === 'take') S.now = null;
+    if (e.type === 'pointerup' && !p.away && !quick && S && S.now && S.now.kind === 'take') S.now = null;
   }
   paint();
 }
@@ -796,6 +807,14 @@ function go(t) { tab = t; V[t].open(); paint(); }
 setInterval(function () { if (!document.hidden && Q && V[tab].timer) V[tab].timer(); }, 1000);
 setInterval(function () { if (!document.hidden) pull(); }, 4000);
 
+/** 还按着，车机那边先停了：点了停止、车里的人要说话、车外断了。别让人对着手机白说 */
+function watch(b) {
+  if (b & 4) { press.got = true; press.lost = 0; }
+  else if (press.got && !press.cut && on()) {
+    if (!press.lost) press.lost = Date.now();
+    else if (Date.now() - press.lost > 600) { press.cut = true; api('me/hold', {on: false, drop: true}); api('me/buzz', null, true); paint(); }
+  }
+}
 function frame() {
   try {
     if (Q && (press || Q.always)) {
@@ -804,6 +823,7 @@ function frame() {
       if (wave.length > 400) wave.splice(0, wave.length - 400);
       seq = +r[0];
       if (b !== bits) { bits = b; if (tab === 'talk') V.talk.paint(); }
+      if (press && press.live) watch(b);
     }
     if (Q && V[tab].draw) V[tab].draw();
     if (sheetTick) sheetTick();
