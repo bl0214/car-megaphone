@@ -203,7 +203,15 @@ final class AudioDecoder {
         if (a >= b) return pcm;
         a = Math.max(0, a - rate / 12);
         b = Math.min(n, b + rate / 12);
-        return java.util.Arrays.copyOfRange(pcm, a * 2, b * 2);
+        byte[] r = java.util.Arrays.copyOfRange(pcm, a * 2, b * 2);
+        /* 剪开的地方 8 毫秒内淡进淡出，免得「啪」一声 */
+        int m = r.length / 2, f = Math.min(m / 2, rate / 125);
+        for (int i = 0; i < f; i++) for (int k : new int[]{i, m - 1 - i}) {
+            int v = (short) i16(r, k * 2) * (i + 1) / f;
+            r[k * 2] = (byte) v;
+            r[k * 2 + 1] = (byte) (v >> 8);
+        }
+        return r;
     }
 
     private static int i16(byte[] b, int p) { return (b[p] & 0xFF) | (b[p + 1] & 0xFF) << 8; }

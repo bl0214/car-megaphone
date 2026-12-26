@@ -548,6 +548,33 @@ public class PureCheck {
                     String.format("%s：正常说话 %.1f dB，轻声说话 %.1f dB，不削顶", new String[]{"自然", "响亮", "最响"}[s], la, lb));
             last = la;
         }
+        /* 录音整理：前后各多录了一秒多底噪，要剪干净，剪开的地方不能有「啪」一声 */
+        boolean clean = true;
+        String ends = "";
+        for (int noise : new int[]{18, 120}) {
+            double[] mid = Rates.convert(Rates.doubles(scaled(voice, 0.3 / top(voice))), 8000, 16000), all16 = new double[16000 + mid.length + 24000 + noise];
+            System.arraycopy(mid, 0, all16, 16000, mid.length);
+            Random r = new Random(noise);
+            for (int i = 0; i < all16.length; i++) all16[i] += r.nextGaussian() * noise / 32768;
+            byte[] cut = AudioDecoder.trimSilence(WavUtil.clean(Rates.bytes(all16), 16000), 16000);
+            double edge = Math.max(top(Arrays.copyOf(cut, 640)), top(Arrays.copyOfRange(cut, cut.length - 640, cut.length))), sec = cut.length / 32000.0;
+            clean &= edge < 0.01 && sec < mid.length / 16000.0 + 0.25 && sec > mid.length / 16000.0 - 0.3;
+            ends += String.format(" %.2f 秒剪成 %.2f 秒、头尾 %.4f", all16.length / 16000.0, sec, edge);
+        }
+        check(clean, "录音掐头去尾，头尾没有爆音：" + ends.trim());
+        /* 降噪：说得很短、中间没有停顿时，不能把人声当底噪压掉（和整段一起处理时比）；开头一小段全零也不能让降噪失灵 */
+        double[] v16 = Rates.convert(Rates.doubles(scaled(voice, 0.3 / top(voice))), 8000, 16000);
+        byte[] full = WavUtil.clean(Rates.bytes(v16), 16000);
+        double lost = 0;
+        for (int ms : new int[]{400, 700, 1500}) for (int from = 0; from + ms * 16 <= v16.length; from += 4800) {
+            byte[] part = Rates.bytes(Arrays.copyOfRange(v16, from, from + ms * 16));
+            if (active(part, 16000) > -30) lost = Math.max(lost, active(Arrays.copyOfRange(full, from * 2, from * 2 + part.length), 16000) - active(WavUtil.clean(part, 16000), 16000));
+        }
+        double[] hiss = new double[48000];
+        Random rnd = new Random(5);
+        for (int i = 6400; i < hiss.length; i++) hiss[i] = rnd.nextGaussian() * 100 / 32768;
+        double kept = rms(Rates.bytes(hiss), 32000, 48000), after = rms(WavUtil.clean(Rates.bytes(hiss), 16000), 32000, 48000);
+        check(lost < 2.5 && after < kept * 0.18, String.format("降噪：短句最多轻 %.1f dB，底噪降 %.0f dB", lost, 20 * Math.log10(kept / after)));
         double old = active(WavUtil.applyOutputVolume(normal.pcm), 8000);
         check(last > old + 3, String.format("最响比原来实时喊话的 7 档高 %.1f dB", last - old));
         byte[] hd = Render.out(normal, 1, 1, 48000);
@@ -596,6 +623,13 @@ public class PureCheck {
             check(b > a, String.format("实时喊话音量 %d：%.1f dB（原来 %.1f）", vol, b, a));
         }
         WavUtil.volumeLevel = 7;
+    }
+
+    static double rms(byte[] pcm, int a, int b) {
+        double e = 0;
+        double[] x = Rates.doubles(pcm);
+        for (int i = a; i < b; i++) e += x[i] * x[i];
+        return Math.sqrt(e / (b - a));
     }
 
     static double rms(short[] s, int a, int b) {

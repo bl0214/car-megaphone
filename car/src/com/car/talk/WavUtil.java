@@ -4,21 +4,11 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
 /**
- * WAV 封装 + 语音增强 DSP（纯自研，通用信号处理原理）。
+ * WAV 封装、录音降噪、实时喊话的音量。
  *
- * 处理链（对 8kHz 语音）：
- *   1. 去直流
- *   2. 二阶 IIR 高通 120Hz + 二阶 IIR 低通 3800Hz（12dB/oct，比原来的 6dB/oct 陡一倍）
- *   3. 谱减法降噪：按静音段估计噪声谱，逐帧做谱减 + 噪声底限幅（关键！原来的版本完全没有降噪）
- *   4. 分帧 RMS AGC：按短时能量而非全局峰值调节，并有 attack/release 平滑
- *   5. 软限幅：tanh 压缩，避免削波失真
- *
- * 借鉴的是通用语音前端的「环节构成」，不复制任何第三方代码/参数/标识。
+ * 录音降噪是通用的信号处理做法（高通 + 谱减），自己写的，没有用任何第三方代码。
  */
 public class WavUtil {
-
-    /** 增强档位：0=原始直出 1=温和 2=标准 3=激进降噪 —— 用于对比试听挑最优 */
-    public static final int LEVEL_RAW = 0, LEVEL_MILD = 1, LEVEL_STD = 2, LEVEL_AGG = 3;
 
     /** 标准 44 字节 WAV 头（16bit 单声道） */
     public static byte[] wavHeader(int dataLen, int sampleRate) {
@@ -52,69 +42,11 @@ public class WavUtil {
         return bb.array();
     }
 
-    /**
-     * 语音增强主入口。
-     * @param level 0 原始 / 1 温和 / 2 标准 / 3 激进降噪
-     */
-    public static byte[] enhance(byte[] pcm, int rate, int level) {
-        if (level == LEVEL_RAW) return pcm;
-        int n = pcm.length / 2;
-        if (n < 64) return pcm;
-
-        double[] x = new double[n];
-        for (int i = 0; i < n; i++) {
-            int s = (pcm[i * 2] & 0xFF) | ((pcm[i * 2 + 1] & 0xFF) << 8);
-            if (s >= 0x8000) s -= 0x10000;
-            x[i] = s;
-        }
-
-        // 1. 去直流
-        double dc = 0;
-        for (double v : x) dc += v;
-        dc /= n;
-        for (int i = 0; i < n; i++) x[i] -= dc;
-
-        // 2. 二阶 IIR 带通（串联高通 + 低通），斜率 12dB/oct
-        double fh = (level == LEVEL_MILD) ? 80.0 : 120.0;      // 温和档保留更多低频厚度
-        double fl = (level == LEVEL_MILD) ? 4200.0 : 3800.0;
-        highpass2(x, rate, fh);
-        lowpass2(x, rate, fl);
-
-        // 3. 谱减降噪（温和档跳过，避免损伤音质；标准/激进档启用）
-        if (level >= LEVEL_STD) {
-            double strength = (level == LEVEL_AGG) ? 1.8 : 1.1;
-            spectralSubtract(x, rate, strength);
-        }
-
-        // 4. 分帧 RMS AGC（不用全局峰值！）
-        double target = 0.22 * 32767;
-        if (level == LEVEL_MILD) target = 0.16 * 32767;
-        agcRms(x, rate, target, level >= LEVEL_STD);
-
-        // 5. 软限幅（全档位启用，温和档门限更高、压缩更轻）
-        softClip(x, (level == LEVEL_MILD) ? 0.95 * 32767 : 0.85 * 32767);
-
-        byte[] out = new byte[pcm.length];
-        for (int i = 0; i < n; i++) {
-            int v = (int) Math.round(x[i]);
-            if (v > 32767) v = 32767;
-            if (v < -32768) v = -32768;
-            out[i * 2] = (byte) (v & 0xFF);
-            out[i * 2 + 1] = (byte) ((v >> 8) & 0xFF);
-        }
-        return out;
-    }
-
-    /** 兼容旧调用：默认标准档 */
-    public static byte[] enhance(byte[] pcm, int rate) {
-        return enhance(pcm, rate, LEVEL_STD);
-    }
-
     /** 整段录音去低频隆隆声、去底噪。响度留给 Loud 做，这里不动 */
     static byte[] clean(byte[] pcm, int rate) {
         double[] x = Rates.doubles(pcm);
         highpass2(x, rate, 120);
-        spectralSubtract(x, rate, 1.1);
+        denoise(x, rate);
         return Rates.bytes(x);
     }
 
@@ -124,15 +56,6 @@ public class WavUtil {
         double cos = Math.cos(w), alpha = Math.sin(w) / (2 * 0.707);
         double a0 = 1 + alpha, a1 = -2 * cos, a2 = 1 - alpha;
         double b0 = (1 + cos) / 2, b1 = -(1 + cos), b2 = (1 + cos) / 2;
-        biquad(x, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
-    }
-
-    /** 二阶 Butterworth 低通，就地处理 */
-    private static void lowpass2(double[] x, double rate, double fc) {
-        double w = 2 * Math.PI * fc / rate;
-        double cos = Math.cos(w), alpha = Math.sin(w) / (2 * 0.707);
-        double a0 = 1 + alpha, a1 = -2 * cos, a2 = 1 - alpha;
-        double b0 = (1 - cos) / 2, b1 = 1 - cos, b2 = (1 - cos) / 2;
         biquad(x, b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
     }
 
@@ -149,56 +72,83 @@ public class WavUtil {
     }
 
     /**
-     * 谱减降噪（核心改进）：
-     * 用能量最低的若干帧估计噪声谱，逐帧 FFT 后按 strength 系数减去噪声幅值，
-     * 保留 8% 噪声底避免「音乐噪声」，再做帧间平滑。
+     * 降底噪：先把每个频点的能量按时间抹平（约 80 毫秒），取抹平以后的最低值当底噪，再逐帧减掉。
+     * 拿单帧的最低值当底噪会估得太低（随机噪声总有一帧碰巧很小），路噪几乎减不下去。
+     *
+     * 减得多少看录音有多吵：人声只比底噪高 18 dB 以内时全力减；高 24 dB 以上时只清停顿的地方，
+     * 人声原样留着（本来就清楚，再减反而伤字音）。
      */
-    private static void spectralSubtract(double[] x, double rate, double strength) {
-        final int N = rate > 12000 ? 512 : 256, HOP = N / 2;
-        int frames = (x.length - N) / HOP + 1;
-        if (frames < 3) return;
+    private static void denoise(double[] s, double rate) {
+        final int N = rate > 12000 ? 512 : 256, HOP = N / 2, SKIP = 6;
+        final double SILENT = 1e-6;
+        /* 前后各垫半个窗的静音，让每个采样都被两帧盖住。不垫的话头尾只有窗口边缘那一点点权重，
+           除回去时会放大成一个尖峰，听起来「啪」一声，还会让掐头去尾找不到真正的结尾 */
+        int frames = (s.length + HOP - 1) / HOP + 1;
+        double[] x = new double[(frames - 1) * HOP + N];
+        System.arraycopy(s, 0, x, HOP, s.length);
+        /* 没垫静音的完整帧是 1..last。太短的录音看不出哪里是底噪，原样留着 */
+        int last = s.length / HOP - 1;
+        if (last < SKIP * 2) return;
 
         double[] win = new double[N];
         for (int i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1));
 
-        // 第一遍：逐帧功率谱，取每个频点的最小值作为噪声估计（更稳，不要求开头静音）
         double[][] psd = new double[frames][N / 2 + 1];
-        double[] noise = new double[N / 2 + 1];
-        java.util.Arrays.fill(noise, Double.MAX_VALUE);
-        double[] re = new double[N], im = new double[N];
+        double[] power = new double[frames];
+        double[] low = new double[N / 2 + 1], even = null, re = new double[N], im = new double[N];
+        java.util.Arrays.fill(low, Double.MAX_VALUE);
+        int seen = 0;
         for (int f = 0; f < frames; f++) {
-            int off = f * HOP;
-            for (int i = 0; i < N; i++) { re[i] = x[off + i] * win[i]; im[i] = 0; }
-            fft(re, im, false);
+            spectrum(x, f * HOP, win, re, im);
+            for (int k = 0; k <= N / 2; k++) power[f] += psd[f][k] = re[k] * re[k] + im[k] * im[k];
+            /* 麦克风刚打开时常有一小段全零，那不是底噪 */
+            if (f < 1 || f > last || power[f] < SILENT) continue;
+            if (even == null) even = psd[f].clone();
+            boolean settled = ++seen >= SKIP;
             for (int k = 0; k <= N / 2; k++) {
-                double p = re[k] * re[k] + im[k] * im[k];
-                psd[f][k] = p;
-                if (p < noise[k]) noise[k] = p;
+                even[k] = 0.8 * even[k] + 0.2 * psd[f][k];
+                if (settled) low[k] = Math.min(low[k], even[k]);
             }
         }
+        if (seen < SKIP) return;
+        double[] noise = new double[N / 2 + 1];
+        double hush = 0, least = Double.MAX_VALUE;
+        for (int k = 0; k <= N / 2; k++) {
+            int a = Math.max(0, k - 2), b = Math.min(N / 2, k + 2);
+            for (int j = a; j <= b; j++) noise[k] += low[j] * 1.7 / (b - a + 1);      // 最低值比平均值小，补回来
+            hush += noise[k];
+        }
+        /* 底噪不可能比全段最安静的一刻还大。没怎么停顿的录音，估出来的其实是人声里轻的部分，要压回去。
+           刚开麦那 0.13 秒常常还没稳，不看 */
+        for (int f = SKIP + 4; f < last; f++) {
+            if (Math.min(power[f], Math.min(power[f - 1], power[f + 1])) >= SILENT) least = Math.min(least, (power[f - 1] + power[f] + power[f + 1]) / 3);
+        }
+        double fit = Math.min(1, least / hush * 2);
+        hush *= fit;
+        for (int k = 0; k <= N / 2; k++) noise[k] = 1.3 * Math.sqrt(noise[k] * fit);     // 再多减三成
+        double top = 0, talk = 0;
+        int talking = 0, resting = 0;
+        for (double v : power) top = Math.max(top, v);
+        for (double v : power) if (v > top * 0.1) { talk += v; talking++; }
+        for (int f = 2; f < last; f++) if (power[f - 1] + power[f] + power[f + 1] < 6 * hush) resting++;
+        /* 停顿加起来不到 0.1 秒的短句，估得再像也信不过，人声照样留着 */
+        double keep = Math.max(ramp(10 * Math.log10(talk / talking / hush), 18, 24), 1 - ramp(resting, 6, 12));
 
-        // 第二遍：谱减 + 重叠相加
-        double[] acc = new double[x.length];
-        double[] wsum = new double[x.length];
-        double[] prevGain = new double[N / 2 + 1];
-        java.util.Arrays.fill(prevGain, 1.0);
+        double[] acc = new double[x.length], wsum = new double[x.length], gain = new double[N / 2 + 1];
+        java.util.Arrays.fill(gain, 0.06);
         for (int f = 0; f < frames; f++) {
             int off = f * HOP;
-            for (int i = 0; i < N; i++) { re[i] = x[off + i] * win[i]; im[i] = 0; }
-            fft(re, im, false);
+            spectrum(x, off, win, re, im);
+            int b4 = Math.max(0, f - 1), next = Math.min(frames - 1, f + 1);
+            double[] p = psd[b4], q = psd[f], r = psd[next];
+            double voice = keep * ramp(10 * Math.log10((power[b4] + power[f] + power[next]) / 3 / hush), 3, 9);
             for (int k = 0; k <= N / 2; k++) {
-                double p = psd[f][k];
-                double np = noise[k] * 1.35;           // 噪声估计略上浮
-                double mag = Math.sqrt(p);
-                double nmag = Math.sqrt(np);
-                double g = (mag > strength * nmag)
-                        ? (mag - strength * nmag) / mag
-                        : 0.08;                         // 噪声底限幅，留 8%
-                // 帧间平滑，抑制 musical noise
-                g = 0.55 * prevGain[k] + 0.45 * g;
-                prevGain[k] = g;
-                re[k] *= g;
-                im[k] *= g;
+                /* 和前后两帧一起看，偶尔冒出来的一格噪声不会漏过去变成「叮叮」声 */
+                double mag = Math.sqrt(Math.max(q[k] * 0.5, (p[k] + q[k] + r[k]) / 3));
+                double g = Math.max(0.06, mag > noise[k] ? 1 - noise[k] / mag : 0);
+                gain[k] = 0.4 * gain[k] + 0.6 * (g + voice * (1 - g));
+                re[k] *= gain[k];
+                im[k] *= gain[k];
             }
             for (int k = 1; k < N / 2; k++) { re[N - k] = re[k]; im[N - k] = -im[k]; }
             fft(re, im, true);
@@ -207,9 +157,17 @@ public class WavUtil {
                 wsum[off + i] += win[i] * win[i];
             }
         }
-        for (int i = 0; i < x.length; i++) {
-            x[i] = (wsum[i] > 1e-6) ? acc[i] / wsum[i] : x[i];
-        }
+        for (int i = 0; i < s.length; i++) s[i] = acc[HOP + i] / wsum[HOP + i];
+    }
+
+    /** a 以下是 0，b 以上是 1，中间直线过渡 */
+    private static double ramp(double v, double a, double b) {
+        return Math.max(0, Math.min(1, (v - a) / (b - a)));
+    }
+
+    private static void spectrum(double[] x, int off, double[] win, double[] re, double[] im) {
+        for (int i = 0; i < win.length; i++) { re[i] = x[off + i] * win[i]; im[i] = 0; }
+        fft(re, im, false);
     }
 
     /** 原地 FFT / IFFT（迭代 cooley-tukey，N 必须为 2 的幂） */
@@ -244,61 +202,6 @@ public class WavUtil {
         if (inverse) {
             for (int i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
         }
-    }
-
-    /**
-     * 分帧 RMS AGC：每 20ms 根据短时能量计算增益，attack 快、release 慢，
-     * 再对逐帧增益做线性插值，避免帧边界跳变产生的「泵浦效应」。
-     */
-    private static void agcRms(double[] x, int rate, double target, boolean smooth) {
-        final int FRAME = rate / 50;
-        int frames = (x.length + FRAME - 1) / FRAME;
-        double[] gain = new double[frames + 1];
-        double g = 1.0;
-        for (int f = 0; f < frames; f++) {
-            int start = f * FRAME, end = Math.min(start + FRAME, x.length);
-            double sum = 0;
-            for (int i = start; i < end; i++) sum += x[i] * x[i];
-            double rms = Math.sqrt(sum / Math.max(1, end - start));
-            double want = (rms > 1) ? target / rms : 1.0;
-            want = Math.max(0.35, Math.min(8.0, want));
-            // 想放大（声音小）时慢一点，想压低（声音大）时快一点
-            double k = want > g ? 0.18 : 0.65;
-            g += k * (want - g);
-            gain[f] = g;
-        }
-        gain[frames] = gain[frames - 1];
-        for (int f = 0; f < frames; f++) {
-            int start = f * FRAME, end = Math.min(start + FRAME, x.length);
-            for (int i = start; i < end; i++) {
-                double t = (double) (i - start) / (end - start);
-                x[i] *= gain[f] * (1 - t) + gain[f + 1] * t;
-            }
-        }
-    }
-
-    /** tanh 软限幅：超过门限的部分平滑压缩，不产生硬削波失真 */
-    private static void softClip(double[] x, double knee) {
-        for (int i = 0; i < x.length; i++) {
-            double v = x[i];
-            if (v > knee)  x[i] = knee + (32767 - knee) * Math.tanh((v - knee) / (32767 - knee));
-            else if (v < -knee) x[i] = -knee + (-32768 + knee) * Math.tanh((v + knee) / (-32768 + knee));
-        }
-    }
-
-    /** 保留旧方法名兼容 */
-    public static byte[] normalize(byte[] pcm, float gain) {
-        byte[] out = new byte[pcm.length];
-        for (int i = 0; i + 1 < pcm.length; i += 2) {
-            int s = (pcm[i] & 0xFF) | ((pcm[i + 1] & 0xFF) << 8);
-            if (s >= 0x8000) s -= 0x10000;
-            int v = (int) (s * gain);
-            if (v > 32767) v = 32767;
-            if (v < -32768) v = -32768;
-            out[i] = (byte) (v & 0xFF);
-            out[i + 1] = (byte) ((v >> 8) & 0xFF);
-        }
-        return out;
     }
 
     /* ================================================================
