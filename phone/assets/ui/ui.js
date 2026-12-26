@@ -97,11 +97,13 @@ function sheet(title, paint) {
   $('#mask').className = 'show';
   sheetPaint = function () { put($('#sheet .body'), paint()); };
   sheetPaint();
+  skin();
 }
 function closeSheet() {
   if (!sheetPaint) return false;
   sheetPaint = sheetTick = null;
   $('#mask').className = '';
+  skin();
   if (document.activeElement) document.activeElement.blur();
   if (onClose) { var f = onClose; onClose = null; f(); }
   return true;
@@ -264,9 +266,16 @@ function progress() {
   var i = $('.play i');
   if (i && S && S.now) i.style.width = (S.now.sounding ? Math.min(100, ((S.now.ms + since()) % (S.now.dur + (S.now.loop ? 800 : 0))) / S.now.dur * 100) : 0) + '%';
 }
-var skinned = '';
+var skinned = '', face = null;
+/** 状态栏、导航栏跟着页面的颜色。弹层打开时，上面跟着一起变暗，下面接着弹层的颜色 */
 function skin(top, dark) {
-  var bottom = css('--bg'), k = top + bottom + dark + Q.always;
+  if (top) face = [top, dark];
+  if (!face) return;
+  var bottom = css(sheetPaint ? '--s1' : '--bg');
+  top = face[0];
+  dark = face[1];
+  if (sheetPaint) { dark = true; top = '#' + top.slice(1).replace(/../g, function (x) { return ('0' + Math.round(parseInt(x, 16) * 0.4).toString(16)).slice(-2); }); }
+  var k = top + bottom + dark + Q.always;
   if (k === skinned) return;
   skinned = k;
   api('me/bar', {top: top, bottom: bottom, dark: dark}, true);

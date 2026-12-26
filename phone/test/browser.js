@@ -120,7 +120,7 @@ const STEPS = {
     await tap('[data-tab=setup]'); await sleep(300); await shot('setup');
     await tap(doing('me.sense:2')); check(await js('__phone.d.sense') === 2, '灵敏度');
     await tap(doing('page:loud')); await shot('set-loud'); await tap(doing('car.loud:0')); await sleep(200); check(await js('__mock.d.set.loud') === 0, '改车机的响度');
-    await tap(doing('hd')); await tap(doing('hdOp:play')); await shot('sheet-hd'); await tap(doing('hdOp:yes')); await sleep(200); check(await js('__mock.d.set.hd') === 1, '高清：听到了才打开');
+    await tap(doing('hd')); check((await js('__phone.d.bar.top')) === '#060708' && (await js('__phone.d.bar.bottom')).toUpperCase() === '#1A1D21', '弹层打开时状态栏一起变暗'); await tap(doing('hdOp:play')); await shot('sheet-hd'); await tap(doing('hdOp:yes')); await sleep(200); check(await js('__mock.d.set.hd') === 1, '高清：听到了才打开'); check((await js('__phone.d.bar.top')).toUpperCase() === '#101214', '弹层关掉后变回来');
     check(await js('goBack()') && await js('page') === '', '返回键回上一层');
     await tap(doing('page:scene')); await sleep(200); await shot('set-scene'); await tap(doing('sceneOn.door:1')); await sleep(150);
     check(await js(`__mock.scene.list.filter(function(x){return x.key==='door'})[0].on`), '开场景');

@@ -24,6 +24,8 @@ public class MicService extends Service {
 
     static void start(Context c) { mic = true; kick(c); }
     static void stop(Context c) { mic = false; kick(c); }
+    /** 刚允许了通知：之前发的那条系统没有显示，再发一次 */
+    static void again(Context c) { if (mic || files) kick(c); }
     static void files(Context c, boolean on) { if (files != on) { files = on; kick(c); } }
 
     private static void kick(Context c) {

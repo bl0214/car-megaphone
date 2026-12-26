@@ -111,7 +111,10 @@ public class MainActivity extends Activity {
         return false;
     }
 
-    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { hub.changed(); }
+    @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+        if (code == NOTICE) MicService.again(this);
+        hub.changed();
+    }
 
     // ---------------------------------------------------------------- 选文件
 

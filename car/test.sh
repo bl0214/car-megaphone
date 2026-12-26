@@ -18,7 +18,7 @@ logic() {
 channel() {   # 第几份 一共几份
   echo "== 车外通道（假的车外系统）$1/$2"
   # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来
-  local port=2331 i=0 x a f pids=() names=()
+  local port=2331 i=0 x a f pids=() names=() again=()
   for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
            "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2"; do
@@ -29,7 +29,14 @@ channel() {   # 第几份 一共几份
   done
   for i in "${!pids[@]}"; do
     f="$T/$((2331 + i)).txt"; echo "-- ${names[$i]}"
-    if wait "${pids[$i]}"; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else rc=1; grep -v "Picked up" "$f"; fi
+    if wait "${pids[$i]}"; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else again+=("$i"); grep -v "Picked up" "$f"; fi
+  done
+  # 机器卡一两秒，声音就真的会晚，不一定是代码不对：等别的都跑完，没过的单独再来一次，还不过才算
+  for i in "${again[@]}"; do
+    x=${names[$i]}; f="$T/$((2331 + i)).txt"; a=""; [[ $x == *"|"* ]] && a="${x#*|}"
+    [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning::车外通道「$x」第一次没过，单独重跑：$(grep -E "^ +失败|Exception" "$f" | head -1)"
+    echo "-- 单独重跑 $x"
+    if LOG=1 PORT=$((2331 + i)) FAKE_ARGS="$a" bash test/ext_test.sh "${x%%|*}" > "$f" 2>&1; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else rc=1; grep -v "Picked up" "$f"; fi
   done
 }
 

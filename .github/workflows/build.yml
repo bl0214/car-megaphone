@@ -47,7 +47,7 @@ jobs:
         run: |
           set -o pipefail
           ( ${{ matrix.run }} ) 2>&1 | tee "$RUNNER_TEMP/log.txt" || {
-            grep -E "失败|FAIL|Exception" "$RUNNER_TEMP/log.txt" | head -8 | sed 's/^/::error::/'; exit 1; }
+            grep -E "^ *失败|FAIL|Exception" "$RUNNER_TEMP/log.txt" | head -8 | sed 's/^/::error::/'; exit 1; }
       - if: matrix.shots && !cancelled()
         uses: actions/upload-artifact@v7
         with:
