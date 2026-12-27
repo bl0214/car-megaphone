@@ -1,0 +1,26 @@
+name: 发布
+
+# 安装包在自己的电脑上签好名，由 tools/release.sh 推到 release/v<版本> 分支，这里只核对和发布，所以仓库里不用放密钥
+on:
+  push:
+    branches: ['release/v*']
+
+permissions:
+  contents: write    # 建发布、打标签、删临时分支
+  actions: read      # 看那次提交的自检过了没有
+
+concurrency:
+  group: release
+
+jobs:
+  publish:
+    name: 核对和发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 2}
+      - name: 核对，没问题就发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/publish.sh
