@@ -9,6 +9,7 @@ import android.webkit.JavascriptInterface;
 import com.car.talk.link.Again;
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
 
@@ -42,7 +43,7 @@ final class Host {
     }
 
     /** 定时来拉的不记，别的都记一笔，排查时好对时间。打的字不记 */
-    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "car/state", "car/setup", "car/scene", "car/music", "car/say");
+    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "me/bg", "car/state", "car/setup", "car/scene", "car/music", "car/say", "car/takes", "car/bg");
 
     @JavascriptInterface public String call(String s) {
         try {
@@ -144,6 +145,8 @@ final class Host {
                 return ok();
             }
             case "me/share": return done(ui.view(hub.files.share()));
+            case "me/issues": return done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/shimmerjordan/car-megaphone/issues"))));
+            case "me/bg": return ok().put("bg", hub.back.json());
             case "me/buzz": ui.buzz(); return ok();
             case "me/bar": ui.bar(b.optString("top"), b.optString("bottom"), b.optBoolean("dark")); return ok();
             default: return null;
@@ -152,12 +155,32 @@ final class Host {
 
     private JSONObject slow(String path, JSONObject b) throws IOException, JSONException {
         switch (path) {
-            case "me/rec": return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", name(b, "手机录音"), hub.voice.wav());
+            case "me/rec": return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", name(b, "手机录音"), hub.voice.wav(), true);
             case "me/tts": {
                 String t = b.optString("text").trim();
                 if (t.length() == 0) return CarLink.err("先打几个字");
                 byte[] wav = hub.voice.speak(t);
-                return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", t.length() > 24 ? t.substring(0, 24) : t, wav);
+                return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", t.length() > 24 ? t.substring(0, 24) : t, wav, false);
+            }
+            /* 背景：take 收拾刚挑的那个，等着取景 / set 用上、调位置 / clear 不用了 / send 传给车机 */
+            case "me/bg/take": {
+                Files.Job j = hub.files.first();
+                if (j == null) return CarLink.err("重新选一次");
+                return ok().put("bg", ("car".equals(b.optString("to")) ? hub.carBack : hub.back).take(j.uri, j.name));
+            }
+            case "me/bg/set": hub.back.set(b); return ok().put("bg", hub.back.json());
+            case "me/bg/clear": hub.back.clear(); return ok().put("bg", hub.back.json());
+            case "me/bg/send": {
+                File f = hub.carBack.ready();
+                if (f == null) return CarLink.err("重新选一次");
+                if (!hub.link.on()) return CarLink.err("先连上车机，再传");
+                hub.files.back(f, b.optString("name"), b);
+                return ok();
+            }
+            case "me/thanks": {
+                if (!ui.canSave()) return CarLink.err("先允许存储权限，再点一次");
+                try (java.io.InputStream in = Own.open("ui/thanks.png")) { hub.files.album(in, "车外喊话赞赏码.png"); }
+                return ok();
             }
             case "me/ls": return hub.files.ask(new JSONObject().put("op", "list").put("kind", b.optString("kind")));
             case "me/rm": return hub.files.ask(new JSONObject().put("op", "del").put("kind", b.optString("kind")).put("name", b.optString("name")));
@@ -213,7 +236,7 @@ final class Host {
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
                 .put("mode", sp.getString("mode", "hold")).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
-                .put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.NAME)
+                .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.NAME)
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }

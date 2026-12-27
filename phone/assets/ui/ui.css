@@ -1,20 +1,38 @@
 /*
  * 手机端界面。和车机端同一条规矩：大面积橙色 = 车外正在响，其余一律石墨灰阶，选中用反白。
  * 1rem = 100px（390 宽）。能点的地方不小于 48px，单手拇指够得着的放下半屏。
+ * 换了背景时 body 带 pic：网页透明，背景在网页下面（Backdrop.java），底板换成半透明的颜色。
  */
 @font-face{font-family:H;font-weight:700;src:url(fonts/NotoSansSC-Bold.woff2) format("woff2")}
 @font-face{font-family:N;font-weight:600;src:url(fonts/BarlowCondensed-SemiBold.woff2) format("woff2")}
 
 body.dark{
-  --bg:#101214;--s1:#1A1D21;--s2:#262A30;--s3:#3A4049;--line:#2A2F35;
+  --bg:#101214;--s1:#1A1D21;--stage:#1A1D21;--s2:#262A30;--s3:#3A4049;--line:#2A2F35;
   --t1:#F2F3F5;--t2:#A3A9B2;--t3:#6B727C;--on:#F2F3F5;--onT:#101214;
   --air:#FF6A13;--airT:#14100C;--airS:#D9560A;
 }
 body.light{
-  --bg:#E9EBEE;--s1:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;
+  --bg:#E9EBEE;--s1:#FFFFFF;--stage:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;
   --t1:#14171A;--t2:#545C66;--t3:#68707A;--on:#14171A;--onT:#FFFFFF;
   --air:#FF6A13;--airT:#14100C;--airS:#E0580A;
 }
+
+body.pic{background:none}
+body.pic.dark{
+  --bg:rgba(16,18,20,.58);--s1:rgba(22,25,29,.66);--stage:rgba(0,0,0,0);--s2:rgba(50,56,64,.74);--s3:rgba(112,121,134,.82);--line:rgba(255,255,255,.13);
+  --t2:#C9CED6;--t3:#A9B0BA;
+}
+body.pic.light{
+  --bg:rgba(233,235,238,.68);--s1:rgba(255,255,255,.72);--stage:rgba(255,255,255,0);--s2:rgba(212,217,223,.8);--s3:rgba(146,155,166,.85);--line:rgba(0,0,0,.13);
+  --t2:#3E454D;--t3:#4A515A;
+}
+/* 弹层还是不透明的 */
+body.pic.dark #sheet{--s1:#1A1D21;--s2:#262A30;--s3:#3A4049;--line:#2A2F35;--t2:#A3A9B2;--t3:#6B727C}
+body.pic.light #sheet{--s1:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;--t2:#545C66;--t3:#68707A}
+/* 首页让背景露出来，别的页字多，垫一层 */
+.pic .veil{background:var(--bg)}
+.pic.dark #stage[data-s=idle],.pic.dark #stage[data-s=off],.pic.dark #stage[data-s=wait]{text-shadow:0 0 .12rem rgba(0,0,0,.7)}
+.pic.light #stage[data-s=idle],.pic.light #stage[data-s=off],.pic.light #stage[data-s=wait]{text-shadow:0 0 .12rem rgba(255,255,255,.8)}
 
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{height:100%;overflow:hidden}
@@ -39,7 +57,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 #tabs .new{position:absolute;left:50%;top:.04rem;margin-left:.09rem;width:.18rem;height:.18rem;border-radius:50%;background:var(--on);color:var(--onT);font:700 .11rem/.18rem H,sans-serif;text-align:center}
 
 /* ---------------------------------------------------------------- 喊话 */
-#stage{flex:1;min-height:0;position:relative;overflow:hidden;background-color:var(--s1);border-radius:0 0 .28rem .28rem;touch-action:none}
+#stage{flex:1;min-height:0;position:relative;overflow:hidden;background-color:var(--stage);border-radius:0 0 .28rem .28rem;touch-action:none}
 #stage>*{pointer-events:none}
 #stage .key,#stage .ink{position:absolute;left:50%;bottom:.36rem;width:1.76rem;height:1.76rem;margin-left:-.88rem;border-radius:50%}
 #stage .key{background:var(--air);color:var(--airT);display:flex;align-items:center;justify-content:center;transition:transform .14s,background-color .14s}
@@ -91,6 +109,8 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .quick::-webkit-scrollbar{display:none}
 .quick button{flex:none;position:relative;overflow:hidden;height:.5rem;padding:0 .2rem;margin-right:.08rem;border-radius:.12rem;background:var(--s1);font-family:H,sans-serif;font-weight:700;font-size:.17rem}
 .quick button span{position:relative}
+.quick .had{display:flex;align-items:center;padding:0 .18rem 0 .14rem;color:var(--t2)}
+.quick .had svg{width:.2rem;height:.2rem;margin-right:.07rem}
 
 /* ---------------------------------------------------------------- 通用件 */
 .seg{flex:none;display:flex;height:.52rem;background:var(--s2);border-radius:.12rem;overflow:hidden}
@@ -132,7 +152,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 
 .sub{display:flex;align-items:center;font-size:.14rem;color:var(--t2);padding:.18rem 0 .08rem}
 .sub span{flex:1}
-.sub button{height:.44rem;margin:-.12rem 0;color:var(--t1);font-family:H,sans-serif;font-weight:700}
+.sub button{min-width:.44rem;height:.44rem;text-align:right;margin:-.12rem 0;color:var(--t1);font-family:H,sans-serif;font-weight:700}
 .note{font-size:.14rem;color:var(--t2);padding:.14rem 0}
 
 /* 一句话、一个音效 */
@@ -174,6 +194,57 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .ver{font-size:.26rem;line-height:1.4;margin-bottom:.04rem}
 #sheet .notes{max-height:2.2rem;overflow-y:auto;margin-bottom:.14rem}
 #sheet .big+.foot{margin-top:0}
+
+/* 最近说过的 10 句 */
+.ten{max-height:48vh;overflow-y:auto}
+.ten::-webkit-scrollbar{display:none}
+.ten button{display:flex;align-items:center;width:100%;height:.56rem;padding:0 .14rem;border-radius:.12rem;background:var(--s2);text-align:left}
+.ten button+button{margin-top:.06rem}
+.ten .at{flex:none;width:1.24rem;padding-right:.1rem}
+.ten .n{font-size:.2rem;line-height:1.2}
+.ten .d{font-size:.12rem;line-height:1.35;color:var(--t2)}
+.ten svg{flex:1;min-width:0;height:.34rem;color:var(--t3)}
+.ten button>.n{flex:none;width:.6rem;text-align:right}
+.ten .s::after{content:"秒";margin-left:.03rem;font:.12rem sans-serif}
+.ten .cur{background:var(--on);color:var(--onT)}
+.ten .cur .d{color:var(--onT)}
+
+/* 车辆信号 */
+.now{display:grid;grid-template-columns:1fr 1fr 1fr;grid-gap:.08rem}
+.now>div{min-width:0;padding:.09rem .12rem;border-radius:.12rem;background:var(--s1)}
+.now .d{font-size:.12rem;color:var(--t2)}
+.now .t{font-size:.16rem}
+.steps{counter-reset:s;list-style:none;display:grid;grid-template-columns:1fr 1fr}
+.steps li{counter-increment:s;display:flex;align-items:center;min-height:.44rem;font-size:.17rem}
+.steps li:before{content:counter(s);flex:none;width:.3rem;font:600 .3rem/1 N;color:var(--t3)}
+
+/* 背景：小样、取景 */
+.paper{display:flex;align-items:center;padding:.14rem 0;border-bottom:1px solid var(--line)}
+.paper>div:last-child{flex:1;min-width:0;margin-left:.2rem}
+.paper .t{font-size:.17rem}
+.paper .d{font-size:.13rem;color:var(--t2);line-height:1.45;word-break:break-all}
+.paper .btn{width:100%;height:.48rem;margin-top:.08rem}
+.crop{flex:none;position:relative;overflow:hidden;border-radius:.12rem;background:#000}
+.crop>*{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.crop b{position:absolute;border-radius:.05rem;background:rgba(22,25,29,.5)}
+.light .crop b{background:rgba(255,255,255,.55)}
+.crop.none{display:flex;align-items:center;justify-content:center;background:var(--s2);color:var(--t3)}
+.crop.none svg{position:static;width:.36rem;height:.36rem}
+.edit{display:flex;justify-content:center;margin-bottom:.1rem}
+.edit .crop{touch-action:none}
+.ctl>*+*{margin-top:.08rem}
+#sheet .ctl .para{display:flex;align-items:center;min-height:.52rem;margin:0;font-size:.14rem}
+.inks{display:flex;margin-top:.08rem}
+.inks button{flex:1;height:.44rem;border-radius:.1rem;color:#FFF;font-size:.12rem;text-shadow:0 0 .04rem #000}
+.inks button+button{margin-left:.06rem}
+.inks .cur{box-shadow:inset 0 0 0 .04rem var(--air)}
+
+/* 致谢 */
+.gift{padding:.18rem .16rem .16rem;border-radius:.16rem;background:var(--s1);text-align:center}
+.gift img{display:block;width:2.3rem;height:2.3rem;margin:0 auto .14rem;border-radius:.1rem;background:#FFF}
+.gift h2{font-size:.22rem}
+.gift p{margin-top:.04rem;font-size:.14rem;color:var(--t2)}
+.gift .btn{width:100%;margin-top:.14rem}
 
 /* 正在传的 */
 .job{position:relative;overflow:hidden;display:flex;align-items:center;min-height:.6rem;border-radius:.12rem;background:var(--s1);margin-bottom:.08rem;padding-left:.14rem}
@@ -219,6 +290,7 @@ body.light .job.bad .d{color:#B8340F}
 #sheet .body{overflow-y:auto}
 #sheet .body::-webkit-scrollbar{display:none}
 #sheet .para{color:var(--t2);font-size:.15rem;margin-bottom:.12rem}
+#sheet .para.gapped{margin-top:.12rem}
 #sheet .para.big{display:flex;align-items:center;color:var(--t1);font-size:.17rem}
 #sheet .para.big svg{flex:none;width:.44rem;height:.44rem;margin-right:.14rem;color:#FFC53D}
 #sheet .foot{display:flex;margin-top:.14rem}
@@ -231,6 +303,8 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 .pick{display:grid;grid-template-columns:1fr 1fr;grid-gap:.08rem}
 .pick button{height:.5rem;border-radius:.12rem;background:var(--s2);padding:0 .1rem}
 .pick .cur{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
+.pick.three{grid-template-columns:1fr 1fr 1fr;margin-top:.1rem}
+.pick.three button{padding:0;font-size:.15rem}
 .recbox{position:relative;height:1.52rem;border-radius:.16rem;background:var(--s2);overflow:hidden;touch-action:none}
 .recbox .wv{position:absolute;left:0;top:.14rem;width:100%;height:1rem}
 .recbox.on{background:var(--on);color:var(--onT)}

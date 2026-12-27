@@ -54,8 +54,8 @@ final class PhoneLink {
     private static final Set<String> OPEN = new HashSet<String>(Arrays.asList(
             "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
             "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
-            "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test",
-            "settings", "hd", "diag"));
+            "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test", "scene/learn", "scene/trial",
+            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear"));
     /** 要好几秒的，另开线程，别挡住调音量 */
     private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag"));
 
@@ -147,6 +147,9 @@ final class PhoneLink {
         return new JSONObject().put("on", wanted(app)).put("peer", s == null ? "" : s.name).put("open", s != null && s.always)
                 .put("ask", a == null || a.say != 0 ? JSONObject.NULL : new JSONObject().put("id", a.id + a.code).put("name", a.name).put("code", a.code));
     }
+
+    /** 连着的手机叫什么，没连着就是空 */
+    String peer() { Session s = main; return s == null ? "" : s.name; }
 
     JSONArray list() throws Exception {
         JSONArray r = new JSONArray(), a = phones();

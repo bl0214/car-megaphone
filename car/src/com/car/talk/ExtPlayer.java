@@ -68,6 +68,9 @@ final class ExtPlayer {
         boolean told;
         /** 刚说的话的样子，界面画音波用；音效没有 */
         int[] outline;
+        /** 这一遍前面垫多久低音，见 Outside。force 不是负数就照它的（量喇叭多久才醒时用） */
+        private int lead;
+        int force = -1;
 
         Job(int kind, String id, String label) {
             this.kind = kind;
@@ -87,6 +90,91 @@ final class ExtPlayer {
 
     boolean busy() { return current != null; }
 
+    // ---------------------------------------------------------------- 先把喇叭叫醒
+
+    /** 垫的那段低音有多长。松手播出要垫多久说不准，放完一段接一段 */
+    private static final int HUM_MS = 6000;
+    /** 松手播出：按下去就开始垫，松手时喇叭已经醒着。正在垫的线程、进程号、从什么时候开始 */
+    private volatile Thread hum;
+    private volatile int humPid;
+    private volatile long humAt;
+    /** 车外存储满了，这段低音传不上去，就不垫了 */
+    private volatile boolean noHum;
+
+    private static final class Hum {
+        final byte[] wav = WavUtil.pcmToWav(Outside.hum(HUM_MS, RATE), RATE);
+        final String name = remoteName(wav);
+        final boolean hiss = Outside.hiss;
+        static volatile Hum last;
+        static Hum get() {
+            Hum h = last;
+            return h != null && h.hiss == Outside.hiss ? h : (last = new Hum());
+        }
+    }
+
+    private String humFile() throws IOException {
+        try { return ensure(Hum.get().wav, RATE); }
+        catch (QnxClient.NotWritten e) { noHum = true; throw e; }
+    }
+
+    /** 那段低音已经在车外了就给出位置，没有返回 null。不会去传 */
+    String humReady() {
+        String f = ChannelConfig.shareDir() + Hum.get().name;
+        synchronized (known) { return Outside.wakeMs > 0 && known.get(f) != null ? f : null; }
+    }
+
+    /** 再过一会儿就要放声音了：先垫着，直到 play() 真的开始放，或者 hush()。马上返回 */
+    synchronized void rouse() {
+        if (Outside.wakeMs <= 0 || noHum || hum != null) return;
+        hum = new Thread(new Runnable() {
+            @Override public void run() {
+                long giveUp = System.currentTimeMillis() + 65000;
+                try {
+                    while (hum == Thread.currentThread() && System.currentTimeMillis() < giveUp) {
+                        String f = humFile();
+                        synchronized (linkLock) {
+                            if (hum != Thread.currentThread()) return;
+                            int pid = QnxClient.parsePid(command(QnxClient.buildLaunchAfter(humPid, true, QnxClient.activeWaveArgs(), f)));
+                            if (pid <= 0) return;
+                            humPid = pid;
+                            if (humAt == 0) humAt = System.currentTimeMillis();
+                        }
+                        for (long next = System.currentTimeMillis() + HUM_MS - 60; hum == Thread.currentThread() && System.currentTimeMillis() < next; ) ExtPlayer.sleep(15);
+                    }
+                } catch (IOException e) {
+                    Log.w(TAG, "没能提前叫醒喇叭: " + e.getMessage());
+                }
+            }
+        }, "ext-hum");
+        hum.start();
+    }
+
+    /** 不再往下垫。返回还在响的那个进程号，没有是 0 */
+    private int endHum() {
+        hum = null;
+        synchronized (linkLock) {
+            int pid = humPid;
+            humPid = 0;
+            humAt = 0;
+            return pid;
+        }
+    }
+
+    /** 录了又不放了：别再垫 */
+    void hush() {
+        if (hum == null && humPid == 0) return;
+        int pid = endHum();
+        if (pid > 0) try { command(QnxClient.buildStop(pid)); } catch (IOException e) { Log.d(TAG, "停不掉: " + e.getMessage()); }
+    }
+
+    /** 这一段前面还要垫多久：已经在垫的扣掉；场景音总是垫满，那样的文件早就传好了 */
+    private int lead(Job j) {
+        if (j.force >= 0) return j.force;
+        long at = humAt;
+        if (hum != null && at > 0) return (int) Math.max(0, Outside.wakeMs - (System.currentTimeMillis() - at));
+        return j.kind == SCENE ? Outside.wakeMs : Outside.lead();
+    }
+
     /** 停掉正在播的，并等它真正安静下来 */
     void stop(long waitMs) {
         Job j = current;
@@ -104,6 +192,7 @@ final class ExtPlayer {
             for (int i = 0; old != null && !old.done && i < 250; i++) sleep(10);
             current = j;
         }
+        j.lead = lead(j);
         try {
             while (!j.stop && (j.rounds == 0 || j.round < j.rounds) && (j.hold == null || j.hold.ok())) {
                 j.durMs = src.ms();
@@ -114,9 +203,14 @@ final class ExtPlayer {
                     if (j.durMs > LONG_MS) playLong(j, src.get(RATE));
                     else playShort(j, src.get(RATE), RATE, QnxClient.activeWaveArgs());
                 }
-                if (j.rounds == 0 || j.round < j.rounds) pause(j, j.gapMs);
+                if (j.rounds == 0 || j.round < j.rounds) {
+                    /* 两遍之间停得久，喇叭又歇了，下一遍前面还要垫；垫的时间算在停顿里 */
+                    j.lead = j.gapMs > Outside.NAP_MS ? Outside.wakeMs : 0;
+                    pause(j, Math.max(0, j.gapMs - j.lead));
+                }
             }
         } finally {
+            hush();
             j.sounding = false;
             j.done = true;
             synchronized (this) { if (current == j) current = null; }
@@ -145,23 +239,32 @@ final class ExtPlayer {
     }
 
     private void playShort(Job j, byte[] pcm, int rate, String args) throws IOException {
-        byte[] wav = WavUtil.pcmToWav(pcm, rate);
+        byte[] wav = WavUtil.pcmToWav(Outside.before(pcm, rate, j.lead), rate);
         String f = ensure(wav, rate);
+        if (j.lead == 0 && j.force < 0 && hum == null && Outside.lead() > 0) {       // 本来还醒着，传的工夫里又歇了
+            j.lead = Outside.lead();
+            wav = WavUtil.pcmToWav(Outside.before(pcm, rate, j.lead), rate);
+            f = ensure(wav, rate);
+        }
         int pid = launch(j, wav, f, rate, args);
         if (pid <= 0) return;
         long end = j.startAt + j.durMs + EDGE_MS;
+        Outside.sounds(j.startAt + j.durMs);
         while (!j.stop && System.currentTimeMillis() < end) {
             if (j.hold != null && !j.hold.ok()) j.stop = true;
             else sleep(15);
         }
-        if (System.currentTimeMillis() < end) command(QnxClient.buildKill(pid));
+        if (System.currentTimeMillis() < end) {
+            command(QnxClient.buildKill(pid));
+            Outside.sounds(System.currentTimeMillis());
+        }
     }
 
     /** 启动播放。启动后马上确认进程还在：喇叭被占用时它会立刻退出，等一下再试 */
     private int launch(Job j, byte[] wav, String f, int rate, String args) throws IOException {
         long giveUp = System.currentTimeMillis() + j.busyWaitMs;
         for (int miss = 0; !j.stop; ) {
-            String out = command(QnxClient.buildLaunch(args, f));
+            String out = command(QnxClient.buildLaunchAfter(endHum(), false, args, f));
             if (out.contains("CTMISS_")) {
                 if (++miss > 2) throw new IOException("车外的声音文件总是不见，稍后再试");
                 synchronized (known) { known.remove(f); }
@@ -170,9 +273,9 @@ final class ExtPlayer {
             }
             int pid = QnxClient.parsePid(out);
             if (pid <= 0) throw new IOException("车外播放没有启动");
-            j.startAt = System.currentTimeMillis();
+            j.startAt = System.currentTimeMillis() + j.lead;
             j.sounding = true;
-            if (j.durMs < 450) return pid;
+            if (j.lead + j.durMs < 450) return pid;
             pause(j, 170);
             if (j.stop) { command(QnxClient.buildKill(pid)); return -1; }
             if (command(QnxClient.buildAlive(pid)).contains("CTUP_")) return pid;
@@ -184,7 +287,9 @@ final class ExtPlayer {
     }
 
     /** 边传边播。车外放不下整段时一片一片播，那样每片只占几十 KB */
-    private void playLong(Job j, byte[] pcm) throws IOException {
+    private void playLong(Job j, byte[] clip) throws IOException {
+        byte[] pcm = Outside.before(clip, RATE, j.lead);
+        hush();
         if (!Boolean.FALSE.equals(ExtStream.rewriteOk)) {
             try { playOut(j, new ExtStream(new MixTrack(new MixTrack.Mem(pcm), 1.0), 0)); return; }
             catch (QnxClient.NotWritten e) { ExtStream.rewriteOk = Boolean.FALSE; }
@@ -197,7 +302,7 @@ final class ExtPlayer {
             s.open();
             if (j.stop) return;
             s.launch();
-            j.startAt = System.currentTimeMillis() + (s instanceof PieceOut ? PieceOut.PUSH_LEAD_MS : 0);
+            j.startAt = System.currentTimeMillis() + (s instanceof PieceOut ? PieceOut.PUSH_LEAD_MS : 0) + j.lead;
             j.sounding = true;
             long end = j.startAt + j.durMs + EDGE_MS + 200, check = j.startAt + 4000;
             while (!j.stop && System.currentTimeMillis() < end) {
@@ -209,6 +314,7 @@ final class ExtPlayer {
             }
         } finally {
             s.stop();
+            Outside.sounds(System.currentTimeMillis());
         }
     }
 
@@ -217,9 +323,9 @@ final class ExtPlayer {
         int ms = src.ms();
         if (ms <= 0 || current != null) return;
         if (hd(ms)) {
-            try { ensure(WavUtil.pcmToWav(src.get(HD), HD), HD); return; } catch (NoPull ignore) { }
+            try { ensure(WavUtil.pcmToWav(Outside.before(src.get(HD), HD, Outside.wakeMs), HD), HD); return; } catch (NoPull ignore) { }
         }
-        if (ms <= LONG_MS) ensure(WavUtil.pcmToWav(src.get(RATE), RATE), RATE);
+        if (ms <= LONG_MS) ensure(WavUtil.pcmToWav(Outside.before(src.get(RATE), RATE, Outside.wakeMs), RATE), RATE);
     }
 
     static String remoteName(byte[] wav) {
@@ -372,7 +478,7 @@ final class ExtPlayer {
 
     /** 换了通道地址：旧连接和旧缓存记录全部作废 */
     void reset() {
-        synchronized (linkLock) { dropLink(); swept = false; canSum = null; pull = 0; }
+        synchronized (linkLock) { dropLink(); swept = false; canSum = null; pull = 0; noHum = false; }
         synchronized (known) { known.clear(); }
         QnxClient.forgetWay();
     }
@@ -385,6 +491,7 @@ final class ExtPlayer {
                 if (link != null) link.run("true", 1500);
                 else link();
                 if (pull == 0) tryPull(link());
+                if (Outside.wakeMs > 0 && !noHum) humFile();
                 return true;
             } catch (IOException e) {
                 dropLink();

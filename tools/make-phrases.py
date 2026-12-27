@@ -1,4 +1,5 @@
 """合成行车语：男声女声各一套，存成 car/assets/say/{f,m}/<编号>.ogg 和 index.json。
+识别信号、试车时的提示音只有女声一套，存成 car/assets/say/cue/<编号>.ogg。
 
 用法: python tools/make-phrases.py <kokoro-multi-lang-v1_1 目录>
 语音模型是 Kokoro-82M-v1.1-zh（Apache 2.0），用 sherpa-onnx 跑；装依赖: pip install sherpa-onnx soundfile numpy
@@ -41,6 +42,17 @@ SAY = [
     ("low", "", "电量不多了，请记得充电。", ""),
     ("demo", "", "这是车外喇叭的声音，您听得清楚吗？", ""),
 ]
+# 提示音：编号, 说的话。识别信号时屏幕会黑、会被倒车影像盖住，只能靠听
+CUE = [
+    ("lock", "请锁车。"), ("unlock", "请解锁。"), ("lock2", "请再锁一次。"), ("unlock2", "请再解锁。"),
+    ("reverse", "请踩住刹车，挂倒车挡。"), ("park", "请挂回停车挡。"), ("reverse2", "请再挂一次倒车挡。"), ("park2", "请再挂回停车挡。"),
+    ("belt", "请系上安全带。"), ("unbelt", "请解开安全带。"), ("belt2", "请再系上安全带。"), ("unbelt2", "请再解开安全带。"),
+    ("done", "好了，可以看结果了。"),
+    ("trial", "试车开始。"), ("over", "试车结束。"),
+    ("t_lock", "听到，锁车。"), ("t_unlock", "听到，解锁。"), ("t_reverse", "听到，倒车挡。"), ("t_drive", "听到，前进挡。"), ("t_park", "听到，停车挡。"),
+    ("t_neutral", "听到，空挡。"), ("t_start", "听到，车通电。"), ("t_off", "听到，车断电。"), ("t_left", "听到，左转灯。"), ("t_right", "听到，右转灯。"),
+    ("t_hazard", "听到，双闪灯。"), ("t_door", "听到，车门打开。"), ("t_belt", "听到，没系安全带。"), ("t_charge", "听到，插上充电枪。"), ("t_low", "听到，电量低。"),
+]
 WHO = {"f": 3, "m": 59}         # 模型里的 zf_001、zm_010
 SPEED = 1.0                     # 再慢一点，「谢谢」的发音会糊
 
@@ -57,22 +69,27 @@ tts = sherpa_onnx.OfflineTts(sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.Offl
         lexicon=os.path.join(d, "lexicon-us-en.txt") + "," + os.path.join(d, "lexicon-zh.txt")),
     num_threads=4), max_num_sentences=1))
 
-for who, sid in WHO.items():
-    if "--only" in sys.argv and who != sys.argv[sys.argv.index("--only") + 1]:
-        continue
+
+def make(who, i, text, sid):
+    a = tts.generate(text, sid=sid, speed=SPEED)
+    x, r = np.array(a.samples, dtype=np.float32), a.sample_rate
+    loud = np.nonzero(np.abs(x) > 0.012)[0]
+    x = x[max(0, loud[0] - r // 20):loud[-1] + r // 8]
+    n = r // 200
+    x[:n] *= np.linspace(0, 1, n); x[-n:] *= np.linspace(1, 0, n)
     os.makedirs(os.path.join(root, who), exist_ok=True)
+    sf.write(os.path.join(root, who, i + ".ogg"), x * (0.9 / np.abs(x).max()), r, format="OGG", subtype="VORBIS")
+    print(who, i, "%.2f 秒" % (len(x) / r), flush=True)
+
+
+only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv else ""
+for who, sid in WHO.items():
     for i, name, text, group in SAY:
-        out = os.path.join(root, who, i + ".ogg")
-        if old.get(i) == text and os.path.exists(out):
-            continue
-        a = tts.generate(text, sid=sid, speed=SPEED)
-        x, r = np.array(a.samples, dtype=np.float32), a.sample_rate
-        loud = np.nonzero(np.abs(x) > 0.012)[0]
-        x = x[max(0, loud[0] - r // 20):loud[-1] + r // 8]
-        n = r // 200
-        x[:n] *= np.linspace(0, 1, n); x[-n:] *= np.linspace(1, 0, n)
-        sf.write(out, x * (0.9 / np.abs(x).max()), r, format="OGG", subtype="VORBIS")
-        print(who, i, "%.2f 秒" % (len(x) / r), flush=True)
+        if only in ("", who) and not (old.get(i) == text and os.path.exists(os.path.join(root, who, i + ".ogg"))):
+            make(who, i, text, sid)
+for i, text in CUE:             # 改了提示音的字，先把旧的 .ogg 删掉
+    if only in ("", "cue") and not os.path.exists(os.path.join(root, "cue", i + ".ogg")):
+        make("cue", i, text, WHO["f"])
 
 with open(index, "w", encoding="utf-8", newline="\n") as f:
     f.write("[\n" + ",\n".join("  " + json.dumps(dict(id=i, name=n, text=t, group=g), ensure_ascii=False) for i, n, t, g in SAY) + "\n]\n")

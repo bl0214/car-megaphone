@@ -62,8 +62,9 @@ final class Diag {
         s.append("播放参数 ").append(QnxClient.activeWaveArgs()).append("，高清方式 ").append(ExtPlayer.hdWay).append("，能自己取文件 ").append(ExtPlayer.get().canPull() ? "能" : "不能或没试过").append('\n');
         String d = ChannelConfig.shareDir();
         String[][] ask = {{"系统", "uname -a"}, {"播放程序", "ls -l /bin/wave"}, {"取文件程序", "which ftp"}, {"解码程序", "which awk stty dd cksum"}, {"声卡", "ls /dev/snd"},
-                {"混音组", "mix_ctl -a 0 groups 2>&1 | head -n 12"}, {"共享目录空间", "df -k " + d}, {"共享目录", "ls -l " + d + " | tail -n 25"}, {"正在放声音的程序", "pidin -F '%a %A' 2>&1 | grep -i wave | head -n 5"},
-                {"日志里和安全带、电量有关的", "slog2info 2>/dev/null | grep -iE 'belt|buckle|soc|battery' | tail -n 40"}, {"日志里和车门、锁车有关的", "slog2info 2>/dev/null | grep -iE 'door|[^cb]lock' | tail -n 25"}};
+                {"混音组", "mix_ctl -a 0 groups 2>&1 | awk 'NR<13'"}, {"共享目录空间", "df -k " + d}, {"共享目录", "ls -l " + d + " | tail -n 25"}, {"正在放声音的程序", "pidin -F '%a %A' 2>&1 | grep -i wave | tail -n 5"},
+                {"日志里最近的车辆信号", "slog2info 2>/dev/null | grep -E '\\]\\w+ value:|AVAS-OTHER|seatWarn=|lock cur=' | grep -v VehLgtAccel | tail -n 50"},
+                {"日志里和挡位、电量有关的", "slog2info 2>/dev/null | grep -iE 'gear|prnd|[^a-z]soc[^k]|battery' | grep -v AVAS-OTHER | tail -n 25"}, {"日志里和车外功放有关的", "slog2info 2>/dev/null | grep -iE 'AMPONOFF|A2B|amp_?(on|off|mute|power)' | tail -n 20"}};
         for (String[] a : ask) {
             String r;
             try { r = clean(ExtPlayer.get().ask(a[1], a[1].startsWith("slog2info") ? 9000 : 3000), a[1]); }      // 日志多的话要翻好几秒
@@ -73,11 +74,11 @@ final class Diag {
         }
 
         s.append("\n== 车辆信号\n");
-        s.append("挡位 ").append(VehicleMonitor.gearCanonical()).append("，车速 ").append(Math.round(VehicleMonitor.speedKmh())).append(" km/h\n");
+        s.append(Scenes.get(c).car().about());
         Map<String, String> p = new TreeMap<String, String>(VehicleMonitor.readAll());
         for (Map.Entry<String, String> e : p.entrySet()) s.append(e.getKey()).append(" = ").append(e.getValue()).append('\n');
-        if (p.isEmpty()) s.append("读不到标准车辆属性\n");
-        s.append("上次场景音：").append(Scenes.get(c).lastNote()).append('\n');
+        if (p.isEmpty()) s.append("标准车辆属性用不上\n");
+        s.append("上次场景音：").append(Scenes.get(c).lastNote()).append("\n最近认出的动作，新的在前：\n").append(Scenes.get(c).recent());
 
         s.append("\n== 常见的车辆属性，一项项问\n").append(VehicleMonitor.table());
 

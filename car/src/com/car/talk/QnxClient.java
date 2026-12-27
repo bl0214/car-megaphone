@@ -387,15 +387,12 @@ public class QnxClient {
 
     /** 持续读一条命令的输出，一行回调一次；keep 变成 false 时返回，之后这条连接只能关掉 */
     void tail(String cmd, LineSink sink, Keep keep) throws IOException {
+        if (!keep.on()) return;
         drainInput();
         sendLine(cmd);
         StringBuilder part = new StringBuilder();
         while (true) {
-            if (!keep.on()) {
-                /* Ctrl+C：让那条命令自己收场，别在车外留个没人听的进程 */
-                put(new byte[]{3});
-                return;
-            }
+            if (!keep.on()) { leave(); return; }
             sock.setSoTimeout(500);
             try { pump(); }
             catch (java.net.SocketTimeoutException e) { continue; }
@@ -409,11 +406,42 @@ public class QnxClient {
         }
     }
 
+    /**
+     * Ctrl+C 结束正在跑的命令，等它真的停了再走。急着断开的话它会留在车外，
+     * 一直往这个终端写字，下一个登录进来的就乱了（2026-12-27 实车日志里有）。
+     */
+    private void leave() {
+        try {
+            for (int i = 0; i < 4; i++) {
+                plain.reset();
+                put(new byte[]{3});
+                sleep(60);
+                sendLine("echo CT\"\"BYE_");
+                if (waitFor("CTBYE_", 700)) break;
+            }
+            sendLine("exit");
+            sleep(60);
+        } catch (IOException ignore) { }
+    }
+
     /** 后台启动一次播放并回报进程号；文件不存在时回报 CTMISS_ */
     public static String buildLaunch(String args, String file) {
         return "if [ -s " + file + " ]; then /bin/wave " + args + " " + file
                 + " > /dev/null 2>&1 & echo CT\"\"PID_\"\"$!\"\"_; else echo CT\"\"MISS_; fi";
     }
+
+    /**
+     * 同上，但前面还有一个在响（必须是同一条连接启动的，wait 才等得到）：先让它把喇叭空出来。
+     * @param finish true = 等它自己放完；false = 马上结束它
+     */
+    static String buildLaunchAfter(int before, boolean finish, String args, String file) {
+        if (before <= 0) return buildLaunch(args, file);
+        return "{ " + (finish ? "" : "kill " + before + ";") + "wait " + before + ";} 2>/dev/null;f=" + file
+                + ";if [ -s $f ]; then /bin/wave " + args + " $f > /dev/null 2>&1 & echo CT\"\"PID_\"\"$!\"\"_; else echo CT\"\"MISS_; fi";
+    }
+
+    /** 结束它，并等它真的退出、把喇叭空出来 */
+    static String buildStop(int pid) { return "{ kill " + pid + ";wait " + pid + ";} 2>/dev/null"; }
 
     /** 从 buildLaunch 的输出里取进程号；没有返回 -1 */
     public static int parsePid(String s) {

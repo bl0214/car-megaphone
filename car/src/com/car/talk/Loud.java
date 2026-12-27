@@ -219,14 +219,14 @@ final class Loud {
 
     // ---------------------------------------------------------------- 滤波器（二阶 Butterworth）
 
-    private static double biquad(double in, double[] c, double[] z) {
+    static double biquad(double in, double[] c, double[] z) {
         double o = c[0] * in + z[0];
         z[0] = c[1] * in - c[3] * o + z[1];
         z[1] = c[2] * in - c[4] * o;
         return o;
     }
 
-    private static double[] hp(double rate, double fc) {
+    static double[] hp(double rate, double fc) {
         double w = 2 * Math.PI * fc / rate, cs = Math.cos(w), al = Math.sin(w) / 1.41421356, a0 = 1 + al;
         return new double[]{(1 + cs) / 2 / a0, -(1 + cs) / a0, (1 + cs) / 2 / a0, -2 * cs / a0, (1 - al) / a0};
     }

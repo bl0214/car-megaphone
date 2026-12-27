@@ -188,6 +188,16 @@ public class StreamDsp {
 
     public double gate() { return gateGain; }
 
+    /** 前一级（LiveGain）已经减过回声、降过噪了，这里不再做 */
+    private boolean cleaned = false;
+    void setCleaned(boolean on) { cleaned = on; }
+
+    /** 前一级（LiveGain）的放大倍数变了 k 倍：门是按「这一场最响有多响」开关的，跟着改，不然接下来的话全被当成安静 */
+    void rescale(double k) {
+        peakEnv *= k;
+        prevFrameRms *= k;
+    }
+
     public String diag() { return "qf=" + quietFrames + " win=" + echoWin + " pe=" + (int) peakEnv; }
 
     /* ==================================================================
@@ -539,7 +549,7 @@ public class StreamDsp {
      */
     private double aecStep(int s, int w, double lo, double hi) {
         double hit = s;
-        if (AEC_ON && !continuous && ecDelay > 0 && w >= ecDelay) {
+        if (AEC_ON && !continuous && !cleaned && ecDelay > 0 && w >= ecDelay) {
             double ref = ecY[(w - ecDelay) & EC_MASK];
             double err = s - ecG * ref;
             double r2 = ref * ref;
@@ -564,17 +574,17 @@ public class StreamDsp {
         int n = pcm.length / 2;
         byte[] out = new byte[pcm.length];
         /* 每片开始时重新标定一次回声往返延迟（片内 960ms 延迟不会变） */
-        if (!continuous) tuneDelay();
+        if (!continuous && !cleaned) tuneDelay();
         /* 声学路径的相位是物理常数，一场会话里不会从反相翻到正相。
            实车 loop2 里 g 曾被多频点激发音的自相关旁瓣从 -0.10 一路带到
            +0.35（上限），抵消变成造声。限制单片变化幅度，让权重只能慢收敛。 */
         final double ecGLo = ecG - 0.06, ecGHi = ecG + 0.06;
         final int w0 = ecW;
-        ecLastActive = AEC_ON && ecDelay > 0 && w0 >= ecDelay;
+        ecLastActive = AEC_ON && !cleaned && ecDelay > 0 && w0 >= ecDelay;
 
         /* 可选前端增强：先 AEC 出干净的麦克风信号，再按开关做流式谱减 /
            虚拟低音。两开关都关时 pre==null，下面走原路径逐字节一致。 */
-        boolean useNr = NR_ON && n >= 256 && (n % 128 == 0);
+        boolean useNr = NR_ON && !cleaned && n >= 256 && (n % 128 == 0);
         boolean useVb = VB_ON;
         double[] pre = (useNr || useVb) ? new double[n] : null;
         if (pre != null) {
@@ -743,7 +753,7 @@ public class StreamDsp {
            片级一千万分之五的衰减比任何输入都慢，只用来防漂，不影响收敛。 */
         /* 每片一行（原来每 4 片一行）：真人会话只有十几片，实车要能直接看出
            g 有没有学起来、sup 有没有从 0dB 升上去，不必等凑够 4 片。 */
-        {
+        if (!cleaned) {
             com.car.talk.link.Log.w("CarTalkDsp", ecState()
                     + String.format(java.util.Locale.US, " sup=%.1fdB gate=%.2f pe=%d",
                             ecSuppress, gateGain, (int) peakEnv));

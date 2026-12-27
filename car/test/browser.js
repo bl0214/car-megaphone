@@ -4,7 +4,9 @@
  */
 const {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const [chrome, out, only] = process.argv.slice(2);
-const HTTP = 8100 + process.pid % 700, CDP = HTTP + 1000;
+/** 从 from 起找一个空着的端口：固定的号可能正被别的程序占着，那样页面怎么也打不开 */
+const free = from => new Promise(r => { const s = require('net').createServer(); s.once('error', () => r(free(from + 7))); s.listen(from, '127.0.0.1', () => s.close(() => r(from))); });
+let HTTP, CDP;
 const W = +process.env.W || 2736, HH = +process.env.H || 980;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let ws, id = 0, fails = 0;
@@ -16,6 +18,15 @@ async function js(code) {
   const r = await send('Runtime.evaluate', {expression: code, awaitPromise: true, returnByValue: true});
   if (r.exceptionDetails) throw new Error(code.slice(0, 80) + ' → ' + JSON.stringify(r.exceptionDetails.exception || r.exceptionDetails).slice(0, 400));
   return r.result.value;
+}
+/** 打开一个网址，等到页面真的装好、sel 出来了再往下走。电脑忙的时候，固定等一两秒不一定够 */
+async function go(url, sel) {
+  for (let i = 0; i < 150; i++) {
+    if (i % 50 === 0) { await js('window.__old=1').catch(() => 0); await send('Page.navigate', {url}); }
+    await sleep(100);
+    if (await js(`!window.__old&&document.readyState==='complete'&&!!document.querySelector(${JSON.stringify(sel)})`).catch(() => false)) return;
+  }
+  throw new Error('页面打不开 ' + url);
 }
 const touch = (type, x, y) => send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x, y}]});
 async function at(sel, n) {
@@ -29,7 +40,7 @@ async function shot(name) {
   fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(r.data, 'base64'));
 }
 function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
-const doing = d => `[data-do="${d}"]`;
+const doing = d => `[data-do="${d}"]`, text = sel => js(`(document.querySelector(${JSON.stringify(sel)})||{textContent:''}).textContent`);
 
 const STEPS = {
   async talk() {
@@ -332,12 +343,11 @@ const STEPS = {
     await tap(doing('learn:belt'));
     await shot('sheet-learn-belt');
     await tap(doing('learnOp:start'));
-    await sleep(1200);
-    await tap(doing('learnOp:finish'));
-    await sleep(100);
-    await tap(doing('learnUse:0'));
-    await sleep(100);
-    check(await js('__mock.scene.learned.belt') && !await js('__mock.scene.learned.lock'), '识别安全带信号');
+    await sleep(1300);
+    check(/第 [12] 步：(系上安全带|解开)/.test(await text('#sheet')) && !/完成|做完了/.test(await text('#sheet .foot')), '识别：跟着提示做，不用按「完成」');
+    await sleep(2900);
+    check(await js('__mock.scene.learned.belt') && !await js('__mock.scene.learned.lock') && /认出来了，已经用上/.test(await text('#sheet')), '识别安全带信号：两遍对得上就自己用上');
+    await tap('#sheet .foot .hi');
     await tap(doing('scene:low'));
     await shot('scene-low');
     await tap(doing('sceneAt:30'));
@@ -350,15 +360,151 @@ const STEPS = {
     await tap(doing('scene:lock'));
     await tap(doing('learn:lock'));
     await shot('sheet-learn');
+    await js('__mock.d.nolearn=true');
     await tap(doing('learnOp:start'));
     await sleep(1200);
     await shot('sheet-learn-run');
-    await tap(doing('learnOp:finish'));
-    await sleep(100);
-    await shot('sheet-learn-done');
+    await sleep(3000);
+    await shot('sheet-learn-maybe');
+    check(!await js('__mock.scene.learned.lock') && /有点像，选一个/.test(await text('#sheet')), '对不上的不自己用，列出来让人选');
     await tap(doing('learnUse:0'));
     await sleep(100);
-    check(await js('__mock.scene.learned.lock'), '识别锁车信号');
+    check(await js('__mock.scene.learned.lock') && !await js(`document.querySelector('#mask').className`), '选一个用上');
+    /* 倒车：以前没有识别的按钮 */
+    await js('__mock.d.nolearn=2');
+    await tap(doing('scene:reverse'));
+    check(await text('.detail .top .hi') === '识别倒挡信号' && /还不知道哪个是倒挡/.test(await text('.detail .top')), '倒车也有识别按钮，说清楚还没认出倒挡');
+    await tap(doing('learn:reverse'));
+    check(/踩住刹车，车后面别站人/.test(await text('#sheet')), '识别倒挡：先提醒踩住刹车');
+    await shot('sheet-learn-reverse');
+    await tap(doing('learnOp:start'));
+    await sleep(4100);
+    check(/这次没认出来/.test(await text('#sheet')) && await js(`!!document.querySelector('[data-do="learnOp:start"]')`), '没认出来，可以再来一次');
+    await js('__mock.d.nolearn=0');
+    await tap(doing('learnOp:start'));
+    await sleep(4100);
+    await shot('sheet-learn-done');
+    await js('goBack()');
+    await sleep(100);
+    check(await js('__mock.scene.learned.reverse') && /重新识别倒挡信号/.test(await text('.detail .top')), '识别倒挡信号');
+    /* 车辆信号、试车 */
+    await tap(doing('scene:'));
+    await shot('scene-car');
+    check(await text('.detail h1') === '车辆信号' && await js(`document.querySelectorAll('.now>div').length`) === 7 && await js(`document.querySelectorAll('.did').length`) === 4, '车辆信号：现在读到什么，最近认出了什么');
+    await tap(doing('trial:1'));
+    await sleep(200);
+    await shot('scene-trial');
+    check(await js('__mock.scene.trial.on') && /正在试车，还有 1[45]:/.test(await text('.list .item')) && /结束试车/.test(await text('.detail .top')), '开始试车，看得到还剩多久');
+    await tap(doing('mark:刚锁了车'));
+    check(await js('__mock.d.marks.join()') === '刚锁了车', '没念出来的，点一下记进日志');
+    await tap(doing('trial:0'));
+    await tap(doing('pastClear'));
+    await sleep(100);
+    check(!await js('__mock.scene.trial.on') && !await js(`document.querySelectorAll('.did').length`) && /还没有认出过/.test(await text('.detail .scroll')), '结束试车，清掉记录');
+  },
+  /* 最近说过的 10 句 */
+  async takes() {
+    const n = () => js(`document.querySelectorAll('.ten button').length`), cur = () => js(`[].indexOf.call(document.querySelectorAll('.ten button'),document.querySelector('.ten .cur'))`);
+    await tap('[data-tab=talk]');
+    await tap(doing('takes'));
+    await sleep(200);
+    await shot('takes');
+    check(await n() === 6 && await cur() === 0 && /小米 14/.test(await text('.ten')) && /车里/.test(await text('.ten')), '车里说的、手机说的都在，先选中最新的一句');
+    await tap(doing('take:t2'));
+    check(await cur() === 2, '点一句选中');
+    await tap(doing('listen:take:t2'));
+    check(await js('__mock.d.cabin') === 'take:t2' && !await js('__mock.d.now'), '先在车里听');
+    await tap(doing('takeOut'));
+    await sleep(300);
+    check(await js('__mock.d.now.id') === 'take:t2' && !!await js(`document.querySelector('.takes [data-do=stopSound]')`), '再播给车外，随时能停');
+    await tap(doing('stopSound'));
+    await js(`__mock.d.quick='say:thanks';refresh()`);
+    await tap(doing('takeSave'));
+    await sleep(300);
+    await shot('takes-saved');
+    check(await js('S.sounds.filter(function(x){return x.voice}).length') === 3 && /已经存在「声音 → 行车语 → 我的」/.test(await text('.takes')), '一点就存为预设');
+    await tap('.takes [data-do^="takeHome:"]');
+    await sleep(200);
+    check(await js('S.quick.length') === 2, '存好的能直接放到首页');
+    await tap(doing('takeDrop'));
+    await sleep(200);
+    check(await n() === 5, '不想留的删掉');
+    await js(`for(var i=0;i<8;i++)__mock.take(i%2?'':'小米 14');pullTakes()`);
+    await sleep(300);
+    await shot('takes-full');
+    check(await n() === 10 && await js(`(function(){var b=document.querySelector('#sheet .body');return b.scrollHeight<=b.clientHeight+1})()`), '最多 10 句，一屏放得下，不用滑');
+    await js(`__mock.api['takes/drop']({id:''});pullTakes()`);
+    await sleep(200);
+    check(/还没有/.test(await text('#sheet')), '一句都没有时，说明白怎么来的');
+    await js('goBack()');
+  },
+  /* 自己的背景 */
+  async back() {
+    const b = k => js('ED.b.' + k), pic = () => js(`document.body.classList.contains('pic')`), two = (type, p) => send('Input.dispatchTouchEvent', {type, touchPoints: p.map((q, i) => ({x: q[0], y: q[1], id: i + 1}))});
+    await tap('[data-tab=setup]');
+    await tap(doing('page:look'));
+    await shot('back-none');
+    await tap(doing('bgPick'));
+    await sleep(500);
+    await shot('back-pick');
+    check(await js(`document.querySelectorAll('.shots button').length`) === 4, 'U 盘和车机里的图片、视频列出来');
+    await tap('.shots button', 1);
+    await sleep(600);
+    await shot('back-edit');
+    check(Math.abs(await js(`(function(){var r=document.querySelector('#sheet .crop').getBoundingClientRect();return r.width/r.height})()`) - 2736 / 1080) < 0.01 && await b('z') === 1 && !await pic(), '取景框和屏幕一个比例，还没点「用这个」就不动现在的背景');
+    const [x, y] = await at('#sheet .crop');
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 6; i++) await touch('touchMove', x, y - i * 30);
+    await touch('touchEnd');
+    check(await b('cy') > 0.55 && await b('cx') === 0.5, '拖动换位置');
+    await touch('touchStart', x, y);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', x, y - i * 300);
+    await touch('touchEnd');
+    check(await js('backGap(ED.b)') === false && Math.abs(await js('(function(){var p=backPlace(ED.b);return p[1]+p[3]})()') - 1080) < 1, '拖到头就停，不露边');
+    await two('touchStart', [[x - 100, y], [x + 100, y]]);
+    for (let i = 1; i <= 5; i++) await two('touchMove', [[x - 100 - i * 20, y], [x + 100 + i * 20, y]]);
+    await two('touchEnd', []);
+    check(Math.abs(await b('z') - 2) < 0.08, '两根手指张开放大');
+    await tap(doing('bgFit:0'));
+    await sleep(100);
+    check(await js('backGap(ED.b)') && await js(`document.querySelectorAll('[data-do^="bgFill:"]').length`) === 3, '完整显示：露出边来，可以选怎么填');
+    await tap(doing('bgFill:color'));
+    await tap(doing('bgInk:#1E3A5F'));
+    await shot('back-color');
+    check(await js(`getComputedStyle(document.querySelector('#sheet .crop').children[1]).backgroundColor`) === 'rgb(30, 58, 95)', '纯色填边');
+    await tap(doing('bgFill:stretch'));
+    check(await js(`document.querySelector('#sheet .crop').children[2].style.width`) === '100%' && await js(`document.querySelector('#sheet .crop').children[2].style.height`) === '100%', '拉伸铺满');
+    await tap(doing('bgFill:soft'));
+    await shot('back-soft');
+    await tap(doing('bgFit:1'));
+    await tap('[data-lvl=bg_show]');
+    check(await b('show') === 5, '背景亮度');
+    await tap(doing('bgUse'));
+    await sleep(300);
+    check(await pic() && await js('S.bg.on') && await js('__mock.back().show') === 5 && await js('__mock.back().name') === '竖着拍的.jpg', '点「用这个」才换上');
+    await shot('back-setup');
+    await sleep(2500);
+    for (const t of ['talk', 'sound', 'scene']) { await tap(`[data-tab=${t}]`); await sleep(300); await shot('back-' + t); }
+    check(await js(`getComputedStyle(document.body).backgroundColor`) === 'rgba(0, 0, 0, 0)' && !/rgba/.test(await js(`getComputedStyle(document.querySelector('#sheet')).backgroundColor`)), '页面是透明的，弹层不透');
+    await tap('[data-tab=setup]');
+    await tap(doing('bgAgain'));
+    await sleep(200);
+    await tap('[data-lvl=bg_z]');
+    const z = await b('z');
+    check(z > 1.05 && /不改了/.test(await text('#sheet .foot')), '回来还能调，滑条改大小');
+    await tap(doing('bgUse'));
+    await sleep(200);
+    check(Math.abs(await js('__mock.back().z') - z) < 1e-6, '调完存上');
+    await js(`__mock.d.theme='light';refresh()`);
+    await sleep(2300);
+    await tap('[data-tab=talk]');
+    await sleep(200);
+    await shot('back-light');
+    await js(`__mock.d.theme='dark';refresh()`);
+    await tap('[data-tab=setup]');
+    await tap(doing('bgOff'));
+    await sleep(200);
+    check(!await pic() && /先取景再用上/.test(await text('.paper')), '不用背景，变回原样');
   },
   async setup() {
     await tap('[data-tab=setup]');
@@ -397,8 +543,20 @@ const STEPS = {
     await sleep(100);
     check(await js('__mock.d.set.hd') === 2, '听清了才打开高清');
     await js('__mock.d.set.hd=0;__mock.d.now=null');
-    for (const p of ['voice', 'phone', 'look', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
+    for (const p of ['voice', 'phone', 'look', 'gen', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
+    check(await js(`[].every.call(document.querySelectorAll('.gifts img'),function(i){return i.naturalWidth>200&&i.offsetWidth>300})&&document.querySelectorAll('.gifts img').length`) === 2 && /完全自愿/.test(await text('.gifts')) && /提意见/.test(await text('.gifts')) && !/不收费|没有打赏|没有捐赠/.test(await text('.detail')), '致谢：自愿的收款码、提意见的入口都在，看得清');
     await tap(doing('page:horn'));
+    await tap(doing('wake'));
+    await shot('sheet-wake');
+    await tap(doing('wakeMs:600'));
+    check(await js('__mock.d.wake.ms') === 600, '提前多久叫醒喇叭，可以自己选');
+    await tap(doing('wakeOp:start'));
+    await sleep(300);
+    check(/先安静几秒/.test(await text('#sheet')), '也可以让它自己量');
+    await sleep(2300);
+    await shot('sheet-wake-done');
+    check(await js('__mock.d.wake.ms') === 850 && /喇叭要 0.7 秒才醒/.test(await text('#sheet')) && !!await js(`document.querySelector('[data-do="wakeMs:850"].cur')`), '量完说清楚，自己设好');
+    await js('goBack()');
     await tap(doing('link'));
     await tap(doing('linkProbe'));
     await sleep(500);
@@ -415,12 +573,12 @@ const STEPS = {
     await sleep(100);
     check(await js('__mock.d.logs') === 1 && !await js(`document.querySelector('#mask').className`), '日志发到手机');
     await js(`__mock.d.phone.peer='';refresh()`);
-    await tap(doing('page:look'));
+    await tap(doing('page:gen'));
     await tap(doing('update'));
     await sleep(100);
     check(/正在问/.test(await js(`document.querySelector('#sheet').textContent`)), '点检查更新就去查');
     await sleep(1500);
-    check(/有新版 1.7.0/.test(await js(`document.querySelector('#sheet').textContent`)) && /忽略/.test(await js(`document.querySelector('.notes').textContent`)), '查到新版，写着改了什么');
+    check(/有新版 1.8.0/.test(await js(`document.querySelector('#sheet').textContent`)) && /忽略/.test(await js(`document.querySelector('.notes').textContent`)), '查到新版，写着改了什么');
     await shot('sheet-update');
     await js('goBack()');
     await sleep(100);
@@ -448,9 +606,9 @@ const STEPS = {
   /* 打开软件时有新版 */
   async up() {
     const base = 'http://127.0.0.1:' + HTTP + '/', sheet = () => js(`document.querySelector('#mask').className ? document.querySelector('#sheet').textContent : ''`);
-    const open = async (q, ms) => { await send('Page.navigate', {url: base + q}); await sleep(ms || 1900); };
+    const open = async (q, ms) => { await go(base + q, '[data-tab]'); await sleep(ms || 1700); };
     await open('?new=1');
-    check(/有新版 1.7.0/.test(await sheet()) && /现在是 1.6.0/.test(await sheet()), '一打开就问要不要更新');
+    check(/有新版 1.8.0/.test(await sheet()) && /现在是 1.7.0/.test(await sheet()), '一打开就问要不要更新');
     await shot('up-ask');
     const b = await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return [e.textContent,e.getBoundingClientRect().left,e.offsetWidth]})`);
     check(b.map(x => x[0]).join() === '更新,忽略,忽略此版本' && b[0][1] < b[1][1] && b[0][2] > b[2][2], '三个选择：更新在最左边，也最大');
@@ -467,7 +625,7 @@ const STEPS = {
     await sleep(300);
     check(!await sheet() && await js(`document.querySelectorAll('.new').length`) === 1, '这次不再弹，「设置」上留着标记');
     await tap('[data-tab=setup]');
-    await tap(doing('page:look'));
+    await tap(doing('page:gen'));
     await tap(doing('update'));
     check(!/忽略$/.test((await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return e.textContent}).join()`))), '自己点进来看的，不用再放「忽略」');
 
@@ -479,8 +637,8 @@ const STEPS = {
     await sleep(1500);
     check(!await sheet() && !await js(`document.querySelectorAll('.new').length`), '以后不弹，也没有标记');
     await tap('[data-tab=setup]');
-    await tap(doing('page:look'));
-    await shot('up-look-skip');
+    await tap(doing('page:gen'));
+    await shot('up-gen-skip');
     await tap(doing('update'));
     check(/不会再弹/.test(await sheet()) && await js(`!!document.querySelector('[data-do="up:go"]')`), '想更新时，设置里还能更新');
 
@@ -511,14 +669,12 @@ const STEPS = {
     await open('?new=fell');
     check(!await sheet(), '换过没起来的那一版，不再弹');
     await tap('[data-tab=setup]');
-    await tap(doing('page:look'));
+    await tap(doing('page:gen'));
     await tap(doing('update'));
     await shot('up-fell');
     check(/没起来/.test(await sheet()), '设置里说清楚，可以再试');
 
-    await open('?new=1&net=0', 300);
-    await js(`__mock.d.talk={on:true,kind:'latch',src:'page',at:Date.now()-5000};refresh()`);
-    await sleep(1500);
+    await open('?new=1&net=0&talking');
     check(!await sheet(), '正在喊话时不弹');
     await js(`__mock.d.talk.on=false;refresh()`);
     await sleep(500);
@@ -555,8 +711,8 @@ const STEPS = {
   /* 手机扫码打开的网页 */
   async phone() {
     await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 2, mobile: true});
-    await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/phone'});
-    await sleep(500);
+    await go('http://127.0.0.1:' + HTTP + '/phone', '#sounds li');
+    await sleep(300);
     check(await js(`!document.querySelector('#app').hidden && /1.6 MB/.test(document.querySelector('#appnote').textContent) && document.querySelector('#app a').getAttribute('href') === '/app.apk'`), '扫码打开就能装手机端');
     const pick = async (sel, names) => {
       const files = names.map(n => { const f = path.join(tmp, n); fs.writeFileSync(f, Buffer.alloc(300000)); return f; });
@@ -577,8 +733,8 @@ const STEPS = {
     await sleep(200);
     check(await js(`document.querySelectorAll('#sounds li').length`) === 3, '删除');
     await shot('phone');
-    await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/phone?nomusic'});
-    await sleep(500);
+    await go('http://127.0.0.1:' + HTTP + '/phone?nomusic', '#sounds li');
+    await sleep(300);
     check(await js(`document.querySelector('#song').hidden && !document.querySelector('#song').offsetHeight && !!document.querySelector('#sounds li')`), '放歌和唱歌关着时，不放传歌的地方');
     await shot('phone-nomusic');
     fs.rmSync(tmp, {recursive: true});
@@ -588,8 +744,11 @@ const STEPS = {
     const seen = {};
     await js('__mock.d.set.music_on=true;refresh()');
     await sleep(200);
-    for (const t of ['talk', 'sound', 'sfx', 'song', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'look', 'about']) {
-      if (t === 'sfx') await tap(doing('kind:sfx'));
+    /* 带冒号的是弹层：开在哪一页、怎么打开 */
+    const SHEET = {'talk:takes': 'Do.takes()', 'scene:car': `Do.scene('')`, 'scene:learn': `Do.learn('reverse')`, 'setup:wake': 'Do.wake()', 'setup:pick': 'Do.bgPick()', 'setup:edit': `Do.bgTake('/storage/U/1/竖着拍的.jpg');setTimeout(function(){Do.bgFit('0');Do.bgFill('color')},350)`};
+    for (const t of ['talk', 'sound', 'sfx', 'song', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'look', 'gen', 'about'].concat(Object.keys(SHEET))) {
+      if (SHEET[t]) { await js('goBack()'); await tap(`[data-tab=${t.split(':')[0]}]`); await sleep(250); if (t === 'setup:edit') { await js('Do.bgPick()'); await sleep(400); } await js(SHEET[t] + ';1'); await sleep(500); }
+      else if (t === 'sfx') await tap(doing('kind:sfx'));
       else if (await js(`!!document.querySelector('[data-tab=${t}]')`)) await tap(`[data-tab=${t}]`);
       else await tap(doing('page:' + t));
       await sleep(250);
@@ -607,6 +766,7 @@ const STEPS = {
 
 (async () => {
   fs.mkdirSync(out, {recursive: true});
+  HTTP = await free(8100 + process.pid % 700); CDP = await free(9100 + process.pid % 700);
   const srv = spawn(process.execPath, [path.join(__dirname, 'preview_server.js'), HTTP], {stdio: 'ignore'});
   const prof = fs.mkdtempSync(path.join(os.tmpdir(), 'ct-chrome-'));
   const cr = spawn(chrome, ['--headless', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--remote-debugging-port=' + CDP, '--user-data-dir=' + prof, '--window-size=' + W + ',' + HH, 'about:blank'], {stdio: 'ignore'});
@@ -629,8 +789,8 @@ const STEPS = {
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', {width: W, height: HH, deviceScaleFactor: 1, mobile: false});
     await send('Emulation.setTouchEmulationEnabled', {enabled: true});
-    await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/' + (process.env.Q || '')});
-    await sleep(1500);
+    await go('http://127.0.0.1:' + HTTP + '/' + (process.env.Q || ''), '[data-tab]');
+    await sleep(1200);
     await js('document.fonts.ready.then(function(){return 1})');
     for (const k of only ? only.split(',') : Object.keys(STEPS)) {
       console.log('== ' + k);

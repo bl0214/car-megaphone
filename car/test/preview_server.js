@@ -4,7 +4,7 @@
  */
 const http = require('http'), fs = require('fs'), path = require('path');
 const UI = path.join(__dirname, '..', 'assets', 'ui'), port = +process.argv[2] || 8099;
-const MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2'};
+const MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2', '.png': 'image/png'};
 /* 手机传音频那一页（/phone）用的假车机，接口和 UploadServer.java 一致 */
 const box = {sounds: [{id: 'a1', name: '叮咚礼貌提醒', sec: 1.4}, {id: 'a2', name: '谢谢礼让', sec: 2.1}], songs: [{name: '晴朗的一天.mp3', mb: 9.6}], music: true, app: 1700000};
 function phone(f, q, r) {

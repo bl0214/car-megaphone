@@ -194,7 +194,7 @@ final class AudioDecoder {
 
     // ---------------------------------------------------------------- 小工具
 
-    /** 裁掉开头结尾的安静部分，留一点余量。多安静算安静看这段有多响，轻声说的话不会被裁掉 */
+    /** 裁掉开头结尾的安静部分，留一点余量。只给合成的语音用，麦克风录的用 {@link com.car.talk.link.Trim} */
     static byte[] trimSilence(byte[] pcm, int rate) {
         int n = pcm.length / 2, a = 0, b = n - 1, peak = 0;
         for (int i = 0; i < n; i++) peak = Math.max(peak, Math.abs((short) i16(pcm, i * 2)));

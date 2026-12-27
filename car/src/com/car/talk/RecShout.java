@@ -8,6 +8,7 @@ import android.media.AudioRecord;
 import android.media.MediaRecorder;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Trim;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,7 +24,7 @@ import java.io.ByteArrayOutputStream;
 final class RecShout {
     private static final String TAG = "RecShout";
     private static final int REC_RATE = TalkHost.PAGE_RATE;
-    static final int MAX_MS = 60000;
+    static final int MAX_MS = Spoken.MOST_MS;
     static final int IDLE = 0, RECORDING = 1, READY = 2;
 
     private static volatile RecShout I;
@@ -48,6 +49,7 @@ final class RecShout {
     private volatile int takeId = 0;
     private volatile Thread recThread;
     private volatile boolean recording;
+    boolean recording() { return recording; }
     private volatile boolean previewing;
     private volatile long previewAt;
     private volatile int previewSeq = 0;
@@ -131,12 +133,13 @@ final class RecShout {
         voice = c;
         takeId++;
         state = READY;
+        Takes.get(app).add(c, "");
     }
 
     /** 整理刚录下来的一段：去底噪、掐头去尾。太短或者没有声音返回 null */
     static Clip tidy(byte[] raw16k) {
         if (raw16k.length < REC_RATE * 2 * 4 / 10) return null;
-        byte[] p = AudioDecoder.trimSilence(WavUtil.clean(raw16k, REC_RATE), REC_RATE);
+        byte[] p = Trim.orAll(WavUtil.clean(raw16k, REC_RATE), REC_RATE);
         return p.length < REC_RATE / 4 ? null : new Clip(p, REC_RATE, true);
     }
 

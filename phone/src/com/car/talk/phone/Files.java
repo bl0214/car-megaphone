@@ -53,6 +53,8 @@ final class Files {
         volatile boolean quit;
         /** 新版传过去了，但车机自己换不了，要人在车机上点安装 */
         boolean tap;
+        /** 跟文件一起带过去的话：背景怎么取景 */
+        JSONObject more;
     }
 
     private final Context app;
@@ -102,6 +104,23 @@ final class Files {
     synchronized void send(String kind) {
         for (Job j : picked) { j.kind = kind; jobs.add(j); }
         picked.clear();
+        run();
+    }
+
+    /** 刚挑好的第一个，留在手机上自己用。没有返回空 */
+    synchronized Job first() { return picked.isEmpty() ? null : picked.get(0); }
+
+    /** 收拾好、取好景的背景传给车机 */
+    synchronized void back(File f, String name, JSONObject geo) {
+        Job j = new Job();
+        j.id = ++no;
+        j.up = true;
+        j.kind = "bg";
+        j.name = name.replaceFirst("\\.[^.]*$", "") + f.getName().substring(f.getName().lastIndexOf('.'));
+        j.uri = Uri.fromFile(f);
+        j.size = f.length();
+        j.more = geo;
+        jobs.add(j);
         run();
     }
 
@@ -229,14 +248,14 @@ final class Files {
     private void put(Wire w, Job j) throws IOException, JSONException {
         File copy = null;
         try (InputStream in = open(j)) {
-            if (j.size > 0) { j.tap = push(w, j.kind, j.name, in, j.size, j).optBoolean("tap", true); return; }
+            if (j.size > 0) { j.tap = push(w, j.kind, j.name, in, j.size, j, j.more).optBoolean("tap", true); return; }
             copy = new File(app.getCacheDir(), "send-" + j.id + ".tmp");        // 有的来源不说多大，先存一份量一量
             try (OutputStream o = new FileOutputStream(copy)) { byte[] b = new byte[PIECE]; for (int k; !j.quit && (k = in.read(b)) > 0; ) o.write(b, 0, k); }
             catch (IOException e) { throw new Said("读不出这个文件，也可能是手机存储满了"); }
             if (j.quit) throw new Said("已取消");
             j.size = copy.length();
             if (j.size == 0) throw new Said("这是个空文件");
-            try (InputStream c = new FileInputStream(copy)) { push(w, j.kind, j.name, c, j.size, j); }
+            try (InputStream c = new FileInputStream(copy)) { push(w, j.kind, j.name, c, j.size, j, j.more); }
         } finally { if (copy != null) copy.delete(); }
     }
 
@@ -250,8 +269,8 @@ final class Files {
         } catch (IOException | RuntimeException e) { Log.w(TAG, "打不开「" + j.name + "」: " + e); throw new Said("手机读不到这个文件，重新选一次"); }
     }
 
-    private JSONObject push(Wire w, String kind, String name, InputStream in, long size, Job j) throws IOException, JSONException {
-        w.send(Wire.JSON, new JSONObject().put("op", "put").put("kind", kind).put("name", name).put("size", size).toString());
+    private JSONObject push(Wire w, String kind, String name, InputStream in, long size, Job j, JSONObject more) throws IOException, JSONException {
+        w.send(Wire.JSON, (more == null ? new JSONObject() : new JSONObject(more.toString())).put("op", "put").put("kind", kind).put("name", name).put("size", size).toString());
         reply(w);
         byte[] b = new byte[PIECE];
         long told = 0;
@@ -371,15 +390,37 @@ final class Files {
         finally { if (w != null) w.close(); }
     }
 
-    /** 一小段声音，马上传过去：kind = play 直接播 / voice 存进行车语 */
-    JSONObject blob(String kind, String name, byte[] wav) {
+    /** 一小段声音，马上传过去：kind = play 直接播 / voice 存进行车语。rec = 是人说的，不是打字念出来的 */
+    JSONObject blob(String kind, String name, byte[] wav, boolean rec) {
         Wire w = null;
         try {
             w = link.second("file");
             w.timeout(30000);
-            return push(w, kind, name, new java.io.ByteArrayInputStream(wav), wav.length, null);
+            return push(w, kind, name, new java.io.ByteArrayInputStream(wav), wav.length, null, new JSONObject().put("rec", rec));
         } catch (Exception e) { return CarLink.err(e instanceof Said ? e.getMessage() : "没传过去，看看还连着车机没有"); }
         finally { if (w != null) w.close(); }
+    }
+
+    /** 收款码存进相册：自己的屏幕自己扫不了，要到微信里从相册选 */
+    void album(InputStream png, String name) throws IOException {
+        ContentResolver cr = app.getContentResolver();
+        byte[] b = new byte[PIECE];
+        if (Build.VERSION.SDK_INT < 29) {
+            File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), f = new File(dir, name);
+            dir.mkdirs();
+            try (OutputStream o = new FileOutputStream(f)) { for (int n; (n = png.read(b)) > 0; ) o.write(b, 0, n); }
+            android.media.MediaScannerConnection.scanFile(app, new String[]{f.getPath()}, null, null);
+            return;
+        }
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+        v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/车外喊话");
+        Uri u = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
+        try (OutputStream o = u == null ? null : cr.openOutputStream(u)) {
+            if (o == null) throw new IOException("手机不让存图片");
+            for (int n; (n = png.read(b)) > 0; ) o.write(b, 0, n);
+        }
     }
 
     /** 存进手机的「下载」 */

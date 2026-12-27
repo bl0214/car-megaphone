@@ -4,17 +4,17 @@
  */
 (function () {
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
-  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.6.0',
+  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.7.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.6.0', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.7.0', dark: q.get('theme') !== 'light'};
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
    * 地址里 ?new=1 一打开就有新版要问，?new=car 只有车机旧；?new=fell 换过、没起来；?sys=1 得走系统安装器；?oldcar=1.4.0 车机是哪一版；?net=0 上不了网
    */
-  var NEXT = '1.7.0', ask = q.get('new');
+  var NEXT = '1.8.0', ask = q.get('new');
   function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false}; }
-  d.up = {phone: app(ask === 'car' ? NEXT : '1.6.0'), car: app(q.get('first') ? '' : d.version)};
+  d.up = {phone: app(ask === 'car' ? NEXT : '1.7.0'), car: app(q.get('first') ? '' : d.version)};
   d.app = d.up.phone.now;
   function found() {
     [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 打开软件时会告诉你有新版，点一下就更新\n- 更新不用再走安装画面\n- 新版起不来会自己退回来\n- 不想要的版本可以忽略'; u.size = x[1]; });
@@ -55,17 +55,36 @@
     d.busy = true;
     setTimeout(function () { d.busy = false; car.d.now = null; me(); }, ms + 300);
   }
+  /* 背景：和车机的假接口用同一批画。?bg=1..4 一开始就有 */
+  var SCREEN = [1080, 2340], NOBACK = {on: false, frame: SCREEN}, seqB = 0, fresh = {}, last = null, back = q.get('bg') ? Object.assign(car.backOf(+q.get('bg') - 1), {frame: SCREEN}) : NOBACK;
+  function under() {
+    if (!window.document) return;
+    var el = document.getElementById('under');
+    if (!el) { el = document.createElement('div'); el.id = 'under'; el.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;border-radius:0;z-index:-1'; document.body.appendChild(el); }
+    el.className = back.on ? 'crop' : '';
+    el.innerHTML = back.on ? backHtml(Object.assign({}, back, {frame: [innerWidth, innerHeight]}), d.dark, '') : '';
+  }
+  if (window.document) setTimeout(under, 50);
+  if (!q.get('carbg')) car.api['bg/clear']();
+  function brief() { return {on: back.on, seq: seqB, frame: SCREEN}; }
+
   function busyNow() { d.song = car.d.music.playing; if (!d.busy) return; }
 
   var api = {
-    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always ? now() - t0 : 0}, d); },
+    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always ? now() - t0 : 0, bg: brief()}, d); },
     'me/find': function () { d.phase = 'find'; d.why = ''; setTimeout(function () { d.phase = 'pick'; d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}]; me(); }, 700); },
     'me/join': function (b) { if (!/^\d+(\.\d+){3}/.test(b.host)) return {ok: false, error: '地址要像 192.168.43.1 这样'}; d.phase = 'pair'; setTimeout(function () { d.phase = 'on'; me(); }, 1500); },
     'me/cancel': function () { d.phase = 'none'; me(); }, 'me/leave': function () { d.phase = 'off'; d.always = false; }, 'me/forget': function (b) { d.cars = d.cars.filter(function (c) { return c.id !== b.id; }); },
     'me/hold': function (b) { if (b.on) { hold = true; gone = false; t0 = now(); } else { hold = false; if (d.defer && !b.drop) take(); d.air = false; } sent.push(b); setTimeout(me, 20); },
     'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
     'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { }, 'me/bar': function (b) { d.bar = b; },
-    'me/pick': function (b) { setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
+    'me/bg': function () { return {bg: back}; },
+    'me/bg/take': function (b) { last = car.shelf.map(function (x) { return x[0]; }).indexOf((window.__pickNext || [{}])[0].name); if (last < 0) return {ok: false, error: '这张图打不开，换一张 JPG 或 PNG'}; fresh[b.to] = car.backOf(last); if (b.to !== 'car') fresh.me.frame = SCREEN; else fresh.car.frame = SCREEN; return {bg: fresh[b.to]}; },
+    'me/bg/set': function (b) { back = Object.assign({}, b.fresh ? fresh.me : back, b); delete back.fresh; seqB++; under(); return {bg: back}; },
+    'me/bg/clear': function () { back = NOBACK; seqB++; under(); return {bg: back}; },
+    'me/bg/send': function (b) { window.__phone.gave = b; run({id: ++no, up: true, kind: 'bg', name: b.name, size: 2400000, done: 0, state: 'run', why: '', tap: true, open: false}, function () { car.api['bg/pick']({path: '/storage/U/' + last + '/' + b.name}); car.api['bg/set'](Object.assign({}, b)); }); },
+    'me/thanks': function () { window.__phone.thanks = true; }, 'me/issues': function () { window.__phone.issues = true; },
+    'me/pick': function (b) { window.__phone.asked = b.type; setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
     'me/send': function (b) { run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', tap: true, open: false}); },
     'me/get': function (b) { run({id: ++no, up: false, kind: b.kind, name: b.name, size: 482133, done: 0, state: 'run', why: '', tap: true, open: true}); },
     'me/up': function (b) {
@@ -103,9 +122,9 @@
     'me/ls': function () { return {list: files, free: 25125558681}; },
     'me/rm': function (b) { files = files.filter(function (f) { return f.name !== b.name; }); }
   };
-  function run(j) {
+  function run(j, then) {
     d.jobs.push(j);
-    var t = setInterval(function () { j.done = Math.min(j.size, j.done + j.size / 12); if (j.done >= j.size) { j.state = 'ok'; clearInterval(t); } me(); }, 120);
+    var t = setInterval(function () { j.done = Math.min(j.size, j.done + j.size / 12); if (j.done >= j.size) { j.state = 'ok'; clearInterval(t); if (then) then(); } me(); }, 120);
   }
   window.__phone = {d: d, api: api, sent: sent, cut: function () { gone = true; }};
   window.PhoneHost = {
@@ -113,8 +132,15 @@
       var r = JSON.parse(s), f = r.path.indexOf('car/') ? api[r.path] : car.api[r.path.slice(4)];
       if (!f) throw new Error('没有这个接口 ' + r.path);
       var out = Object.assign({ok: true}, f(r.body) || {});
-      if (r.path === 'car/state' && d.version[2] < 6) delete out.music;      // 老的车机端没有这个开关，歌一直能放
-      if (r.path.indexOf('car/') && !/me\/(ls|rm|tts|rec)/.test(r.path)) return JSON.stringify({sync: true, data: out});
+      /* 老的车机端：1.6 以前没有放歌的开关，歌一直能放；1.7 以前没有最近说过的、换背景、车辆信号 */
+      if (r.path === 'car/state' && d.version[2] < 6) delete out.music;
+      if (r.path === 'car/state' && d.version[2] < 7) { delete out.takes; delete out.bg; }
+      if (/^car\/scene/.test(r.path) && d.version[2] < 7 && out.scene) {
+        out.scene = JSON.parse(JSON.stringify(out.scene));
+        ['now', 'past', 'trial', 'learn', 'learned'].forEach(function (k) { delete out.scene[k]; });
+        out.scene.list.forEach(function (x) { delete x.teach; });
+      }
+      if (r.path.indexOf('car/') && !/me\/(ls|rm|tts|rec|bg\/.*|thanks)$/.test(r.path)) return JSON.stringify({sync: true, data: out});
       setTimeout(function () { window.__res(r.id, JSON.parse(JSON.stringify(out))); if (/play|stop|toggle/.test(r.path)) setTimeout(me, 60); }, 15);
       return JSON.stringify({sync: false});
     },

@@ -59,16 +59,22 @@ ftp() {
   [ "$1" = -o ] && "$FAKE_PY" -I "$FAKE_FTP" "$2" "$3"
 }
 hang() { echo "$*" >> "$FAKE_SHARE/.stalls"; sleep 25; }
+slogpick() { if [ -n "$1" ]; then grep --line-buffered -E " (${1//,/|})[.][0-9]+[^ ]* "; else cat; fi; }
 slog2info() {
   echo "slog2info $*" >> "$FAKE_SHARE/slog_calls.txt"; : >> "$FAKE_SHARE/slog.txt"
+  local s="" t; case "$*" in *"-b "*) s="$*"; s=${s##*-b }; s=${s%% *};; esac
   case "$*" in
     *-W*) ;;
-    *) cat "$FAKE_SHARE/slog.txt"; return;;          # 不带 -W 的把现有的放完就退出
+    *) slogpick "$s" < "$FAKE_SHARE/slog.txt"; return;;          # 不带 -W 的把现有的放完就退出
   esac
-  case "$*" in
-    *"-b "*) s="$*"; s=${s##*-b }; tail -n 0 -s 0.1 -f --pid=$$ "$FAKE_SHARE/slog.txt" | grep --line-buffered -E " (${s//,/|})[.][0-9]+ ";;
-    *) tail -n 0 -s 0.1 -f --pid=$$ "$FAKE_SHARE/slog.txt";;
-  esac
+  # 一直听着，直到这条连接上来了 Ctrl+C。slog_live.txt 里一个 + 是开始、一个 - 是真的停了
+  rm -f "$FAKE_SHARE/.int_$FAKE_ID"; echo + >> "$FAKE_SHARE/slog_live.txt"
+  tail -n 0 -s 0.1 -f --pid=$$ "$FAKE_SHARE/slog.txt" > >(slogpick "$s") & t=$!
+  while kill -0 $t 2>/dev/null; do
+    [ -e "$FAKE_SHARE/.int_$FAKE_ID" ] && kill $t
+    sleep 0.1
+  done 2>/dev/null
+  echo - >> "$FAKE_SHARE/slog_live.txt"
 }
 mkdir -p "$FAKE_SHARE/.run"
 pidin() { for f in "$FAKE_SHARE"/.run/*; do p=${f##*/}; kill -0 "$p" 2>/dev/null && echo "   $p $(cat "$f")"; done; }
@@ -109,7 +115,7 @@ def serve(c, peer):
         env = dict(os.environ, FAKE_SHARE=posix(SHARE), FAKE_SHARE_WIN=SHARE, FAKE_PY=posix(sys.executable),
                    FAKE_WAVE=os.path.join(HERE, "wave_stub.py"), FAKE_NO_N="1" if a.no_n else "", FAKE_FULL="1" if a.full else "",
                    FAKE_NO_CKSUM="1" if a.no_cksum else "", FAKE_NO_FTP="1" if a.no_ftp else "",
-                   FAKE_FTP=os.path.join(HERE, "ftp_stub.py"), FAKE_FTP_HANG=str(a.ftp_hang),
+                   FAKE_FTP=os.path.join(HERE, "ftp_stub.py"), FAKE_FTP_HANG=str(a.ftp_hang), FAKE_ID=str(peer[1]),
                    MSYS2_ARG_CONV_EXCL="*", MSYS_NO_PATHCONV="1")
         p = subprocess.Popen([a.bash, "--noprofile", "--norc", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env, bufsize=0)
@@ -181,9 +187,10 @@ def serve(c, peer):
                 break
             # 去掉客户端回应的 telnet 协商
             buf += re.sub(rb"\xff[\xfb-\xfe].", b"", d, flags=re.S)
-            if buf == b"\x03":
-                print("ctrl-c", peer, flush=True)
-                break
+            if b"\x03" in buf:
+                # 终端收到 Ctrl+C：前面排着没读的字作废，正在跑的命令收到中断
+                buf = buf[buf.rindex(b"\x03") + 1:]
+                open(os.path.join(SHARE, ".int_%d" % peer[1]), "w").close()
     except (OSError, ValueError) as e:
         print("conn end", peer, e, flush=True)
     finally:

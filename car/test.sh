@@ -21,7 +21,7 @@ channel() {   # 第几份 一共几份
   local port=2331 i=0 x a f pids=() names=() again=()
   for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
-           "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2"; do
+           "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2" wake "wake|--no-ftp" log; do
     [ $((i++ % $2)) = $(($1 - 1)) ] || continue
     while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n || true; done
     a=""; [[ $x == *"|"* ]] && a="${x#*|}"
@@ -43,7 +43,7 @@ channel() {   # 第几份 一共几份
 ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T}"
-  for g in talk,rec sound,song scene,setup up light size phone; do
+  for g in talk,rec sound,song scene setup takes,back up light size phone; do
     twice "车机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
   done
 }

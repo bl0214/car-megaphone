@@ -12,11 +12,14 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceResponse;
 import android.widget.Toast;
 
 import com.car.talk.link.Again;
 import com.car.talk.link.AppVersion;
+import com.car.talk.link.Backdrop;
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 import com.car.talk.link.Update;
 
 import org.json.JSONArray;
@@ -66,6 +69,8 @@ public class TalkHost {
     private final RecShout rec;
     private final MusicEngine music;
     private final Update update;
+    /** 界面的背景 */
+    final Backdrop back;
     private volatile BoardActivity ui;
     private volatile String mode = QNX;
 
@@ -106,6 +111,10 @@ public class TalkHost {
             }
         });
         update.clean();
+        back = new Backdrop(app, "bg", false, new Backdrop.Ear() {
+            @Override public void changed() { BoardActivity a = ui; if (a != null) a.applyTheme(); repaint(); }
+            @Override public boolean busy() { return BallTalk.CURRENT != null || rec.recording(); }
+        });
         StreamDsp.PRIOR_DELAY = sp.getInt("aec_delay", 0);
         ExtPlayer.route = new ExtPlayer.Route() {
             @Override public boolean play(final ExtPlayer.Job j, ExtPlayer.Pcm src) {
@@ -367,8 +376,12 @@ public class TalkHost {
 
     // ---------------------------------------------------------------- 行车语、音效
 
-    /** 一段声音从哪里来。ref: say:行车语 / lib:音效库编号 / chime:自带提示音 / default:场景的默认音 */
+    /** 一段声音从哪里来。ref: say:行车语 / lib:音效库编号 / take:最近说过的 / chime:自带提示音 / default:场景的默认音 */
     Clip clipOf(String ref) {
+        if (ref.startsWith("take:")) {
+            Clip c = Takes.get(app).clip(ref.substring(5));
+            return c == null ? null : RecShout.shaped(c);
+        }
         if (ref.startsWith("say:")) return Phrases.clip(app, ref.substring(4));
         if (ref.startsWith("lib:")) return lib.clip(lib.byId(ref.substring(4)));
         if (ref.startsWith("chime:")) return Scenes.get(app).chime(ref.substring(6));
@@ -378,6 +391,7 @@ public class TalkHost {
 
     /** 声音已经不在了返回空 */
     String nameOf(String ref) {
+        if (ref.startsWith("take:")) return "你说的话";
         if (ref.startsWith("say:")) {
             JSONObject o = Phrases.byId(app, ref.substring(4));
             return o == null ? "" : o.optString("name");
@@ -517,7 +531,7 @@ public class TalkHost {
         int sig = (BallTalk.isLive() ? 1 : 0) | (t != null && t.isStarted() ? 2 : 0) | rec.state() << 2
                 | (j == null ? 0 : j.sounding ? 32 : 16) | (music.playing() ? 64 : 0)
                 | (cabinKey.length() > 0 ? 128 : 0) | (rec.previewing() ? 256 : 0) | (Scenes.get(app).speaking().length() > 0 ? 512 : 0);
-        return sig + "." + (j == null ? 0 : System.identityHashCode(j)) + "." + PhoneLink.get(app).sig();
+        return sig + "." + (j == null ? 0 : System.identityHashCode(j)) + "." + PhoneLink.get(app).sig() + "." + Takes.get(app).seq();
     }
 
     /** 手机调的接口：和页面用的是同一套，慢的也在这个线程里做完再返回 */
@@ -542,9 +556,9 @@ public class TalkHost {
     }
 
     /** 定时来拉的不记，别的都记一笔，排查时好对时间。内容只记下面这几样：打的字、密码、文件路径都不写进去 */
-    private static final java.util.List<String> POLL = java.util.Arrays.asList("/api/state", "/api/setup", "/api/scene", "/api/music", "/api/say", "/api/files", "/api/log"),
+    private static final java.util.List<String> POLL = java.util.Arrays.asList("/api/state", "/api/setup", "/api/scene", "/api/music", "/api/say", "/api/files", "/api/log", "/api/takes", "/api/bg"),
             TELL = java.util.Arrays.asList("/api/settings", "/api/volume", "/api/play", "/api/stop", "/api/shout_mode", "/api/fx", "/api/hd", "/api/talk/start", "/api/talk/stop",
-                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/music/level", "/api/music/align", "/api/update");
+                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/scene/trial", "/api/music/level", "/api/music/align", "/api/update", "/api/wake");
 
     private void trace(String path, JSONObject b) {
         if (POLL.contains(path) || "/api/update".equals(path) && (b.length() == 0 || b.optString("op").equals("shown"))) return;
@@ -592,6 +606,17 @@ public class TalkHost {
                 if (v == null) return sync(errObj("还没有录音"));
                 return sync(added(lib.add(nameOr(b, "录音"), v)));
             }
+
+            /* ---- 最近说过的 10 句 ---- */
+            case "/api/takes": return sync(ok().put("list", Takes.get(app).json()));
+            case "/api/takes/save": {
+                Clip v = Takes.get(app).clip(b.optString("id"));
+                if (v == null) return sync(errObj("这一句已经不在了"));
+                SoundLib.Sound s = lib.add(nameOr(b, "录音"), v);
+                Takes.get(app).saved(b.optString("id"), s.name);
+                return sync(added(s));
+            }
+            case "/api/takes/drop": Takes.get(app).drop(b.optString("id")); return sync(ok());
 
             /* ---- 行车语、音效 ---- */
             case "/api/say": return sync(ok().put("list", Phrases.list(app)).put("who", Phrases.who));
@@ -662,6 +687,7 @@ public class TalkHost {
                 return sync(sceneJson());
             case "/api/scene/test": Scenes.get(app).test(b.optString("key")); return sync(ok());
             case "/api/scene/learn": Scenes.get(app).learn(b); return sync(sceneJson());
+            case "/api/scene/trial": Scenes.get(app).trial(b); return sync(sceneJson());
 
             /* ---- 设置 ---- */
             case "/api/settings": return sync(settings(b));
@@ -681,6 +707,7 @@ public class TalkHost {
             case "/api/channel/test":
                 return sync(playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.test()));
             case "/api/hd": return sync(hd(b));
+            case "/api/wake": return sync(wake(b));
             case "/api/diag": return async(new Task() { @Override public JSONObject run() throws Exception { return Diag.run(app); } }, id);
             case "/api/ball_pic": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
@@ -689,6 +716,17 @@ public class TalkHost {
                     return ok();
                 }
             }, id);
+            case "/api/bg": return sync(ok().put("bg", back.json()));
+            case "/api/bg/list": return async(new Task() { @Override public JSONObject run() throws Exception { return backs(); } }, id);
+            case "/api/bg/pick": return async(new Task() {
+                @Override public JSONObject run() throws Exception {
+                    File f = new File(b.optString("path"));
+                    if (!f.isFile()) return errObj("文件不见了，U 盘是不是拔了");
+                    return ok().put("bg", back.take(Uri.fromFile(f), f.getName()));
+                }
+            }, id);
+            case "/api/bg/set": back.set(b); return sync(ok().put("bg", back.json()));
+            case "/api/bg/clear": back.clear(); return sync(ok().put("bg", back.json()));
             case "/api/reset": reset(); return sync(ok());
             case "/api/factory/restore": factory.restore(); return sync(ok());
             default: return sync(errObj("未知接口：" + path));
@@ -745,6 +783,26 @@ public class TalkHost {
         return playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "tts", text), ttsClip);
     }
 
+    /** 提前多久叫醒车外喇叭（见 Outside）。op: start 量一量 / stop 不量了 / set 自己定 */
+    private JSONObject wake(JSONObject b) throws Exception {
+        String op = b.optString("op");
+        if ("start".equals(op)) {
+            if (!granted(android.Manifest.permission.RECORD_AUDIO)) return errObj("没有麦克风权限");
+            stopAll();
+            String why = Tune.start(app, sp);
+            if (why.length() > 0) return errObj(why);
+        } else if ("stop".equals(op)) {
+            Tune.cancel();
+            stopSound();
+        } else if ("set".equals(op)) {
+            Outside.wakeMs = clamp(b.optInt("ms", 1000), 0, Outside.WAKE_MAX);
+            sp.edit().putInt("wake_ms", Outside.wakeMs).remove("wake_said").apply();
+            Tune.forget();
+            standby();
+        }
+        return ok().put("wake", Tune.json(sp));
+    }
+
     /**
      * 高清音质（48 kHz）：放一句试听，用户说听得到才打开。
      * way: 0 普通音质；1、2 是两种播放参数，不同的车外系统认的不一样。
@@ -773,6 +831,49 @@ public class TalkHost {
         for (String d : new String[]{"Download", "Pictures", "DCIM"}) UploadServer.walk(new File(sd, d), 0, 2, a, UploadServer.PICTURE);
         UploadServer.scanUsb(2, a, UploadServer.PICTURE);
         return ok().put("pics", a);
+    }
+
+    // ---------------------------------------------------------------- 背景
+
+    private volatile String[] shelf = new String[0];
+
+    /** U 盘和车机里能当背景的图片、视频，新的在前。每个带一张小图，页面用到才去做 */
+    private JSONObject backs() throws Exception {
+        JSONArray a = new JSONArray();
+        UploadServer.Want want = new UploadServer.Want() { @Override public boolean ok(String n) { return Backdrop.photo(n) || Backdrop.video(n); } };
+        UploadServer.scanUsb(3, a, want);
+        File sd = android.os.Environment.getExternalStorageDirectory();
+        for (String d : new String[]{"Download", "Pictures", "DCIM", "Movies"}) UploadServer.walk(new File(sd, d), 0, 2, a, want);
+        java.util.List<JSONObject> l = new java.util.ArrayList<JSONObject>();
+        for (int i = 0; i < a.length(); i++) l.add(a.getJSONObject(i).put("at", new File(a.getJSONObject(i).getString("path")).lastModified()));
+        java.util.Collections.sort(l, new java.util.Comparator<JSONObject>() {
+            @Override public int compare(JSONObject x, JSONObject y) { return Long.compare(y.optLong("at"), x.optLong("at")); }
+        });
+        if (l.size() > 60) l = l.subList(0, 60);
+        String[] s = new String[l.size()];
+        a = new JSONArray();
+        for (int i = 0; i < s.length; i++) {
+            JSONObject o = l.get(i);
+            s[i] = o.getString("path");
+            a.put(o.put("vid", Backdrop.video(o.getString("name"))).put("thumb", Own.BASE + "shelf/" + i + "?" + o.optLong("at")));
+        }
+        shelf = s;
+        return ok().put("list", a);
+    }
+
+    /** 页面要的图：背景的小图、挑背景时的缩略图。别的从安装包里取 */
+    WebResourceResponse serve(String url) {
+        WebResourceResponse r = back.serve(url);
+        if (r != null) return r;
+        String at = Own.BASE + "shelf/";
+        if (!url.startsWith(at)) return Own.serve(url);
+        try {
+            String f = shelf[Integer.parseInt(url.substring(at.length()).replaceFirst("[?#].*$", ""))];
+            return new WebResourceResponse("image/jpeg", null, new java.io.ByteArrayInputStream(Backdrop.thumb(f)));
+        } catch (Exception e) {
+            Log.w(TAG, "缩略图做不出来: " + e);
+            return Own.serve(at);
+        }
     }
 
     // ---------------------------------------------------------------- 在线更新
@@ -848,12 +949,14 @@ public class TalkHost {
         stopAll();
         java.util.List<String> keep = java.util.Arrays.asList("seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "scene_sig_key",
                 "scene_sig_lock", "scene_sig_unlock", "scene_sig_steady", "belt_sig_key", "belt_sig_lock", "belt_sig_unlock", "belt_sig_steady",
-                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back");
+                "rev_sig_key", "rev_sig_lock", "rev_sig_unlock", "rev_sig_steady", "log_heard", "log_lock_is", "log_prnd",
+                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said");
         SharedPreferences.Editor e = sp.edit();
         for (String k : sp.getAll().keySet()) if (!keep.contains(k)) e.remove(k);
         e.commit();
         loadSettings();
         BallPic.clear(app);
+        back.clear();
         music.setLevel(6);
         music.setAlign(0);
         VrKeyReceiver.stopCurrent();
@@ -947,6 +1050,7 @@ public class TalkHost {
                 .put("src", on && t != null ? t.src() : "")
                 .put("started", on && t != null && t.isStarted())
                 .put("deferred", on && t != null && t.deferred())
+                .put("leaky", on && t != null && t.leaky())
                 .put("ms", on && t != null ? t.elapsedMs() : 0));
         o.put("shout_mode", shoutMode());
         o.put("rec", rec.json());
@@ -974,6 +1078,8 @@ public class TalkHost {
         }
         o.put("sounds", a);
         o.put("quick", quick());
+        o.put("takes", Takes.get(app).size());
+        o.put("bg", back.brief());
         o.put("phone", PhoneLink.get(app).json());
         o.put("notice", new JSONObject().put("seq", noticeSeq).put("text", noticeText).put("warn", noticeWarn));
         o.put("mic", granted(android.Manifest.permission.RECORD_AUDIO));
@@ -1027,13 +1133,13 @@ public class TalkHost {
         o.put("vb", sp.getBoolean("vb", false));
         o.put("loud", Loud.strength);
         o.put("hd", new JSONObject().put("way", ExtPlayer.hdWay).put("can", ExtPlayer.get().canPull()));
+        o.put("wake", Tune.json(sp));
         o.put("vrkey", sp.getBoolean(VrKeyReceiver.PREF_KEY, false));
         o.put("vrkey_link", HardKeyBinderMonitor.isReady() ? "direct" : VrKeyUpMonitor.status());
         o.put("iccoa", Iccoa.isEnabled(app));
         o.put("channel", ChannelStore.toJson());
         o.put("upload", uploadJson());
-        o.put("car", new JSONObject().put("gear", VehicleMonitor.gearCanonical())
-                .put("kmh", Math.round(VehicleMonitor.speedKmh())));
+        o.put("car", new JSONObject().put("gear", Scenes.get(app).car().gear()).put("kmh", Scenes.get(app).car().kmh()));
         JSONObject f = factory.state();
         if (f != null) o.put("factory", f);
         return o;
@@ -1112,6 +1218,8 @@ public class TalkHost {
         mode = sp.getString("mode", QNX);
         Loud.strength = clamp(sp.getInt("loud", 2), 0, 2);
         ExtPlayer.hdWay = clamp(sp.getInt("hd", 0), 0, 2);
+        Outside.wakeMs = clamp(sp.getInt("wake_ms", 1000), 0, Outside.WAKE_MAX);
+        Outside.hiss = sp.getBoolean("wake_hiss", false);
         Phrases.who = "m".equals(sp.getString("say_who", "f")) ? "m" : "f";
     }
 

@@ -9,6 +9,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Trim;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -30,7 +31,11 @@ final class Voice {
 
     // ---------------------------------------------------------------- 录一句
 
-    void keep(byte[] pcm) { hush(); take = trim(pcm); }
+    void keep(byte[] pcm) {
+        hush();
+        byte[] p = Trim.speech(pcm, Talker.RATE);
+        take = p == null ? new byte[0] : p;
+    }
     int ms() { return take.length / 2 * 1000 / Talker.RATE; }
     byte[] wav() { return wav(take, Talker.RATE); }
     int[] outline() { return Meter.outline(take, 90); }
@@ -45,22 +50,6 @@ final class Voice {
         track.play();
     }
     synchronized void hush() { if (track != null) { track.release(); track = null; } }
-
-    /** 去掉头尾没说话的部分，两头各留 0.15 秒 */
-    static byte[] trim(byte[] p) {
-        int n = p.length / 2, step = Talker.RATE / 100, top = 0;
-        for (int i = 0; i < n; i++) top = Math.max(top, Math.abs((short) (p[i * 2] & 255 | p[i * 2 + 1] << 8)));
-        int need = Math.max(300, top / 12), a = -1, b = 0;
-        for (int i = 0; i + step <= n; i += step) {
-            int m = 0;
-            for (int k = i; k < i + step; k++) m = Math.max(m, Math.abs((short) (p[k * 2] & 255 | p[k * 2 + 1] << 8)));
-            if (m > need) { if (a < 0) a = i; b = i + step; }
-        }
-        if (a < 0) return new byte[0];
-        a = Math.max(0, a - step * 15);
-        b = Math.min(n, b + step * 15);
-        return java.util.Arrays.copyOfRange(p, a * 2, b * 2);
-    }
 
     static byte[] wav(byte[] pcm, int rate) {
         java.nio.ByteBuffer b = java.nio.ByteBuffer.allocate(44 + pcm.length).order(java.nio.ByteOrder.LITTLE_ENDIAN);

@@ -17,6 +17,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
@@ -29,14 +30,16 @@ import java.util.List;
 /**
  * 界面外壳：一个 WebView，显示 assets/ui 里的页面，所有功能都在 TalkHost。
  *
- * 页面走一个虚拟的 https 地址，由 Own.serve() 从安装包里取文件；其它地址一律不放行，
+ * 页面走一个虚拟的 https 地址，由 TalkHost.serve() 从安装包里取文件；其它地址一律不放行，
  * 所以带原生接口的这个 WebView 不会加载任何外来内容。
+ * 用户换了背景时，背景铺在 WebView 下面（见 Backdrop），WebView 自己是透明的。
  */
 public class BoardActivity extends Activity {
     private static final String TAG = "BoardActivity";
     private static final int REQ_PERM = 1001;
 
     private WebView web;
+    private View under;
     private TalkHost host;
     private static volatile boolean foreground;
     /** 界面是否在最前面 */
@@ -68,17 +71,20 @@ public class BoardActivity extends Activity {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                return Own.serve(r.getUrl().toString());
+                return host.serve(r.getUrl().toString());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
         });
+        FrameLayout all = new FrameLayout(this);
+        all.addView(under = host.back.view(this));
+        all.addView(web);
         applyTheme();
-        setContentView(web);
+        setContentView(all);
         host.attach(this);
         /* 换安装包后个别车机仍会显示旧页面：清缓存，并让地址每次启动都不同 */
         web.clearCache(true);
         web.loadUrl(Own.BASE + "ui/index.html?v=" + AppVersion.CODE + "." + android.os.Process.myPid()
-                + "&dark=" + (host.dark() ? 1 : 0));
+                + "&dark=" + (host.dark() ? 1 : 0) + "&bg=" + (host.back.on() ? 1 : 0));
         AdbGuard.ensureAdbOn(this);
     }
 
@@ -86,9 +92,11 @@ public class BoardActivity extends Activity {
     void applyTheme() {
         runOnUiThread(new Runnable() {
             @Override public void run() {
+                if (web == null) return;
                 boolean dark = host.dark();
                 int bg = dark ? 0xFF101214 : 0xFFE9EBEE;
-                web.setBackgroundColor(bg);
+                host.back.dark(dark);
+                web.setBackgroundColor(host.back.on() ? 0 : bg);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
                 getWindow().setStatusBarColor(bg);
                 getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
@@ -171,6 +179,13 @@ public class BoardActivity extends Activity {
         super.onStart();
         if (!sent) host.update().open();
         sent = false;
+        host.back.seen(true);
+    }
+
+    /** 看不见了就不放背景视频，省电 */
+    @Override protected void onStop() {
+        host.back.seen(false);
+        super.onStop();
     }
 
     @Override public void startActivityForResult(Intent i, int code, Bundle o) {
@@ -203,6 +218,7 @@ public class BoardActivity extends Activity {
 
     @Override protected void onDestroy() {
         host.detach(this);
+        host.back.drop(under);
         WebView w = web;
         web = null;
         w.destroy();

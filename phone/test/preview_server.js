@@ -1,7 +1,7 @@
 /* 在电脑浏览器里看手机端界面：node phone/test/preview_server.js [端口]，打开 http://127.0.0.1:8098/ */
 const http = require('http'), fs = require('fs'), path = require('path');
 const UI = path.join(__dirname, '../assets/ui'), CAR = path.join(__dirname, '../../car'), port = +process.argv[2] || 8098;
-const MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2'};
+const MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2', '.png': 'image/png'};
 http.createServer((q, r) => {
   let f = decodeURIComponent(q.url.split('?')[0]);
   if (f === '/') f = '/index.html';

@@ -8,7 +8,7 @@ import java.util.Map;
 /** 什么时候算「锁车」「倒车」……只做判断，不碰系统，可以单独测试 */
 final class SceneLogic {
     static final class Snap {
-        /** P / R / N / D，读不到是空 */
+        /** P / R / N / D；- 是既不是 P 也不是 R，说不准是哪个；读不到是空 */
         String gear = "";
         float kmh = 0;
         /** 电源状态：1/2 = 已断电，3 = ACC，4/5 = 通电；读不到是 -1 */
@@ -26,12 +26,14 @@ final class SceneLogic {
     }
 
     static final float TURN_KMH = 30;
+    /** 比这快就算车在走 */
+    private static final float MOVING_KMH = 3;
     /** 熄屏后这么久内断了电也算锁车 */
     private static final long OFF_WAIT = 60000;
     /** 挂上挡、没系安全带，过这么久才提醒；读不到安全带时，挂上挡过一下就提醒 */
     private static final long BELT_WAIT = 4000, BELT_BLIND = 1000;
 
-    /** 已经有专门的锁车信号，屏幕亮灭不再当锁车看 */
+    /** 这台车报得出车门锁，屏幕亮灭不再当锁车看 */
     volatile boolean explicitLock;
     /** 电量剩百分之几算低 */
     volatile int low = 20;
@@ -41,8 +43,21 @@ final class SceneLogic {
     /** 这一趟提醒过没有；读到过挡位没有 */
     private boolean beltTold, lowTold, known;
     private long offAt = 0, parkedAt = 0;
-    private boolean offPending, lockedByScreen;
+    private boolean offPending, lockedByScreen, lockedByCar;
     private final Map<String, Long> fired = new HashMap<String, Long>();
+
+    /** 刚接上，这是现在的样子，不当成变化 */
+    synchronized void settle(Snap s) {
+        if (prev != null && s.gear.length() == 0) s.gear = prev.gear;
+        prev = s;
+    }
+
+    /** 车外日志只在变的那一刻打一行：头一回听到，说明上一刻是反的。只补还不知道的那几项 */
+    synchronized void before(Boolean locked, int ignition) {
+        if (prev == null) return;
+        if (prev.locked == null) prev.locked = locked;
+        if (prev.ignition < 0) prev.ignition = ignition;
+    }
 
     /** 送入一次读数，返回这一刻触发的场景，要紧的在前 */
     synchronized List<String> step(Snap s) {
@@ -58,10 +73,8 @@ final class SceneLogic {
             if (s.fresh && s.ignition >= 4) hits.add(once("start", s.now, 60000));
             return hits;
         }
-        if (!explicitLock) {
-            if (s.locked == null) hits.add(byScreen(s, p));
-            else if (p.locked != null && !s.locked.equals(p.locked)) hits.add(lock(s.locked, s.now));
-        }
+        if (s.locked != null) { if (p.locked != null && !s.locked.equals(p.locked)) hits.add(lock(s.locked, s.now)); }
+        else if (!explicitLock) hits.add(byScreen(s, p));
         boolean moved = !s.gear.equals(p.gear);
         if (moved && "P".equals(s.gear)) parkedAt = s.now;
         if (moved && "R".equals(s.gear)) hits.add(once("reverse", s.now, 800));
@@ -79,7 +92,7 @@ final class SceneLogic {
 
     /** 安全带、低电量：不看变化的那一下，看现在的样子，一趟提醒一次 */
     private void remind(Snap s, Snap p, List<String> hits) {
-        boolean go = "D".equals(s.gear) || "R".equals(s.gear);
+        boolean go = "D".equals(s.gear) || "R".equals(s.gear) || s.kmh > MOVING_KMH;
         if (p != null && p.screen && !s.screen) darkAt = s.now;
         /* 新的一趟：重新通电；读不到电源就看停着的时候中控是不是黑过一分钟 */
         if (p != null && (s.ignition >= 4 && p.ignition >= 0 && p.ignition < 4 || s.ignition < 0 && !go && s.screen && !p.screen && s.now - darkAt >= 60000)) beltTold = lowTold = false;
@@ -128,8 +141,12 @@ final class SceneLogic {
         return null;
     }
 
-    /** 明确知道锁上 / 打开了 */
-    synchronized String lock(boolean locked, long now) { return once(locked ? "lock" : "unlock", now, 3500); }
+    /** 明确知道锁上 / 打开了。车开起来自己落锁、停下又自己打开，都不是人在锁车，不响 */
+    private String lock(boolean locked, long now) {
+        boolean byCar = lockedByCar;
+        lockedByCar = locked && (prev.kmh > MOVING_KMH || "D".equals(prev.gear) || "R".equals(prev.gear));
+        return lockedByCar || !locked && byCar ? null : once(locked ? "lock" : "unlock", now, 3500);
+    }
 
     /** 持续响的场景还要不要继续 */
     synchronized boolean holds(String key) {

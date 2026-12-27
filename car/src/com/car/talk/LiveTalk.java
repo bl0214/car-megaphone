@@ -63,9 +63,18 @@ public class LiveTalk {
      */
     private static final class Piece {
         final int n, durMs;
-        Piece(int n, int durMs) { this.n = n; this.durMs = durMs; }
+        final byte[] pcm;
+        /** 里面有人说话。没有的，喇叭还没醒、或者已经落后太多时，就不放了 */
+        final boolean voice;
+        Piece(int n, int durMs, byte[] pcm, boolean voice) { this.n = n; this.durMs = durMs; this.pcm = pcm; this.voice = voice; }
     }
-    private static final Piece END_PIECE = new Piece(END, 0);
+    private static final Piece END_PIECE = new Piece(END, 0, null, true);
+    /** 不是声音，是让播放线程先把喇叭叫醒 */
+    private static final Piece ROUSE = new Piece(0, 0, null, false);
+    /** 落后了这么多，没人说话的那片就不放，追上来 */
+    private static final int LAG_MS = 900;
+    /** 松手以后，还没放的话最多再放这么久 */
+    private static final int LEFT_MS = 4000;
     /** 收尾清理命令的回执标记，拆字写以免命令行回显造成假阳性 */
     private static final String OK_IDLE = "CTIDLE";
     // ====================================================================
@@ -293,6 +302,15 @@ public class LiveTalk {
     private volatile boolean twoLinks = false;
     private volatile int mode = MODE_LIVE_HEX;
     private volatile int seq = 0;
+    /** 垫的低音在车外的位置，见 Outside；空 = 不垫。humAt = 从什么时候开始垫的，0 = 没在垫 */
+    private volatile String hum;
+    private volatile long humAt = 0;
+    private volatile Sent sent;
+
+    /** 一片声音真的发去放了 */
+    interface Sent { void sent(byte[] pcm, long at); }
+    void onSent(Sent s) { sent = s; }
+
     private volatile long startMs;
     private volatile long firstPlayMs = -1;
     private volatile long lastPushMs = 0;
@@ -376,8 +394,11 @@ public class LiveTalk {
      * 16 kHz 一片 400ms 要还原 12844 字节（hex 25688 字符），8 kHz 只要一半。
      * 喊话用 8 kHz 已实车验证「很清晰」，所以留这个入口给上车后的调参。
      */
-    public void push(byte[] pcm, int rate) throws IOException {
-        byte[] wav = WavUtil.pcmToWav(pcm, rate);
+    public void push(byte[] pcm, int rate) throws IOException { push(pcm, rate, true); }
+
+    /** @param voice 里面有人说话 */
+    void push(byte[] pcm, int rate, boolean voice) throws IOException {
+        byte[] wav = WavUtil.pcmToWav(voice ? pcm : Outside.under(pcm, rate), rate);
         /* 编号只用到 99：三位数会让上传命令超过终端一行的上限。放过的片会随手删掉，不会撞名 */
         final int n = seq++ % 99 + 1;
         long t0 = System.currentTimeMillis();
@@ -398,12 +419,38 @@ public class LiveTalk {
         if (twoLinks) {
             // 时长按真实字节数算：首片 480ms、后续 960ms 不同，排程全靠这个数推进
             int durMs = (int) Math.round(pcm.length / (double) (rate * 2) * 1000);
-            Piece pc = new Piece(n, durMs);
+            Piece pc = new Piece(n, durMs, pcm, voice);
             while (!ready.offer(pc)) ready.poll();   // 播放追不上时丢最旧
         } else {
             playOn(up, n);
         }
     }
+
+    /**
+     * 马上有声音要放：车外安静了一阵的话，先垫着低音把喇叭叫醒。排给播放线程去做，马上返回。
+     * @param file 那段低音在车外的位置（ExtPlayer.humReady），空 = 还没传好，不垫
+     */
+    void rouse(String file) {
+        if (file == null || !seamless || Outside.awake()) return;
+        hum = file;
+        ready.offer(ROUSE);
+    }
+
+    private void wake() throws IOException {
+        if (humAt > 0 || Outside.awake()) return;
+        if ((plTurn & 1) != 0) plTurn++;             // 下一片也从这条连接发，才等得到低音那个进程退出
+        String args = ChannelConfig.isDefaultAudio() ? QnxClient.WAVE_ARGS : ChannelConfig.waveArgs();
+        pl.resetInput();
+        pl.sendLine(buildHum(args, hum));
+        humAt = System.currentTimeMillis();
+        Log.w(TAG, "先叫醒喇叭，要 " + Outside.wakeMs + "ms");
+    }
+
+    static String buildHum(String args, String file) {
+        return "f=" + file + ";if [ -s $f ]; then /bin/wave " + args + " $f > /dev/null 2>&1 & W=$!; fi";
+    }
+    /** 垫的低音停掉，等它把喇叭空出来 */
+    static final String END_HUM = "{ kill $W;wait $W;} 2>/dev/null";
 
     /**
      * 构造「一条命令串」：切 raw → dd 精确收字节 → awk 还原 → 恢复 tty → 输出完成标记。
@@ -546,13 +593,18 @@ public class LiveTalk {
             if (p == null) { if (forceStop) break; continue; }
             if (p.n < 0) break;                  // END 哨兵：前面已入队的片都发完了
             try {
-                if (seamless) launch(p);
+                if (p == ROUSE) wake();
+                else if (seamless) launch(p);
                 else playOn(pl, p.n);
             } catch (Exception e) {
                 Log.w(TAG, "播放[" + p.n + "] 失败: " + e.getMessage());
                 try { recoverPlayLinks(); }
                 catch (Exception ce) { Log.w(TAG, "播放连接重建失败，停止: " + ce.getMessage()); break; }
             }
+        }
+        if (humAt > 0) {                         // 一句话没说就松手了
+            humAt = 0;
+            try { pl.sendLine(END_HUM); } catch (IOException e) { dirty = true; }
         }
     }
 
@@ -570,6 +622,11 @@ public class LiveTalk {
     private void launch(Piece p) throws IOException {
         long arriveAt = System.currentTimeMillis();
         long sendAt = nextLaunchTime(lastLaunchAt, lastDurMs, arriveAt);
+        if (humAt > 0) sendAt = Math.max(sendAt, humAt + Outside.wakeMs);
+        if (!p.voice && sendAt - arriveAt > (humAt > 0 ? 0 : LAG_MS)) {
+            Log.w(TAG, "play[" + p.n + "] 没人说话，" + (humAt > 0 ? "喇叭也还没醒" : "已经落后 " + (sendAt - arriveAt) + "ms") + "，不放");
+            return;
+        }
         long wait = sendAt - System.currentTimeMillis();
         if (wait > 0) sleep(wait);
 
@@ -579,8 +636,12 @@ public class LiveTalk {
         }
         QnxClient c = ((plTurn++ & 1) == 0) ? pl : pl2;
         c.resetInput();
-        c.sendLine(buildPlayCommandBg(p.n));
+        c.sendLine((humAt > 0 ? END_HUM + ";" : "") + buildPlayCommandBg(p.n));
         long sentAt = System.currentTimeMillis();
+        humAt = 0;
+        Outside.sounds(sentAt + p.durMs);
+        Sent s = sent;
+        if (s != null) s.sent(p.pcm, sentAt);
         long gap = lastLaunchAt > 0 ? sentAt - lastLaunchAt : 0;
         int prevDur = lastDurMs;
         boolean overlap = lastLaunchAt > 0 && gap < prevDur;
@@ -601,6 +662,7 @@ public class LiveTalk {
         nextLaunchAt = 0;
         lastLaunchAt = 0;          // 连接重建后重新起算，别拿旧时刻继续等
         lastDurMs = 0;
+        humAt = 0;
         if (pl != null) pl.close();
         if (pl2 != null) pl2.close();
         QnxClient a = new QnxClient();
@@ -621,18 +683,22 @@ public class LiveTalk {
     /**
      * 结束会话。
      *
-     * 松手后要「尽快停」：把还没播的积压清掉，只留最后一片（保住结尾那半句），
-     * 这样收尾最多再响 CHUNK_MS 加一点，而不是把积压全部播完拖好几秒。
+     * 还没播的：有人说话的照样播完（最多 LEFT_MS），没人说话的清掉，不拖时间。
      * 等待有上界，超时就中断播放线程——绝不能让页面卡在「正在收尾」。
      * 连接不关，还回池里给下一次按下复用。
      */
-    public synchronized void stop() {
+    public void stop() { stop(false); }
+
+    /** @param drop 没播的都不要了 */
+    synchronized void stop(boolean drop) {
         if (stopped) return;                     // pipelineLoop 与 finishSession 可能各调一次
         stopped = true;
         if (playThread != null && ready != null) {
-            Piece last = null, x;
-            while ((x = ready.poll()) != null) if (x.n > 0) last = x;
-            if (last != null) ready.offer(last);
+            java.util.ArrayDeque<Piece> left = new java.util.ArrayDeque<Piece>();
+            int ms = 0;
+            for (Piece x; (x = ready.poll()) != null; ) if (x.n > 0 && x.voice) { left.add(x); ms += x.durMs; }
+            for (; ms > (drop ? 0 : LEFT_MS); ms -= left.poll().durMs) { }
+            for (Piece x : left) ready.offer(x);
             ready.offer(END_PIECE);
             joinQuiet(playThread, CHUNK_MS + 4500L);
             if (playThread.isAlive()) { forceStop = true; playThread.interrupt(); }

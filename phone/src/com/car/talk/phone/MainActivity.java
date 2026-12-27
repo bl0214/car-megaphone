@@ -16,6 +16,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.ValueCallback;
@@ -25,6 +26,7 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
 
 import com.car.talk.link.Log;
 import com.car.talk.link.Own;
@@ -38,6 +40,7 @@ public class MainActivity extends Activity {
     private static final int MIC = 1, NOTICE = 2, STORE = 3, PICK = 4;
 
     private WebView web;
+    private View under;
     private Hub hub;
     private boolean ready, sent;
     private final List<String> later = new ArrayList<String>();
@@ -48,7 +51,6 @@ public class MainActivity extends Activity {
         hub = Hub.get(this);
         WebView.setWebContentsDebuggingEnabled(true);   // 插上数据线、开了 USB 调试才看得到，排障用
         web = new WebView(this);
-        web.setBackgroundColor(night() ? 0xFF101214 : 0xFFE9EBEE);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -60,7 +62,12 @@ public class MainActivity extends Activity {
             @Override public boolean onConsoleMessage(ConsoleMessage m) { Log.w("页面", m.message() + " @" + m.lineNumber()); return true; }
         });
         web.setWebViewClient(new WebViewClient() {
-            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return Own.serve(r.getUrl().toString()); }
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                String u = r.getUrl().toString();
+                WebResourceResponse x = hub.back.serve(u);
+                if (x == null) x = hub.carBack.serve(u);
+                return x == null ? Own.serve(u) : x;
+            }
             /* 只显示自带的界面，链接一律交给浏览器 */
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException ignore) { }
@@ -72,20 +79,46 @@ public class MainActivity extends Activity {
                 later.clear();
             }
         });
-        setContentView(web);
-        web.loadUrl(Own.BASE + "ui/index.html");
+        /* 换了背景时，背景铺到状态栏、导航栏底下，网页自己让开；没换时系统已经让开了，这里收到的都是 0 */
+        FrameLayout all = new FrameLayout(this);
+        all.addView(under = hub.back.view(this));
+        all.addView(web);
+        all.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) web.getLayoutParams();
+                p.setMargins(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+                web.setLayoutParams(p);
+                return in.consumeSystemWindowInsets();
+            }
+        });
+        setContentView(all);
+        look();
+        web.loadUrl(Own.BASE + "ui/index.html?bg=" + (hub.back.on() ? 1 : 0));
         shared(getIntent());
     }
 
     /** 每次打开都查一次有没有新版。自己带用户去了别的页（选文件、系统设置），回来不算重新打开 */
-    @Override protected void onStart() { super.onStart(); hub.attach(this, !sent); sent = false; hub.changed(); }
+    @Override protected void onStart() { super.onStart(); hub.attach(this, !sent); sent = false; hub.changed(); hub.back.seen(true); }
     @Override public void startActivityForResult(Intent i, int code, Bundle o) { sent = true; super.startActivityForResult(i, code, o); }
-    @Override protected void onStop() { hub.detach(this); super.onStop(); }
-    @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
-    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); hub.changed(); }
+    @Override protected void onStop() { hub.back.seen(false); hub.detach(this); super.onStop(); }
+    @Override protected void onDestroy() { hub.back.drop(under); web.destroy(); super.onDestroy(); }
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); look(); hub.changed(); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); shared(i); }
 
     private boolean night() { return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES; }
+
+    /** 有背景时网页是透明的，画面一直铺到屏幕边上 */
+    void look() {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            boolean on = hub.back.on();
+            hub.back.dark(night());
+            web.setBackgroundColor(on ? 0 : night() ? 0xFF101214 : 0xFFE9EBEE);
+            int edge = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+            View d = getWindow().getDecorView();
+            d.setSystemUiVisibility(on ? d.getSystemUiVisibility() | edge : d.getSystemUiVisibility() & ~edge);
+            if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(!on);
+        } });
+    }
 
     void js(final String s) {
         runOnUiThread(new Runnable() { @Override public void run() { if (ready) web.evaluateJavascript(s, null); else later.add(s); } });
@@ -135,9 +168,12 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- 选文件
 
+    /** @param type 几种都行的用逗号隔开，这时只能选一个 */
     void pick(final String type) {
         runOnUiThread(new Runnable() { @Override public void run() {
-            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType(type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            String[] some = type.split(",");
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType(some.length > 1 ? "*/*" : type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, some.length == 1);
+            if (some.length > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, some);
             try { startActivityForResult(i, PICK); } catch (ActivityNotFoundException e) { hub.toast("手机上没有能选文件的软件"); }
         } });
     }
@@ -149,7 +185,7 @@ public class MainActivity extends Activity {
         ClipData c = d.getClipData();
         if (c != null) for (int i = 0; i < c.getItemCount(); i++) u.add(c.getItemAt(i).getUri());
         else if (d.getData() != null) u.add(d.getData());
-        picked(u);
+        picked(u, false);
     }
 
     /** 在别的软件里点「分享」到这里 */
@@ -164,12 +200,13 @@ public class MainActivity extends Activity {
             if (x != null) u.addAll(x);
         }
         i.setAction(null);
-        picked(u);
+        picked(u, true);
     }
 
-    private void picked(final List<Uri> u) {
+    /** @param shared 是别的软件分享来的，不是在这里点了选的 */
+    private void picked(final List<Uri> u, final boolean shared) {
         if (u.isEmpty()) return;
-        new Thread(new Runnable() { @Override public void run() { js("__picked(" + hub.files.pick(u) + ")"); } }).start();
+        new Thread(new Runnable() { @Override public void run() { js("__picked(" + hub.files.pick(u) + "," + shared + ")"); } }).start();
     }
 
     String view(final Intent i) {

@@ -17,6 +17,7 @@ import java.util.Map;
 /**
  * 行车语：开车时常说的二十几句，一点就放。男声女声各一套，提前合成好放在 assets/say 里
  * （怎么合成的见 tools/make-phrases.py）。自己录的、打字转的在音效库里，编号 v 开头。
+ * assets/say/cue 里是识别信号、试车时的提示音，只有女声。
  */
 final class Phrases {
     private static final String DIR = "say/";
@@ -48,9 +49,10 @@ final class Phrases {
         return null;
     }
 
-    static Clip clip(Context c, String id) {
-        if (byId(c, id) == null) return null;
-        String f = who + "/" + id + ".ogg";
+    static Clip clip(Context c, String id) { return byId(c, id) == null ? null : load(c, who + "/" + id + ".ogg"); }
+    static Clip cue(Context c, String id) { return load(c, "cue/" + id + ".ogg"); }
+
+    private static Clip load(Context c, String f) {
         synchronized (cache) {
             Clip p = cache.get(f);
             if (p != null) return p;

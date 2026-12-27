@@ -1,10 +1,12 @@
 package com.car.talk;
 
 import android.content.Context;
+import android.net.Uri;
 import android.os.Environment;
 
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
+import com.car.talk.link.Trim;
 import com.car.talk.link.Wire;
 
 import org.json.JSONArray;
@@ -21,7 +23,7 @@ import java.util.Comparator;
 
 /**
  * 手机传文件的那条连接，一次一件事：
- *   put  sound 音效 / voice 手机录的一句，存进行车语 / play 录好就播 / song 歌 / pic 悬浮球图片 / file 放进车机的 Download
+ *   put  sound 音效 / voice 手机录的一句，存进行车语 / play 录好就播 / song 歌 / pic 悬浮球图片 / bg 界面背景 / file 放进车机的 Download
  *        update 手机替车机下好的新版，核对过就自己换上
  *   get  sound / song / file 取回手机，log 日志包
  *   list song / file，del song / file
@@ -49,7 +51,7 @@ final class PhoneFiles {
                     check(kind, size);
                     say(w, TalkHost.ok());
                     body = new In(w, size);
-                    r = put(c, kind, name, body, size);
+                    r = put(c, kind, name, body, size, o);
                 } else if ("get".equals(op)) { get(c, w, kind, name, o.optString("id")); continue; }
                 else if ("list".equals(op)) r = list(c, kind);
                 else if ("del".equals(op)) { del(c, kind, name); r = TalkHost.ok(); }
@@ -69,11 +71,12 @@ final class PhoneFiles {
         if (size <= 0) throw new IOException("这是个空文件");
         if (("sound".equals(kind) || "voice".equals(kind) || "play".equals(kind)) && size > 40 * MB) throw new IOException("超过 40 MB 了，长的请当歌曲传");
         if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB 了");
+        if ("bg".equals(kind) && size > 320 * MB) throw new IOException("这个视频太大了，先剪短一点");
         if ("song".equals(kind) && size > 400 * MB) throw new IOException("超过 400 MB 了");
         if ("update".equals(kind) && size > 100 * MB) throw new IOException("这不是「车外喊话」的安装包");
     }
 
-    private static JSONObject put(Context c, String kind, String name, In in, long size) throws Exception {
+    private static JSONObject put(Context c, String kind, String name, In in, long size, JSONObject more) throws Exception {
         TalkHost h = TalkHost.get(c);
         switch (kind) {
             case "sound": {
@@ -82,12 +85,14 @@ final class PhoneFiles {
             }
             case "voice": {
                 Clip v = AudioDecoder.decode(c, "phone.wav", in.all((int) size), true);
-                SoundLib.Sound s = h.lib().add(name, new Clip(AudioDecoder.trimSilence(v.pcm, v.rate), v.rate, true));
+                SoundLib.Sound s = h.lib().add(name, new Clip(Trim.orAll(v.pcm, v.rate), v.rate, true));
                 return TalkHost.ok().put("name", s.name).put("ref", "lib:" + s.id);
             }
             case "play": {
                 Clip v = AudioDecoder.decode(c, "phone.wav", in.all((int) size), true);
-                h.playOnce(new Clip(AudioDecoder.trimSilence(v.pcm, v.rate), v.rate, true), name, false);
+                v = new Clip(Trim.orAll(v.pcm, v.rate), v.rate, true);
+                h.playOnce(v, name, false);
+                if (more.optBoolean("rec")) Takes.get(c).add(v, PhoneLink.get(c).peer());      // 打字念出来的不算
                 return TalkHost.ok();
             }
             case "song": {
@@ -98,6 +103,15 @@ final class PhoneFiles {
             case "pic":
                 BallPic.set(c, in.all((int) size));
                 return TalkHost.ok();
+            case "bg": {
+                File part = new File(Give.dir(c), "phone.bg");
+                try {
+                    save(in, size, part);
+                    h.back.take(Uri.fromFile(part), name);
+                    h.back.set(more.put("fresh", true));
+                    return TalkHost.ok();
+                } finally { part.delete(); }
+            }
             case "file":
                 return TalkHost.ok().put("name", keep(name, in, size).getName());
             case "update": {

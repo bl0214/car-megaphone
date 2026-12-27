@@ -155,6 +155,9 @@ async function live(ms) {
   await touch('touchStart', x, y);
   await sleep(ms || 3400);
 }
+/** 车机后面靠右叠一台手机 */
+const duo = (name, a, b) => frame(name, `<div class="duo">${img('car', a)}${img('phone', b)}</div>`,
+  '.duo{position:relative;width:1560px;height:620px}.duo .car{position:absolute;left:0;top:52px}.duo .phone{position:absolute;right:0;top:0}');
 const S = {
   /** 最上面那张：车机和手机一起 */
   async hero() {
@@ -162,8 +165,14 @@ const S = {
     await phone();
     const [x, y] = await at('#stage .key');
     await touch('touchStart', x, y); await sleep(1700); const b = await grab(); await touch('touchEnd');
-    await frame('hero', `<div class="hero">${img('car', a)}${img('phone', b)}</div>`,
-      '.hero{position:relative;width:1560px;height:620px}.hero .car{position:absolute;left:0;top:52px}.hero .phone{position:absolute;right:0;top:0}');
+    await duo('hero', a, b);
+  },
+  async takes() { await car(); await js(`[['小米 14',2.6,5200],['',1.7,1900],['',.9,3700],['小米 14',.2,2900]].forEach(function(x){__mock.take(x[0],x[1],x[2])});refresh()`); await sleep(400); await act('takes'); await sleep(500); await frame('takes', img('car', await grab())); },
+  /** 两边都换了背景 */
+  async bg() {
+    await car('?bg=1'); await sleep(400); const a = await grab();
+    await phone('?bg=2'); await sleep(400);
+    await duo('bg', a, await grab());
   },
   async say() { await car(); await tab('sound'); await sleep(200); await frame('say', img('car', await grab())); },
   async scene() { await car(); await tab('scene'); await act('scene:reverse'); await sleep(200); await frame('scene', img('car', await grab())); },

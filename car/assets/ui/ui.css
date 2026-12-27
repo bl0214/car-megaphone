@@ -3,6 +3,7 @@
  * 颜色只有一条规矩：大面积橙色 = 车外正在响。其余一律是石墨灰阶，选中用反白。
  * 能点的地方最小 88px，主要操作 120px 以上（1rem = 100px，按 2736×980 设计）。
  * 车机的 WebView 是 Chromium 66：没有 flex gap、clamp、aspect-ratio，写样式时留意。
+ * 换了背景时 body 带 pic：网页透明，背景在网页下面（Backdrop.java），面板换成半透明的颜色。
  */
 @font-face{font-family:H;font-weight:700;src:url(fonts/NotoSansSC-Bold.woff2) format("woff2")}
 @font-face{font-family:N;font-weight:600;src:url(fonts/BarlowCondensed-SemiBold.woff2) format("woff2")}
@@ -17,6 +18,23 @@ body.light{
   --t1:#14171A;--t2:#545C66;--t3:#68707A;--on:#14171A;--onT:#FFFFFF;
   --air:#FF6A13;--airT:#14100C;--airS:#E0580A;
 }
+
+body.pic{background:none}
+body.pic.dark{
+  --rail:rgba(10,11,13,.64);--bg:rgba(16,18,20,.56);--s1:rgba(22,25,29,.66);--s2:rgba(50,56,64,.74);--s3:rgba(112,121,134,.82);--line:rgba(255,255,255,.13);
+  --t2:#C9CED6;--t3:#A9B0BA;
+}
+body.pic.light{
+  --rail:rgba(218,221,225,.72);--bg:rgba(233,235,238,.66);--s1:rgba(255,255,255,.72);--s2:rgba(212,217,223,.8);--s3:rgba(146,155,166,.85);--line:rgba(0,0,0,.13);
+  --t2:#3E454D;--t3:#4A515A;
+}
+/* 弹层还是不透明的 */
+body.pic.dark #sheet{--s1:#1A1D21;--s2:#262A30;--s3:#3A4049;--line:#2A2F35;--t2:#A3A9B2;--t3:#6B727C}
+body.pic.light #sheet{--s1:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;--t2:#545C66;--t3:#68707A}
+/* 字直接写在底上的几块，垫一层 */
+.pic .lib,.pic .side,.pic .player,.pic .list{background:var(--bg)}
+.pic .quick .add{background:var(--s1)}
+.pic #rail .cur{background:var(--s2)}
 
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{height:100%;overflow:hidden}
@@ -120,7 +138,8 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .home .row>*+*{margin-left:.2rem}
 .home .mode,.home .vol{flex:1;min-width:0}
 .home .ph .btn{width:4.6rem}
-.home .fx .btn{width:4.6rem;height:1.3rem}
+.home .fx .btn{width:3.9rem;height:1.3rem}
+.home .last .btn{padding:0 .4rem;height:1.3rem}
 .quick{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;grid-gap:.2rem;margin:.24rem 0}
 
 /* 一句话的方块 */
@@ -217,6 +236,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .list{flex:none;width:7.4rem;height:100%;overflow-y:auto;border-right:1px solid var(--line)}
 .list::-webkit-scrollbar{width:0}
 .list .item{height:1.4rem;padding:0 .4rem}
+.list.tight .item{height:1.22rem}
 .list .ic{flex:none;width:.72rem;height:.72rem;margin-right:.34rem;display:flex;align-items:center;justify-content:center;font:600 .8rem/1 N;color:var(--t2)}
 .list .ic svg{width:.56rem;height:.56rem}
 .list .item.cur{background:var(--s1)}
@@ -230,10 +250,13 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .detail .top .btn{margin-left:.4rem}
 .detail .scroll{padding:.24rem .6rem .3rem}
 .detail .foot{flex:none;display:flex;padding:.24rem .6rem .4rem;border-top:1px solid var(--line)}
+.detail .foot:empty{display:none}
+.detail .scroll .foot{border:0;padding:.24rem 0 0}
 .detail .foot>*+*{margin-left:.2rem}
 .detail .foot .lvl{flex:1;height:1.2rem}
 .pick{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.16rem;margin:.12rem 0 .3rem}
 .pick.big button{height:1.4rem;font-size:.4rem}
+.pick.three{grid-template-columns:repeat(3,1fr)}
 .pick button{height:1rem;padding:0 .24rem;background:var(--s2);border-radius:.16rem;font-size:.32rem}
 .pick button.cur{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
 .sub{font-size:.3rem;color:var(--t2)}
@@ -259,6 +282,69 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .orbs.card .orb{background-color:#262A30;box-shadow:none}
 .orbs .four{display:grid;grid-template-columns:1fr 1fr;grid-gap:.1rem;margin-left:.14rem}
 .orbs .four span{display:flex;align-items:center;justify-content:center;border-radius:.16rem;background:#262A30;color:#F2F3F5;font-family:H,sans-serif;font-weight:700;overflow:hidden;white-space:nowrap}
+/* 车辆信号：现在读到什么、认出了什么 */
+.now{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.16rem;margin:.12rem 0 .34rem}
+.now>div{min-width:0;padding:.18rem .26rem;border-radius:.16rem;background:var(--s2)}
+.now .d{font-size:.28rem;color:var(--t2)}
+.now .t{font-size:.36rem}
+.did{display:flex;align-items:center;min-height:.86rem;border-bottom:1px solid var(--line);font-size:.34rem}
+.did .n{flex:none;width:3.5rem;font-size:.42rem;color:var(--t2)}
+.did b{flex:none;width:1.9rem}
+.did .cut{flex:1;min-width:0;color:var(--t2)}
+/* 最近说过的 10 句：左边挑，右边办 */
+.takes{display:flex}
+.ten{flex:1;display:grid;grid-template-columns:1fr 1fr;grid-gap:.16rem;align-content:start}
+.ten button{display:flex;align-items:center;min-width:0;height:1.22rem;padding:0 .3rem;border-radius:.16rem;background:var(--s2);text-align:left}
+.ten .at{flex:none;width:3.1rem;padding-right:.2rem}
+.ten .n{font-size:.46rem;line-height:1.15}
+.ten .d{font-size:.27rem;line-height:1.3;color:var(--t2)}
+.ten svg{flex:1;min-width:0;height:.8rem;color:var(--t3)}
+.ten button>.n{flex:none;width:1.3rem;text-align:right}
+.ten .s::after{content:"秒";margin-left:.06rem;font:.27rem sans-serif}
+.ten .cur{background:var(--on);color:var(--onT)}
+.ten .cur .d{color:var(--onT)}
+.ten button:active{opacity:.6}
+.takes .acts{flex:none;width:5.6rem;margin-left:.4rem}
+.takes .btn{width:100%;height:1.22rem;margin-bottom:.16rem;font-size:.4rem}
+/* 背景：小样、取景 */
+.paper{display:flex;align-items:center;padding:.3rem 0;border-bottom:1px solid var(--line)}
+.paper>div:last-child{flex:1;min-width:0;margin-left:.5rem}
+.paper .t{font-size:.38rem}
+.paper .d{font-size:.3rem;color:var(--t2);line-height:1.5}
+.paper .acts{display:flex;margin-top:.24rem}
+.paper .btn{height:1.1rem;padding:0 .4rem}
+.paper .btn+.btn{margin-left:.16rem}
+.crop{flex:none;position:relative;overflow:hidden;border-radius:.16rem;background:#000}
+.crop>*{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
+.crop b{position:absolute;border-radius:.06rem;background:rgba(22,25,29,.5)}
+.light .crop b{background:rgba(255,255,255,.55)}
+.crop.none{display:flex;align-items:center;justify-content:center;width:6.6rem;height:2.6rem;background:var(--s2);color:var(--t3)}
+.crop.none svg{position:static;width:1.1rem;height:1.1rem}
+.edit{display:flex;align-items:center}
+.edit .crop{touch-action:none}
+.edit .ctl{flex:1;min-width:0;margin-left:.4rem}
+.ctl>*+*{margin-top:.18rem!important}
+.ctl .seg,.ctl .lvl{height:1rem}
+.ctl .seg button{font-size:.33rem}
+.ctl .btn{height:1.1rem;padding:0 .2rem}
+.ctl .para{min-height:1.06rem}
+.inks{display:flex;margin-top:.14rem}
+.inks button{flex:1;height:.88rem;border-radius:.14rem;color:#FFF;font-size:.27rem;text-shadow:0 0 .08rem #000}
+.inks button+button{margin-left:.07rem}
+.inks .cur{box-shadow:inset 0 0 0 .07rem var(--air)}
+.shots{display:grid;grid-template-columns:repeat(5,1fr);grid-gap:.18rem}
+.shots button{position:relative;height:2.7rem;border-radius:.16rem;overflow:hidden;background:var(--s2)}
+.shots img{width:100%;height:100%;object-fit:cover}
+.shots span{position:absolute;left:0;right:0;bottom:0;padding:.4rem .18rem .1rem;font-size:.27rem;color:#FFF;text-align:left;background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.78))}
+.shots button:active{opacity:.6}
+/* 致谢 */
+.gifts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-gap:.3rem;margin:.1rem 0 .2rem}
+.gifts>div{display:flex;align-items:center;padding:.3rem;border-radius:.2rem;background:var(--s2)}
+.gifts img{flex:none;width:3.5rem;height:3.5rem;border-radius:.12rem;background:#FFF}
+.gifts .px{image-rendering:pixelated}
+.gifts div div{flex:1;min-width:0;margin-left:.36rem}
+.gifts h2{font-size:.46rem}
+.gifts p{margin-top:.08rem;font-size:.3rem;line-height:1.5;color:var(--t2)}
 .diag{font:400 .27rem/1.55 monospace;white-space:pre-wrap;word-break:break-all;-webkit-user-select:text;user-select:text}
 .ask{display:flex;align-items:center}
 .ask .n{flex:none;font-size:2.4rem;line-height:1.1;letter-spacing:.1rem}
@@ -272,6 +358,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 /* 打开软件时弹的「有新版」：左边喊话那一块让出来，照样能按 */
 #mask.half{left:12.8rem}
 #mask.half #sheet{width:13.4rem}
+#mask.wide #sheet{width:24rem}
 #mask.type{align-items:flex-start;padding-top:.3rem}
 #mask.type header{padding-top:.14rem}
 #mask.type .body{padding-bottom:.4rem}
@@ -296,7 +383,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .qr>div:last-child{margin-left:.6rem;flex:1}
 .qr p{font-size:.36rem;line-height:1.6}
 .qr .n{font-size:.62rem}
-.steps{counter-reset:s;list-style:none;margin:.1rem 0}
+.steps{counter-reset:s;list-style:none;margin:.1rem 0;display:grid;grid-template-columns:1fr 1fr}
 .steps li{counter-increment:s;display:flex;align-items:center;min-height:.92rem;font-size:.38rem}
 .steps li:before{content:counter(s);flex:none;width:.72rem;font:600 .72rem/1 N;color:var(--t3)}
 .para{font-size:.33rem;color:var(--t2);line-height:1.6}

@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
  * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
- * 场景: clip pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late
+ * 场景: clip pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake
  */
 public class ExtHarness {
     static Path play;
@@ -56,6 +56,7 @@ public class ExtHarness {
     public static void main(String[] a) throws Exception {
         play = Paths.get(a[0], ".play");
         ChannelConfig.set("127.0.0.1", Integer.parseInt(a[1]), "root", "");
+        Outside.wakeMs = 0;             // 别的场景要逐字节比对，前面不垫低音；垫的单独测，见 wake()
         guard(240);
         for (int i = 2; i < a.length; i++) {
             System.out.println("== " + a[i]);
@@ -100,10 +101,71 @@ public class ExtHarness {
             case "piece": piece(); break;
             case "full": full(); break;
             case "late": late(); break;
+            case "wake": wake(); break;
+            case "log": log(); break;
             case "selftest": self(true); break;
             case "selftest-stale": self(false); break;
             default: throw new IllegalArgumentException(s);
         }
+    }
+
+    /** 一直听着车外的日志：先补上刚才的，再接着听；中间换连接不漏；停了以后车外不留没人听的进程 */
+    static void log() throws Exception {
+        final java.io.File f = play.resolveSibling("slog.txt").toFile();
+        final String at = "avasSvr.1749122                 slog      0  [signalAdapter][1662]BCM3_DoorLockSts value:";
+        final java.text.SimpleDateFormat t = new java.text.SimpleDateFormat("MMM dd HH:mm:ss.SSS", java.util.Locale.US);
+        final java.util.function.BiConsumer<Long, String> put = (ago, s) -> {
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f, true)) { o.write((t.format(new java.util.Date(System.currentTimeMillis() - ago)) + "             " + s + "\n").getBytes("UTF-8")); }
+            catch (java.io.IOException e) { throw new RuntimeException(e); }
+        };
+        put.accept(3600000L, at + 2);
+        put.accept(4000L, "HMI.11634                 HMI       0  [PowerManager.cpp][102] lock cur=0,pre=1");
+        put.accept(3000L, "other.77                  slog      0  [signalAdapter][1662]BCM3_DoorLockSts value:9");
+        put.accept(2000L, at + 1);
+        final java.util.List<String> got = java.util.Collections.synchronizedList(new java.util.ArrayList<String>());
+        final int[] lost = {0};
+        LogTail.LIFE_MS = 5000;
+        LogTail.OVERLAP_MS = 2500;
+        LogTail.Sink sink = new LogTail.Sink() {
+            @Override public void line(String s, long age) { got.add((age == 0 ? "" : age < 0 ? "?" : age / 1000 + "秒前 ") + s.replaceAll(".*(value:|cur=|seq )", "")); }
+            @Override public void lost() { lost[0]++; }
+        };
+        LogTail l = new LogTail("avasSvr,HMI", CarLog.PAST, false, sink);
+        l.start();
+        for (int i = 0; i < 100 && l.steadyMs() < 300; i++) Thread.sleep(100);
+        String old = got.toString();
+        check(old.matches("\\[(3600|3601|3602|3603|3604)秒前 2, [4-7]秒前 0,pre=1, [2-5]秒前 1\\]"), "刚接上先补听已有的，知道各是多久以前的，别的程序的不要：" + old);
+        got.clear();
+        long t0 = System.currentTimeMillis();
+        put.accept(0L, at + 2);
+        put.accept(0L, "other.77                  slog      0  [signalAdapter][1662]BCM3_DoorLockSts value:9");
+        while (got.isEmpty() && System.currentTimeMillis() - t0 < 5000) Thread.sleep(10);
+        long lag = System.currentTimeMillis() - t0;
+        check(got.toString().equals("[2]") && lag < 1500, "新的一行马上就到（" + lag + " 毫秒）：" + got);
+        got.clear();
+        int n = 0;
+        for (t0 = System.currentTimeMillis(); System.currentTimeMillis() - t0 < 9000; Thread.sleep(100)) put.accept(0L, "avasSvr.1749122                 slog      0  tick seq " + n++);
+        Thread.sleep(700);
+        int miss = 0;
+        for (int i = 0; i < n; i++) if (!got.contains(String.valueOf(i))) miss++;
+        String calls = new String(java.nio.file.Files.readAllBytes(play.resolveSibling("slog_calls.txt")), "UTF-8");
+        int links = calls.split("-W", -1).length - 1;
+        check(miss == 0 && links >= 2 && lost[0] == 0, "中间换了 " + (links - 1) + " 次连接，" + n + " 行一行没漏（漏 " + miss + "）");
+        l.stop();
+        Thread.sleep(3500);
+        check(live().equals("0 / " + links), "停下以后，车外没有留下还在跑的日志工具：" + live());
+        calls = null;
+        LogTail none = new LogTail("nobody", "", false, sink);
+        none.start();
+        Thread.sleep(8500);
+        check(none.steadyMs() == 0 || live().startsWith("0 /"), "一轮下来一行都没有的，自己放掉连接：" + live());
+        none.stop();
+    }
+    /** 还在跑几个 / 一共开过几个 */
+    static String live() throws Exception {
+        String s = new String(java.nio.file.Files.readAllBytes(play.resolveSibling("slog_live.txt")), "UTF-8");
+        int a = s.split("\\+", -1).length - 1, b = s.split("-", -1).length - 1;
+        return (a - b) + " / " + a;
     }
 
     static void clip() throws Exception {
@@ -128,6 +190,91 @@ public class ExtHarness {
         p.play(loop, src(pcm));
         long d = System.currentTimeMillis() - t0;
         check(loop.round >= 2 && d < 2700, "循环播放在条件消失后停下（播了 " + loop.round + " 遍，" + d + "ms）");
+    }
+
+    /** 有几次启动时喇叭还被占着 */
+    static int busy() throws IOException {
+        int n = 0;
+        for (File f : play.toFile().listFiles((d, s) -> s.endsWith(".txt"))) if (Files.readAllLines(f.toPath()).contains("busy")) n++;
+        return n;
+    }
+
+    static int peak(byte[] b, int from, int to) {
+        int p = 0;
+        for (int i = from / 2; i < to / 2; i++) p = Math.max(p, Math.abs(s16(b, i)));
+        return p;
+    }
+
+    /** 喇叭歇着要一秒才醒：正式的声音一定要在醒了以后才开始。假喇叭一次只让一个进程用，没让出来就会失败 */
+    static void wake() throws Exception {
+        Outside.wakeMs = 1000;
+        final ExtPlayer p = ExtPlayer.get();
+        check(p.humReady() == null && p.keepAlive() && p.humReady() != null, "待命时就把叫醒用的低音传好了");
+        final byte[] pcm = tone(700, 440, 20000);
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试");
+        long t0 = System.currentTimeMillis();
+        p.play(j, src(pcm));
+        byte[] got = (byte[]) last(0)[0];
+        check(got.length == pcm.length + 16000 && Arrays.equals(Arrays.copyOfRange(got, 16000, got.length), pcm) && peak(got, 0, 16000) < 1700,
+                "歇着的时候放：前面垫 1 秒听不见的低音，正式的一点不少");
+        long off = j.startAt - (Long) last(0)[1] - 1000;         // 替身启动要时间，电脑忙时更久
+        check(off < 100 && off > -900, "进度从正式的声音开始算（差 " + off + "ms）");
+        /* 不垫的那份要另传一次，传得慢的话喇叭又歇了，还得垫；再下一次就是现成的 */
+        for (int i = 0; i < 2; i++) p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
+        check(Arrays.equals((byte[]) last(0)[0], pcm), "紧接着再放，喇叭还醒着，不垫");
+        Thread.sleep(700);
+
+        /* 松手播出：按住 7 秒多，低音放完一段接一段；松手马上放 */
+        p.rouse();
+        Thread.sleep(7300);
+        int hums = count();
+        t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.SHOUT, "b", "说的话"), src(tone(900, 500, 20000)));
+        long late = (Long) last(0)[1] - t0;
+        check(((byte[]) last(0)[0]).length == 900 * 16 && hums >= 4, "按住的时候就叫醒了，松手 " + late + "ms 就放，不用再等（低音接了 " + (hums - 3) + " 段）");
+        check((Long) last(1)[2] < 0, "正式的一开始，低音就停了");
+        Thread.sleep(700);
+        p.rouse();
+        Thread.sleep(500);
+        t0 = System.currentTimeMillis();
+        p.play(new ExtPlayer.Job(ExtPlayer.SHOUT, "b", "说的话"), src(tone(901, 500, 20000)));
+        int lead = ((byte[]) last(0)[0]).length / 16 - 901;
+        check(lead > 200 && lead < 900, "只按了半秒：差多少补多少（补了 " + lead + "ms）");
+        Thread.sleep(700);
+        p.rouse();
+        Thread.sleep(600);
+        p.hush();
+        Thread.sleep(300);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
+        check(busy() == 0, "录了又不放：低音停掉，喇叭马上让出来");
+
+        /* 实时：第一片没人说话就不放，让它接着醒；说话的那片等它醒了再放 */
+        LiveTalk.warmup();
+        Thread.sleep(2500);
+        final List<Long> at = new ArrayList<>();
+        LiveTalk t = new LiveTalk();
+        t.start();
+        t.onSent((b, ms) -> { synchronized (at) { at.add(ms); } });
+        t0 = System.currentTimeMillis();
+        t.rouse(p.humReady());
+        t.push(tone(480, 300, 60), 8000, false);
+        byte[] said = tone(480, 600, 9000);
+        t.push(said, 8000, true);
+        Thread.sleep(1500);
+        t.stop();
+        long first = at.isEmpty() ? -1 : at.get(0) - t0;
+        check(at.size() == 1 && Arrays.equals((byte[]) last(0)[0], said) && first >= 1000 && first < 1350, "实时喊话等喇叭醒了才放第一句（" + first + "ms），没人说话的那片不放");
+        check(busy() == 0, "从头到尾没有撞上喇叭被占用");
+        /* 什么都没说就松手：低音也要停掉 */
+        Thread.sleep(700);
+        t = new LiveTalk();
+        t.start();
+        t.rouse(p.humReady());
+        Thread.sleep(300);
+        t.stop();
+        Thread.sleep(300);
+        p.play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
+        check(busy() == 0 && Arrays.equals(Arrays.copyOfRange((byte[]) last(0)[0], 16000, got.length), pcm), "按一下没说话：低音停掉，别的声音照样放");
     }
 
     static ExtPlayer.Pcm src(final byte[] pcm) {

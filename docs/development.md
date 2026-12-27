@@ -10,7 +10,7 @@
 |---|---|
 | `car/` | 车机端。界面在 `assets/ui/`，和原生之间的接口都在 `TalkHost.java` 的 `/api/*` |
 | `phone/` | 手机端。界面在 `assets/ui/`，和原生之间的接口在 `Host.java` |
-| `shared/` | 两边共用：局域网协议 `Wire`、配对 `Pair`、在线更新 `Update`、换新版的外壳 `Shell` / `Runs` / `Again` / `Own`、运行记录 `Log`、把文件递给安装器和别的软件 `Give` |
+| `shared/` | 两边共用：局域网协议 `Wire`、配对 `Pair`、在线更新 `Update`、换新版的外壳 `Shell` / `Runs` / `Again` / `Own`、运行记录 `Log`、把文件递给安装器和别的软件 `Give`、背景图和视频 `Backdrop`（取景的换算在 `Fit`） |
 | `tools/` | 打包、发布、下载工具，生成字体、行车语和说明里的截图 |
 | `docs/` | 这份说明、截图、上游原来的说明 |
 
@@ -81,17 +81,36 @@ bash tools/release.sh
 - 自己处理闪退时，要接着调原来的 `UncaughtExceptionHandler`，外壳靠它知道新版闪退了。
 - 安卓 8 没有这个机制，一直走系统安装器。
 
+## 车辆信号从哪来
+
+坦克 400 的标准车辆属性是系统自带的样板数据：厂牌写着 `Toy Vehicle`，挡位永远是 P，电量永远是 100%。`VehicleMonitor` 认得出这种车，认出来就一项都不用。真的信号在车外系统的日志里（`slog2info`，只读），2026-12-27 实车看到的：
+
+| 日志里的一行 | 意思 |
+|---|---|
+| `[signalAdapter]…BCM3_DoorLockSts value:1` | 车门锁，1 是开着，2 以上当成锁着 |
+| `[signalAdapter]…PEPS2_SysPowerMod value:2` | 电源，0 断电、2 通电 |
+| `[signalAdapter]…LTurnLmpSts… value:1`、`RTurnLmpSts` | 左右转向灯，跟着灯一亮一灭 |
+| `[AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1…` | 挡位和车速。挡位的数字各是什么还没录到，所以倒挡要识别一次 |
+| `HMI … doorWarn=1 seatWarn=0` | 仪表的开门、安全带警告灯 |
+
+- `LogTail` 一直听着日志，`CarLog` 认上面这些行，`CarState` 把它和学会的信号、标准属性合成一份「车现在什么样」，`SceneLogic` 决定该响哪个场景。
+- 自带的认不出或者认错了，`SignalLearn` 让人跟着语音做两遍动作，`SignalMatch` 找出两遍都对得上的那一行。判断主要看时间和数值，名字只用来加一点分，换个车型也能用。
+- 锁了车屏幕就黑，所以判断的结果要能事后看：`Past` 记最近 40 次，`Trial` 试车时念出来，`BlackBox` 把那段时间的日志原样存下，跟着「导出日志」一起走。
+- 新认识了一行，先加进 `CarLog`，再把原文加进 `PureCheck` 的 `log` 那组。`car/test/ext_test.sh log` 用模拟的日志工具测断线、重连、补漏。
+
 ## 改代码前要知道的
 
 - 车机的 WebView 是 Chromium 66，不认 flex 的 `gap`、`clamp()`、`?.`、`??`，`contract_test.js` 会查。
 - **不要连接车厂的车辆服务**（`com.gwm.android.adapter.server` 等）：实车上会触发整车保护重启。车辆状态只走标准 Car API 和只读日志。
-- 安全带（`SEAT_BELT_BUCKLED`）在标准 Android 9 上只给系统软件读，电量（`EV_BATTERY_LEVEL`）要用户允许。坦克 400 上能不能读到还没验证，所以安全带有「识别信号」和「头一回挂挡提醒一次」两条退路。
+- `assets/ui/back.js` 两边各有一份，内容要一样；里面的取景换算要和 `Fit.java` 一样，`contract_test.js` 拿 `car/test/fit.txt` 对两边。背景视频由原生画在网页下面，网页自己的底要透明，不然看不见。
 - 车机上 `api.github.com` 连得通，`github.com` 的下载地址连不通，系统的下载管理器也不干活（上游在坦克 400 上试出来的），所以更新走接口给的附件地址、自己下载。发布里的文件名别改，`Update.java` 按名字认。
 - GitHub 的接口不登录时，同一个网络一小时只能问 60 次。所以只在打开软件时查一次，别改成定时查。
 - 要记进日志的用 `Log`（`com.car.talk.link`），别用 `android.util.Log`，后者导不出来。不要把用户打的字、密码写进去。
 - 车外喇叭长时间响可能会坏。新加能一直响的功能，要接上 `TooLong` 的 10 秒提醒。
 - 车外系统是 QNX，用 telnet 登录后调 `/bin/wave` 出声。确定能响的是 8 kHz、16 位、单声道；16 kHz 会静音；48 kHz（设置里的「高清」）还没在坦克 400 上试过。
-- 一次登录要 1.4～2.7 秒，所以连接是常备的。车外同时登录的数量有限（QNX 默认 8 个终端，别的软件也要用），平时占 4 个，认了锁车信号再加一个。
+- 一次登录要 1.4～2.7 秒，所以连接是常备的。车外同时登录的数量有限（QNX 默认 8 个终端，别的软件也要用），平时占 5 个：4 个出声，1 个听日志。换日志连接的那几秒、识别和试车的时候再多一两个，用完要关干净，留在车外的 `slog2info` 会让后面的登录被拒。
+- 车外喇叭安静一阵会歇着，来了声音才醒，开头将近一秒就没了（从实车现象推断的，还没量过）。所以出声前由 `Outside` 垫一段听不见的低音，长短在 `wakeMs`，`Tune` 能用车里的话筒量出来。新加会出声的地方，要走 `ExtPlayer`、`ExtStream`，别绕过去。
+- 实时喊话先过 `LiveGain`：把话筒里的说话声放大到正常大小，再减掉 `EchoPath` 算出来的回音。坦克 400 的车内话筒录到的说话声只有 -33～-38 dB，按别的车定死的倍数放，会比「松手播出」小十几 dB。改了这里要跑 `car/test/pure_test.sh loop`，它模拟车外的声音又传回话筒。
 - 发给车外的一行命令连换行不能超过 255 字节，超了会被终端截断。加了新命令要写进 `PureCheck` 的 `cmd` 那组。
 - 音频数据要等车外回 `CTGO_` 才能发，发早了会丢。车外不会回的话 `QnxClient.way` 自动换回上游的老写法。
 - 自检里的车外系统是模拟的（`car/test/fakeqnx/`），能模拟连接卡死、登录满了、存储满了、丢字、缺命令。真车上的声音效果、锁车时机、信号能不能读到，只能上车验证。

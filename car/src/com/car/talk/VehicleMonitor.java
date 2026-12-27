@@ -52,6 +52,7 @@ public final class VehicleMonitor {
     public static final int PROP_BELT = 0x15200B82;          // SEAT_BELT_BUCKLED (按座位分的 bool)
     public static final int PROP_BATTERY = 0x11600309;       // EV_BATTERY_LEVEL (float Wh)
     public static final int PROP_CAPACITY = 0x11600106;      // INFO_EV_BATTERY_CAPACITY (float Wh)
+    private static final int PROP_MAKE = 0x11100101;         // INFO_MAKE（厂牌，不是车架号）
     /** 读电量要用户点头的权限。车机系统里没有这一项时不用问 */
     static final String ENERGY = "android.car.permission.CAR_ENERGY";
 
@@ -83,6 +84,8 @@ public final class VehicleMonitor {
     private static volatile int discoveredCount = 0;
     private static volatile SignalListener signalListener = null;
     private static volatile boolean fastPollRequested = false;
+    /** 属性全是系统自带的样板数据，一项都信不得 */
+    private static volatile boolean toy = false;
 
     private static volatile VehicleMonitor sharedInstance;
 
@@ -139,9 +142,20 @@ public final class VehicleMonitor {
     public static boolean isParked() { return gear == 4; }
     public static long lastEventMs() { return lastEventMs; }
     public static int discoveredCount() { return discoveredCount; }
+    static boolean toy() { return toy; }
 
-    /** 短时间不让车机睡过去：锁车熄屏的那几秒要把声音放完，识别信号时要一直记录。到时自动放开 */
-    public void acquireShortWakeLock(long timeoutMs) {
+    private long awakeUntil;
+
+    /**
+     * 短时间不让车机睡过去：锁车熄屏的那几秒要把声音放完，识别信号、试车时要一直记录。到时自动放开。
+     * 已经说好要醒着更久的，不会被后来的改短：试车、识别锁车时一定会熄屏，熄屏又只要几秒。
+     */
+    public void acquireShortWakeLock(long timeoutMs) { awake(timeoutMs, false); }
+
+    /** 试车提前结束了，不用再一直醒着。留几秒把手里的声音放完 */
+    void letSleep() { awake(8000, true); }
+
+    private void awake(long ms, boolean sooner) {
         try {
             PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
             if (pm == null) return;
@@ -150,7 +164,9 @@ public final class VehicleMonitor {
                     shortWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cartalk:scene");
                     shortWakeLock.setReferenceCounted(false);
                 }
-                shortWakeLock.acquire(Math.max(500L, timeoutMs));
+                long now = android.os.SystemClock.elapsedRealtime(), until = now + Math.max(500L, ms);
+                awakeUntil = sooner ? until : Math.max(until, awakeUntil);
+                shortWakeLock.acquire(awakeUntil - now);
             }
         } catch (Throwable ignore) { }
     }
@@ -244,6 +260,10 @@ public final class VehicleMonitor {
             Log.w(TAG, "ICarProperty 已连接 " + propIface.getClass().getSimpleName());
 
             discoverAvailableProperties();
+            /* 坦克 400 的车辆服务没接到真车上：厂牌是「Toy Vehicle」，挡位永远是 P、电量永远是 100%、手刹永远拉着。
+               2026-12-27 实车查到的，每一项的状态也都是「不可用」。这种车只听车外日志，见 CarLog */
+            toy = "Toy Vehicle".equals(String.valueOf(value(PROP_MAKE, 0)));
+            if (toy) { Log.w(TAG, "车辆属性是系统自带的样板数据，不用它"); return; }
             installListener();
             pollOnce();
             polling = true;
@@ -357,7 +377,7 @@ public final class VehicleMonitor {
     static Map<String, String> readAll() {
         Map<String, String> out = new HashMap<String, String>();
         VehicleMonitor m = sharedInstance;
-        if (m == null || m.propIface == null) return out;
+        if (m == null || m.propIface == null || toy) return out;
         Map<Integer, int[]> list;
         synchronized (m.propAreas) { list = new HashMap<Integer, int[]>(m.propAreas); }
         for (Map.Entry<Integer, int[]> e : list.entrySet()) {
@@ -379,7 +399,7 @@ public final class VehicleMonitor {
 
     private String readText(int prop, int area) {
         Object p = propIface;
-        if (p == null) return null;
+        if (p == null || toy) return null;
         try {
             Object v = safeGetVal(p.getClass().getMethod("getProperty", int.class, int.class), p, prop, area);
             if (v == null || v.getClass().isArray()) return null;
@@ -390,9 +410,17 @@ public final class VehicleMonitor {
         }
     }
 
+    /** 不管状态，读到什么是什么；读不到返回 null */
+    private Object value(int prop, int area) {
+        try {
+            Object v = propIface.getClass().getMethod("getProperty", int.class, int.class).invoke(propIface, prop, area);
+            return v == null ? null : v.getClass().getMethod("getValue").invoke(v);
+        } catch (Throwable t) { return null; }
+    }
+
     private synchronized void pollOnce() {
         Object p = propIface;
-        if (p == null) return;
+        if (p == null || toy) return;
         try {
             Method get = p.getClass().getMethod("getProperty", int.class, int.class);
             // 1. 车速与档位（实车核心链路）
@@ -546,20 +574,28 @@ public final class VehicleMonitor {
         Object v = getVal(get, propIface, propId, areaId);
         if (v == null) SKIP.put(id, System.currentTimeMillis() + 60000);
         else if (until != null) SKIP.remove(id);
-        return v;
+        return v == DOUBT ? null : v;
     }
+
+    /** 状态不是「可用」的读数先不信，等它自己变过一次：有的车机拿固定的假数据填着 */
+    private static final Object DOUBT = new Object(), PROVEN = new Object();
+    private static final Map<Long, Object> FIRST = new java.util.concurrent.ConcurrentHashMap<Long, Object>();
 
     private static Object getVal(Method get, Object propIface, int propId, int areaId) {
         try {
             Object pv = get.invoke(propIface, propId, areaId);
             if (pv == null) return null;
-            try {
-                Object st = pv.getClass().getMethod("getStatus").invoke(pv);
-                // CarPropertyValue.STATUS_UNAVAILABLE == 1 or 2 varies across Android 9 GWM;
-                // Tank 400 returns status=1 or 0 with non-null value when valid.
-                if (st instanceof Number && ((Number) st).intValue() >= 2) return null;
-            } catch (Throwable ignore) { }
-            return pv.getClass().getMethod("getValue").invoke(pv);
+            int st = 0;
+            try { st = ((Number) pv.getClass().getMethod("getStatus").invoke(pv)).intValue(); } catch (Throwable ignore) { }
+            if (st >= 2) return null;
+            Object v = pv.getClass().getMethod("getValue").invoke(pv);
+            if (st == 0 || v == null) return v;
+            Long id = ((long) propId << 32) | (areaId & 0xFFFFFFFFL);
+            Object f = FIRST.get(id);
+            if (f == PROVEN) return v;
+            if (f != null && !f.equals(v)) { FIRST.put(id, PROVEN); return v; }
+            FIRST.put(id, v);
+            return DOUBT;
         } catch (Throwable ignore) {
             return null;
         }

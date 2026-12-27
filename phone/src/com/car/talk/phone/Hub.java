@@ -8,6 +8,7 @@ import android.os.SystemClock;
 import android.widget.Toast;
 
 import com.car.talk.link.Again;
+import com.car.talk.link.Backdrop;
 import com.car.talk.link.Log;
 import com.car.talk.link.Update;
 
@@ -28,6 +29,8 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     final Voice voice;
     /** 手机端自己的更新；替车机下的更新，下好就传过去 */
     final Update mine, cars;
+    /** 手机端自己的背景；替车机挑的背景，取好景就传过去 */
+    final Backdrop back, carBack;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile MainActivity ui;
 
@@ -50,6 +53,11 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
             @Override public void got(File f) { if (link.on()) files.push(f); }
         });
         mine.clean();
+        back = new Backdrop(c, "bg", true, new Backdrop.Ear() {
+            @Override public void changed() { MainActivity a = ui; if (a != null) a.look(); Hub.this.changed(); }
+            @Override public boolean busy() { return false; }        // 手机放得动；「一直开着」时也不该一直停住
+        });
+        carBack = new Backdrop(c, "bgcar", false, null);
     }
 
     // ---------------------------------------------------------------- 界面来了、走了

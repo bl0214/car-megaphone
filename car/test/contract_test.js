@@ -10,7 +10,8 @@ fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSyn
 const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
 fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
 java.Update = link.Update;
-const ui = read('assets/ui/ui.js'), css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
+java.Backdrop = link.Backdrop;
+const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -36,10 +37,10 @@ console.log('== 字段');
 mock['music/play']({id: 'm1'});
 mock.play({ref: 'lib:s1'});
 const data = {
-  S: [mock.state(), ['TalkHost', 'RecShout', 'PhoneLink']],
-  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink', 'Update']],
+  S: [mock.state(), ['TalkHost', 'RecShout', 'PhoneLink', 'BallTalk', 'Backdrop']],
+  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink', 'Update', 'Tune']],
   M: [mock.music({}).play, ['MusicEngine', 'MusicLib', 'TalkHost']],
-  C: [mock.scene().scene, ['Scenes', 'SignalLearn']]
+  C: [mock.scene().scene, ['Scenes', 'SignalLearn', 'Trial', 'Past']]
 };
 /* 假接口故意不给的：只有出过问题的车上才有 */
 const RARE = {U: ['factory'], S: ['at']};      // S.at 是页面自己记的收到时间
@@ -58,9 +59,21 @@ Object.keys(data).forEach(k => {
   });
   check(!wrong.length, '页面读的 ' + k + '.* 都存在', [...new Set(wrong)].join(' '));
 });
+/* 背景、最近说过的：另外拉的，不在上面四份里 */
+const rows = {bg: [mock.bg().bg, 'Backdrop'], take: [mock.takes().list[0], 'Takes']};
+rows.bg[0] = Object.assign({}, rows.bg[0], mock['bg/pick']({path: '/storage/U/0/a.jpg'}).bg);
+Object.keys(rows).forEach(k => { const lost = lack(Object.keys(rows[k][0]), all(/put\("(\w+)"/g, java[rows[k][1]])); check(!lost.length, (k === 'bg' ? '背景' : '最近说过的') + '的字段原生都给', lost.join(' ') || Object.keys(rows[k][0]).join(' ')); });
+check(!lack(all(/\bb\.(\w+)/g, back), Object.keys(rows.bg[0])).length, '取景用到的字段都有', lack(all(/\bb\.(\w+)/g, back), Object.keys(rows.bg[0])).join(' '));
 const setBody = java.TalkHost.slice(java.TalkHost.indexOf('private JSONObject settings('), java.TalkHost.indexOf('private JSONObject settings(') + 2200);
 const keys = all(/\b(?:seg|sw)\('set\.(\w+)'/g, ui);
 check(keys.length > 5 && keys.every(k => setBody.includes('"' + k + '"')), '每个设置项原生都会存', keys.join(' '));
+
+console.log('== 背景取景');
+check(back === fs.readFileSync(path.join(ROOT, '../phone/assets/ui/back.js'), 'utf8'), '车机端和手机端用的是同一份');
+check(/<script src="back\.js"><\/script>\s*<script src="ui\.js">/.test(read('assets/ui/index.html')), '页面先装取景，再装界面');
+const Fit = vm.runInNewContext(back + ';Fit', {}), table = read('test/fit.txt').split(/\r?\n/).filter(l => l && l[0] !== '#').map(l => l.split(' ').map(Number));
+const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fit.gap(p, v[2], v[3]) !== !!v[11] || p.some((x, i) => Math.abs(x - v[7 + i]) > 0.11); });
+check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
 console.log('== 页面');
 const DoBody = ui.slice(ui.indexOf('var Do = {')), acts = all(/data-do="(\w+)/g, ui).concat(all(/\bbtn\('(\w+)/g, ui), all(/\b(?:seg|sw)\('(\w+)'/g, ui));
@@ -69,7 +82,7 @@ check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length 
 const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, ui);
 check(icons.length > 10 && !lack(want, icons).length, '用到的图标都画了', lack(want, icons).join(' '));
 /* 车机是 Chromium 66：这些写法要么不认，要么不起作用 */
-const code = ui.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), style = css.replace(/\/\*[\s\S]*?\*\//g, '');
+const code = (back + ui).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), style = css.replace(/\/\*[\s\S]*?\*\//g, '');
 const newJs = code.match(/\?\.[a-zA-Z_[(]|\?\?|\.flat\(|\.flatMap\(|\.replaceAll\(|\.at\(-|fromEntries|#[a-z]+\s*=/g) || [];
 check(!newJs.length, '脚本没用车机不认识的写法', newJs.join(' '));
 const newCss = style.match(/(?:^|[;{])\s*(?:gap|row-gap|column-gap|inset|aspect-ratio|backdrop-filter)\s*:|\b(?:clamp|min|max)\(|conic-gradient|:is\(|:where\(|:has\(|\ddvh/gm) || [];
