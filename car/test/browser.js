@@ -28,7 +28,10 @@ async function go(url, sel) {
   }
   throw new Error('页面打不开 ' + url);
 }
-const touch = (type, x, y) => send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x, y}]});
+/** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去按，会按到别处：截过图的，按之前等它重新画过两遍 */
+let shaken = false;
+const still = async () => { if (shaken) { shaken = false; await js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})'); } };
+const touch = async (type, x, y) => { const up = type === 'touchEnd' || type === 'touchCancel'; if (!up) await still(); return send('Input.dispatchTouchEvent', {type, touchPoints: up ? [] : [{x, y}]}); };
 async function at(sel, n) {
   const p = await js(`(function(){var e=document.querySelectorAll(${JSON.stringify(sel)})[${n || 0}];if(!e)return null;e.scrollIntoView({block:'nearest'});var r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
   if (!p) throw new Error('页面上没有 ' + sel);
@@ -37,12 +40,10 @@ async function at(sel, n) {
 /** 等 code 成立，最多等 8 秒。跟着状态走，不按固定时间等，电脑忙的时候也不会误报 */
 async function till(code) { for (const t = Date.now(); Date.now() - t < 8000; await sleep(50)) if (await js(code)) return true; return false; }
 async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(160); }
-/** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去点，会点到别处：等它重新画过两遍 */
-const settle = () => js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})');
 async function shot(name) {
   const r = await send('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(r.data, 'base64'));
-  await settle();
+  shaken = true;
 }
 function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
 const doing = d => `[data-do="${d}"]`, text = sel => js(`(document.querySelector(${JSON.stringify(sel)})||{textContent:''}).textContent`);
@@ -605,7 +606,7 @@ const STEPS = {
   },
   /* 自己的背景 */
   async back() {
-    const b = k => js('ED.b.' + k), pic = () => js(`document.body.classList.contains('pic')`), two = (type, p) => send('Input.dispatchTouchEvent', {type, touchPoints: p.map((q, i) => ({x: q[0], y: q[1], id: i + 1}))});
+    const b = k => js('ED.b.' + k), pic = () => js(`document.body.classList.contains('pic')`), two = async (type, p) => { if (p.length) await still(); return send('Input.dispatchTouchEvent', {type, touchPoints: p.map((q, i) => ({x: q[0], y: q[1], id: i + 1}))}); };
     await tap('[data-tab=setup]');
     await tap(doing('page:look'));
     await shot('back-none');

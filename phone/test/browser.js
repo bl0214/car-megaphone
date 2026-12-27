@@ -28,21 +28,22 @@ async function go(url, sel) {
 }
 /** 等 code 成立，最多等 8 秒。跟着状态走，不按固定时间等，电脑忙的时候也不会误报 */
 async function till(code) { for (const t = Date.now(); Date.now() - t < 8000; await sleep(50)) if (await js(code)) return true; return false; }
-const touch = (type, x, y) => send('Input.dispatchTouchEvent', {type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{x, y}]});
+/** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去按，会按到别处：截过图的，按之前等它重新画过两遍 */
+let shaken = false;
+const still = async () => { if (shaken) { shaken = false; await js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})'); } };
+const touch = async (type, x, y) => { const up = type === 'touchEnd' || type === 'touchCancel'; if (!up) await still(); return send('Input.dispatchTouchEvent', {type, touchPoints: up ? [] : [{x, y}]}); };
 async function at(sel, n) {
   const p = await js(`(function(){var e=document.querySelectorAll(${JSON.stringify(sel)})[${n || 0}];if(!e)return null;e.scrollIntoView({block:'nearest'});var r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
   if (!p) throw new Error('页面上没有 ' + sel);
   return p;
 }
 async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(200); }
-/** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去点，会点到别处：等它重新画过两遍 */
-const settle = () => js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})');
-async function shot(name) { const r = await send('Page.captureScreenshot', {format: 'png'}); fs.writeFileSync(path.join(out, 'p-' + name + '.png'), Buffer.from(r.data, 'base64')); await settle(); }
+async function shot(name) { const r = await send('Page.captureScreenshot', {format: 'png'}); fs.writeFileSync(path.join(out, 'p-' + name + '.png'), Buffer.from(r.data, 'base64')); shaken = true; }
 function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
 const doing = d => `[data-do="${d}"]`, h1 = () => js(`document.querySelector('#stage h1').textContent`), st = () => js(`document.querySelector('#stage').dataset.s`);
 const open = async q => { await go('http://127.0.0.1:' + HTTP + '/' + (q || ''), '#stage'); await sleep(500); await js('document.fonts.ready.then(function(){return 1})'); };
 const key = () => at('#stage .key'), text = sel => js(`(document.querySelector(${JSON.stringify(sel)})||{textContent:''}).textContent`), QUICK = '.quick button:not(.had)';
-const two = (type, p) => send('Input.dispatchTouchEvent', {type, touchPoints: p.map((q, i) => ({x: q[0], y: q[1], id: i + 1}))});
+const two = async (type, p) => { if (p.length) await still(); return send('Input.dispatchTouchEvent', {type, touchPoints: p.map((q, i) => ({x: q[0], y: q[1], id: i + 1}))}); };
 
 const STEPS = {
   async join() {
@@ -243,9 +244,9 @@ const STEPS = {
     await tap(doing('trial:0')); await tap(doing('pastClear')); await sleep(200); check(!await js('__mock.scene.trial.on') && /还没有认出过/.test(await text('.scroll')), '结束试车，清掉记录');
     check(await js('goBack()') && await js('page') === 'scene', '返回键回到场景');
     await tap(doing('scene:reverse')); await sleep(200); await tap(doing('learn:reverse')); await sleep(100); await shot('learn'); check(/踩住刹车，车后面别站人/.test(await text('#sheet')), '倒挡也能识别，先提醒踩住刹车');
-    await tap(doing('learnOp:start')); await sleep(1400); await shot('learn-run'); check(/第 [12] 步：/.test(await text('#sheet')), '在车外也看得到念到哪一步');
-    await js(`__phone.d.phase='find';__me()`); await sleep(200); check(/断开了/.test(await text('#sheet')), '断开了说清楚，车机那边不受影响'); await js(`__phone.d.phase='on';__me()`); await sleep(2700); await shot('learn-done');
-    check(/认出来了，已经用上/.test(await text('#sheet')) && await js('__mock.scene.learned.reverse'), '连回来接着看，认出来就用上'); await js('closeSheet()');
+    await tap(doing('learnOp:start')); check(await till(`/第 [12] 步：/.test($('#sheet').textContent)`), '在车外也看得到念到哪一步'); await shot('learn-run');
+    await js(`__phone.d.phase='find';__me()`); await sleep(200); check(/断开了/.test(await text('#sheet')), '断开了说清楚，车机那边不受影响'); await js(`__phone.d.phase='on';__me()`);
+    check(await till(`/认出来了，已经用上/.test($('#sheet').textContent)&&__mock.scene.learned.reverse`), '连回来接着看，认出来就用上'); await shot('learn-done'); await js('closeSheet()');
     await open('?oldcar=1.6.0'); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('page:scene')); await sleep(200); check(!await js(`document.querySelector('[data-do="page:sig"]')`), '车机端还是旧的，不放车辆信号');
     await tap(doing('scene:belt')); await sleep(200); check(!await js(`document.querySelector('[data-do^="learn:"]')`) && /在车机的「场景 → 安全带」里可以识别/.test(await text('.row .d')), '旧车机端：说清楚去车机上识别');
   },
