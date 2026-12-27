@@ -24,6 +24,8 @@ async function at(sel, n) {
 }
 async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(200); }
 const act = d => tap(`[data-do="${d}"]`), tab = t => tap(`[data-tab=${t}]`);
+/** 等到页面上成了某个样子，最多 20 秒 */
+async function till(code) { for (let i = 0; i < 100; i++) { if (await js('!!(' + code + ')')) return; await sleep(200); } throw new Error('等不到 ' + code); }
 let view;
 const grab = async clip => (await send('Page.captureScreenshot', {format: 'png', clip: clip || view})).data;
 
@@ -155,9 +157,9 @@ async function live(ms) {
   await touch('touchStart', x, y);
   await sleep(ms || 3400);
 }
-/** 车机后面靠右叠一台手机 */
-const duo = (name, a, b) => frame(name, `<div class="duo">${img('car', a)}${img('phone', b)}</div>`,
-  '.duo{position:relative;width:1560px;height:620px}.duo .car{position:absolute;left:0;top:52px}.duo .phone{position:absolute;right:0;top:0}');
+/** 车机前面叠一台手机，靠右；右边有要紧的字就放左边 */
+const duo = (name, a, b, left) => frame(name, `<div class="duo">${img('car', a)}${img('phone', b)}</div>`,
+  `.duo{position:relative;width:1560px;height:620px}.duo .car{position:absolute;${left ? 'right' : 'left'}:0;top:52px}.duo .phone{position:absolute;${left ? 'left' : 'right'}:0;top:0}`);
 const S = {
   /** 最上面那张：车机和手机一起 */
   async hero() {
@@ -176,6 +178,20 @@ const S = {
   },
   async say() { await car(); await tab('sound'); await sleep(200); await frame('say', img('car', await grab())); },
   async scene() { await car(); await tab('scene'); await act('scene:reverse'); await sleep(200); await frame('scene', img('car', await grab())); },
+  /** 识别信号：车机上正要开始，手机上已经认出来了 */
+  async learn() {
+    await car(); await tab('scene'); await act('scene:reverse'); await act('learn:reverse'); await sleep(300); const a = await grab();
+    await phone(); await tab('setup'); await act('page:scene'); await sleep(200); await act('scene:charge'); await sleep(200); await act('learn:charge'); await act('learnOp:start');
+    await till(`/认出来了，已经用上/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
+    await duo('learn', a, await grab());
+  },
+  /** AI：车机上问了一句，手机上刚填好 */
+  async mind() {
+    await car('?ai=1'); await tab('setup'); await act('page:mind'); await sleep(300); await act('mindQuick:0'); await till('MD.turns.length===2&&!MD.busy'); await sleep(400); const a = await grab();
+    await phone(); await tab('setup'); await act('page:mind'); await sleep(200); await act('mindSet'); await js(`document.querySelector('#m_key').value='sk-demo-7Qm2'`); await act('mindLink');
+    await till(`/连上了/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
+    await duo('mind', a, await grab(), true);
+  },
   async ball() { await car(); await tab('setup'); await act('set.ball_form:card'); await sleep(250); await frame('ball', img('car', await grab())); },
   async light() { await car('?theme=light'); await sleep(200); await frame('light', img('car', await grab())); },
   async update() { await car('?new=1'); await sleep(900); await frame('update', img('car', await grab())); },
@@ -202,8 +218,7 @@ const S = {
     await phone('?phase=pick&first=1'); await sleep(400); await tap('#stage .acts .btn'); await sleep(500);
     const code = await js(`document.querySelector('.code').textContent`), b = await grab();
     await car(); await js(`__mock.d.phone.ask={code:${JSON.stringify(code)},name:'小米 14'};refresh()`); await sleep(500);
-    await frame('pair', `<div class="pair">${img('car', await grab())}${img('phone', b)}</div>`,
-      '.pair{position:relative;width:1560px;height:620px}.pair .car{position:absolute;right:0;top:52px}.pair .phone{position:absolute;left:0;top:0}');
+    await duo('pair', await grab(), b, true);
   },
   /** 会动的：按住、录、松手、播到车外。白圈是手指 */
   async demo() {

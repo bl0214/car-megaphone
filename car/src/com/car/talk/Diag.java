@@ -75,6 +75,8 @@ final class Diag {
 
         s.append("\n== 车辆信号\n");
         s.append(Scenes.get(c).car().about());
+        int[] n = Brief.count(Scenes.get(c).book().json());
+        s.append("信号记忆库：好的 ").append(n[0]).append(" 条，标成不对的 ").append(n[1]).append(" 条\nAI 助手：").append(TalkHost.get(c).mindAbout()).append('\n');
         Map<String, String> p = new TreeMap<String, String>(VehicleMonitor.readAll());
         for (Map.Entry<String, String> e : p.entrySet()) s.append(e.getKey()).append(" = ").append(e.getValue()).append('\n');
         if (p.isEmpty()) s.append("标准车辆属性用不上\n");

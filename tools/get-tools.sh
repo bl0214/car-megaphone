@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 备齐打包和测试要用的东西，下到 tools/.cache/（不入库），版本和哈希都固定。在 Windows 的 Git Bash 里跑：
-#   export $(bash tools/get-tools.sh)            # 全要：BT JAR JAR34 CHROME 就都设好了
-#   export $(bash tools/get-tools.sh jar28)      # 只要其中几样：jar28 jar34 bt chrome
+#   export $(bash tools/get-tools.sh)            # 全要：BT JAR JAR34 JSON CHROME 就都设好了
+#   export $(bash tools/get-tools.sh jar28)      # 只要其中几样：jar28 jar34 json bt chrome
 # 另外要自己装：JDK 17（设好 JAVA_HOME）、Node 20 以上、Python 3
 set -Eeuo pipefail
 trap 'echo "::error::get-tools.sh 第 $LINENO 行出错：$BASH_COMMAND" >&2' ERR
@@ -25,13 +25,17 @@ with zipfile.ZipFile(src) as z:
 say() { echo "$1=$(cygpath -m "$D/$2")"; }
 
 SDK=https://dl.google.com/android/repository
-[ $# -gt 0 ] || set -- jar28 jar34 bt chrome
+[ $# -gt 0 ] || set -- jar28 jar34 json bt chrome
 for x in "$@"; do
   case $x in
     jar28)  need android-28 8452dbbf9668a428abb243c4f02a943b7aa83af3cca627629a15c4c09f28e7bd $SDK/platform-28_r06.zip '*/android.jar'
             say JAR android-28/android-9/android.jar;;
     jar34)  need android-34 16fdb74c55e59ae3ef52def135aec713508467bd56d7dabcd8c9be31fa8b20f3 $SDK/platform-34-ext7_r03.zip '*/android.jar'
             say JAR34 android-34/android-34/android.jar;;
+    json)   # android.jar 里的 org.json 是空壳，在电脑上跑测试要这份从安卓源码抽出来的
+            need android-json dfb7bae2f404cfe0b72b4d23944698cb716b7665171812a0a4d0f5926c0fac79 \
+              https://repo1.maven.org/maven2/com/vaadin/external/google/android-json/0.0.20131108.vaadin1/android-json-0.0.20131108.vaadin1.jar 'org/*'
+            say JSON android-json;;
     bt)     need build-tools-34 9be665ad74ef22bf0e489b37db465074484df79b95f26d759945d5c25a47b326 $SDK/build-tools_r34-windows.zip \
               '*/aapt2.exe' '*/zipalign.exe' '*/libwinpthread-1.dll' '*/lib/d8.jar' '*/lib/apksigner.jar'
             say BT build-tools-34/android-14;;

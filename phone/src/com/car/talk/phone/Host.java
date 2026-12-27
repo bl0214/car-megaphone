@@ -42,8 +42,10 @@ final class Host {
         sp = a.getSharedPreferences("phone", Context.MODE_PRIVATE);
     }
 
-    /** 定时来拉的不记，别的都记一笔，排查时好对时间。打的字不记 */
-    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "me/bg", "car/state", "car/setup", "car/scene", "car/music", "car/say", "car/takes", "car/bg");
+    /** 定时来拉的不记，别的都记一笔，排查时好对时间 */
+    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "me/bg", "car/state", "car/setup", "car/scene", "car/music", "car/say", "car/takes", "car/bg"),
+            /* 打的字、密钥在里面，只记是哪一种操作；光是来看看的不记 */
+            SHY = Arrays.asList("me/tts", "me/mind", "car/book");
 
     @JavascriptInterface public String call(String s) {
         try {
@@ -52,8 +54,9 @@ final class Host {
             final String path = r.optString("path");
             JSONObject b0 = r.optJSONObject("body");
             final JSONObject b = b0 == null ? new JSONObject() : b0;
-            if (!POLL.contains(path) && !"shown".equals(b.optString("op"))) {
-                Log.i("点了", path + (path.equals("me/tts") ? "" : " " + b));
+            String op = b.optString("op"), more = " " + (SHY.contains(path) ? op : b);
+            if (!POLL.contains(path) && !op.equals("shown") && !(op.length() == 0 && path.matches("me/mind|car/book"))) {
+                Log.i("点了", path + (more.length() > 400 ? more.substring(0, 400) + "…" : more));
                 if (!path.equals("me/up")) hub.acted = SystemClock.elapsedRealtime();
             }
             if (path.startsWith("car/")) {
@@ -147,6 +150,13 @@ final class Host {
             case "me/share": return done(ui.view(hub.files.share()));
             case "me/issues": return done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/shimmerjordan/car-megaphone/issues"))));
             case "me/bg": return ok().put("bg", hub.back.json());
+            /* AI 助手，op 见 Mind.handle；look 看看会发什么、give 也给车机用，要等一会儿 */
+            case "me/mind": return b.optString("op").matches("look|give") ? null : hub.mind.handle(b).put("car", hub.twin.json());
+            /* 到哪里申请密钥 */
+            case "me/key": {
+                String url = b.optString("url");
+                return url.startsWith("https://") ? done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))) : CarLink.err("打不开这个地址");
+            }
             case "me/buzz": ui.buzz(); return ok();
             case "me/bar": ui.bar(b.optString("top"), b.optString("bottom"), b.optBoolean("dark")); return ok();
             default: return null;
@@ -161,6 +171,11 @@ final class Host {
                 if (t.length() == 0) return CarLink.err("先打几个字");
                 byte[] wav = hub.voice.speak(t);
                 return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", t.length() > 24 ? t.substring(0, 24) : t, wav, false);
+            }
+            case "me/mind": {
+                if (b.optString("op").equals("look")) return ok().put("text", hub.mind.look(b.optString("acts")));
+                String why = hub.twin.give();
+                return why.length() > 0 ? CarLink.err(why) : hub.mind.json().put("car", hub.twin.json());
             }
             /* 背景：take 收拾刚挑的那个，等着取景 / set 用上、调位置 / clear 不用了 / send 传给车机 */
             case "me/bg/take": {
@@ -236,7 +251,7 @@ final class Host {
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
                 .put("mode", sp.getString("mode", "hold")).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
-                .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.NAME)
+                .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.NAME).put("ai", hub.mind.on())
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }

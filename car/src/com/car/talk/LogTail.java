@@ -26,6 +26,7 @@ final class LogTail {
     }
 
     private final String from, past;
+    private final int most;
     private final boolean must;
     private final Sink sink;
     private volatile boolean on;
@@ -34,12 +35,14 @@ final class LogTail {
 
     /**
      * @param from 只听这几个程序，逗号隔开；空 = 全听
-     * @param past 刚接上时先从已有的日志里找这几种（grep -E 的写法）；空 = 不找
+     * @param past 刚接上时先从已有的日志里找这几种（grep -E 的写法，前面加 (?i) 就不分大小写）；空 = 不找。写得太长时，后面几种不要
+     * @param most 最多补听多少行旧的
      * @param must false = 听了一轮一行都没有，就不占着车外的连接了
      */
-    LogTail(String from, String past, boolean must, Sink sink) {
+    LogTail(String from, String past, int most, boolean must, Sink sink) {
         this.from = from;
         this.past = past;
+        this.most = most;
         this.must = must;
         this.sink = sink;
     }
@@ -107,7 +110,9 @@ final class LogTail {
 
     /** 刚接上：锁车、解锁可能就是几秒前的事，从已有的日志里补回来 */
     private void older(QnxClient q) throws IOException {
-        String out = q.run(command() + " 2>/dev/null | grep -E '" + past + "' | tail -n 40", 9000);
+        String what = past.replace("(?i)", ""), head = command() + " 2>/dev/null | grep -" + (what.equals(past) ? "E" : "iE") + " '", end = "' | tail -n " + most;
+        while (head.length() + what.length() + end.length() > QnxClient.LINE_MAX - 40 && what.indexOf('|') > 0) what = what.substring(0, what.lastIndexOf('|'));
+        String out = q.run(head + what + end, 9000);
         Calendar c = Calendar.getInstance();
         long day = ((c.get(Calendar.HOUR_OF_DAY) * 60L + c.get(Calendar.MINUTE)) * 60 + c.get(Calendar.SECOND)) * 1000 + c.get(Calendar.MILLISECOND);
         for (String s : out.split("[\r\n]+")) {

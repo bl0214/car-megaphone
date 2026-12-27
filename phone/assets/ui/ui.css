@@ -147,6 +147,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .head .sp{flex:1}
 .head .ib{width:.52rem;height:.52rem;display:flex;align-items:center;justify-content:center}
 .head .ib svg{width:.26rem;height:.26rem}
+.head .tb{height:.52rem;padding:0 .1rem;font-family:H,sans-serif;font-weight:700;font-size:.15rem}
 .back{width:.44rem;height:.52rem;margin-left:-.14rem;display:flex;align-items:center;justify-content:center}
 .back svg{width:.22rem;height:.22rem}
 
@@ -178,6 +179,12 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .row .ic svg{width:.24rem;height:.24rem}
 .row.cur .t{font-family:H,sans-serif;font-weight:700}
 .row.cur{color:var(--t1)}
+/* 信号的名字很长：能折行，按钮竖着排 */
+.row.long .t{line-height:1.35;overflow-wrap:break-word}
+.row.long .d{margin-top:.02rem}
+.row.long .ops{flex:none;padding:0}
+.row.long .ops .btn{width:100%}
+.row.long .ops .btn+.btn{margin-top:.08rem}
 .set{padding:.12rem 0;border-bottom:1px solid var(--line)}
 .set .t{font-size:.17rem}
 .set .d{font-size:.13rem;color:var(--t2);margin-bottom:.1rem}
@@ -217,6 +224,32 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .steps{counter-reset:s;list-style:none;display:grid;grid-template-columns:1fr 1fr}
 .steps li{counter-increment:s;display:flex;align-items:center;min-height:.44rem;font-size:.17rem}
 .steps li:before{content:counter(s);flex:none;width:.3rem;font:600 .3rem/1 N;color:var(--t3)}
+
+/* AI 助手：问的靠右有底色，答的直接写在底上，后面跟着能点的按钮 */
+.para{color:var(--t2);font-size:.15rem;line-height:1.6;margin-bottom:.12rem}
+.chat{display:flex;flex-direction:column;align-items:flex-start;padding-top:.04rem}
+.chat>*{max-width:94%;margin-bottom:.16rem}
+.chat p{font-size:.16rem;line-height:1.65;-webkit-user-select:text;user-select:text}
+.chat p+p{margin-top:.05rem}
+.chat .me{align-self:flex-end;max-width:82%;padding:.09rem .14rem;border-radius:.14rem;background:var(--s2)}
+.chat .dim{color:var(--t2)}
+.chat .bad p{padding-left:.12rem;border-left:.03rem solid #FFC53D;color:var(--t2)}
+.chat .ops{display:flex;flex-wrap:wrap;margin-top:.08rem}
+.chat .ops .btn{margin:.04rem .08rem .04rem 0}
+.pick.asks{margin:.06rem 0 .1rem}
+.pick.asks button{height:.56rem;font-size:.17rem}
+.askbar{flex:none;display:flex;padding:.08rem .2rem;border-top:1px solid var(--line);background:var(--bg)}
+.askbar:empty{display:none}
+.askbar .field{flex:1;min-width:0;height:.52rem;font-size:.17rem}
+#askGo{flex:none;margin-left:.08rem}
+.pick.sites{grid-template-columns:repeat(4,1fr);margin-bottom:.14rem}
+.pick.sites button{height:.46rem;padding:0;font-size:.14rem}
+.pick.models{grid-template-columns:1fr}
+.pick.models button{height:.46rem;font-size:.15rem;text-align:left;padding:0 .14rem}
+.form label{display:block;margin-bottom:.1rem;font-size:.13rem;color:var(--t2)}
+.form .field{height:.5rem;margin-top:.04rem;font-size:.16rem;color:var(--t1)}
+#sheet .para.told{margin-top:.1rem;color:var(--t1)}
+.diag{font:400 .12rem/1.6 monospace;white-space:pre-wrap;word-break:break-all;color:var(--t1);-webkit-user-select:text;user-select:text}
 
 /* 背景：小样、取景 */
 .paper{display:flex;align-items:center;padding:.14rem 0;border-bottom:1px solid var(--line)}
@@ -290,7 +323,7 @@ body.light .job.bad .d{color:#B8340F}
 #sheet .body{overflow-y:auto}
 #sheet .body::-webkit-scrollbar{display:none}
 #sheet .para{color:var(--t2);font-size:.15rem;margin-bottom:.12rem}
-#sheet .para.gapped{margin-top:.12rem}
+.row+.para{margin-top:.12rem}
 #sheet .para.big{display:flex;align-items:center;color:var(--t1);font-size:.17rem}
 #sheet .para.big svg{flex:none;width:.44rem;height:.44rem;margin-right:.14rem;color:#FFC53D}
 #sheet .foot{display:flex;margin-top:.14rem}

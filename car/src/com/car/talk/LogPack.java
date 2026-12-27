@@ -14,7 +14,7 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/** 排查问题用的一包：现在的检查结果、最近几天的运行记录、识别信号和试车时的黑匣子。手机来取时才现做 */
+/** 排查问题用的一包：现在的检查结果、最近几天的运行记录、识别信号和试车时的黑匣子、信号记忆库。手机来取时才现做 */
 final class LogPack {
     private LogPack() { }
 
@@ -27,6 +27,8 @@ final class LogPack {
             z.write(Diag.text(c).getBytes("UTF-8"));
             z.putNextEntry(new ZipEntry("车机/运行记录.txt"));
             Log.copy(z);
+            z.putNextEntry(new ZipEntry("车机/信号记忆库.json"));
+            z.write(Scenes.get(c).book().text().getBytes("UTF-8"));
             List<File> all = new ArrayList<File>(BlackBox.list(BlackBox.LEARN));
             all.addAll(BlackBox.list(BlackBox.TRIAL));
             for (File s : all) {

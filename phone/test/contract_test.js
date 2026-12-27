@@ -8,7 +8,7 @@ const read = (f, r) => fs.readFileSync(path.join(r || ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
 const carJava = f => read('src/com/car/talk/' + f + '.java', CAR), update = read('../shared/src/com/car/talk/link/Update.java');
-const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), every = learn + mind + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -25,6 +25,8 @@ vm.runInNewContext(read('test/mock_host.js', CAR), win);
 vm.runInNewContext(read('test/mock_phone.js'), win);
 const calls = [].concat(...(ui.match(/\bapi\([^,)]+/g) || []).map(s => all(/'((?:me|car)\/[\w/]+)'/g, s)));
 const me = calls.filter(x => x.startsWith('me/')), car = calls.filter(x => x.startsWith('car/')).map(x => x.slice(4));
+/* 对 AI 设置、合记忆库是手机的原生代码自己去问车机的，页面不经手 */
+car.push(...all(/link\.call\("([\w/]+)"/g, Object.values(java).join('\n')));
 const uMe = [...new Set(me)], uCar = [...new Set(car)], host = all(/case "(me\/[\w/]+)"/g, java.Host), pl = carJava('PhoneLink');
 const open = all(/"([\w/]+)"/g, pl.slice(pl.indexOf('Set<String> OPEN'), pl.indexOf('private static final Set<String> SLOW')));
 const native = all(/case "\/api\/([\w/]+)"/g, carJava('TalkHost'));
@@ -51,6 +53,8 @@ check(!lack(all(/\bj\.(\w+)/g, ui.slice(ui.indexOf('function jobs('), ui.indexOf
 const mock = win.__mock.api;
 mock['music/play']({id: 'm1'});
 mock.play({ref: 'lib:s1'});
+const mindJs = read('../shared/src/com/car/talk/link/Mind.java'), md = win.__phone.api['me/mind']({}), mindPut = puts(mindJs.slice(mindJs.indexOf('JSONObject json()'), mindJs.indexOf('private synchronized int begin')));
+check(!lack(Object.keys(md), mindPut.concat('ok', 'car')).length && !lack(Object.keys(md.car), puts(java.Twin)).length, 'AI 助手的字段原生都给', Object.keys(md.car).join(' '));
 const data = {S: mock.state(), U: mock.setup(), M: mock.music({}).play, C: mock.scene().scene};
 Object.keys(data).forEach(k => {
   const o = data[k], wrong = [];
@@ -82,28 +86,28 @@ check(puts1.length >= 8 && puts1.every(k => pf.includes('case "' + k + '":')), '
 check(/j\.kind = "log"/.test(java.Files) && /"log"\.equals\(kind\)/.test(pf), '车机会给日志');
 /* 车机的文字里让人去手机的某一页，那一页得真有 */
 const carUi = read('assets/ui/ui.js', CAR);
-check(/手机的「设置 → 软件更新」/.test(carUi) && /手机端「设置 → 背景」/.test(carUi) && ui.includes("row('软件更新'") && ui.includes("row('导出日志'") && ui.includes("row('背景'"), '车机上提到的手机页面真的有');
+check(/手机的「设置 → 软件更新」/.test(carUi) && /手机端「设置 → 背景」/.test(carUi) && /手机端「设置 → AI 助手」/.test(carUi) && ui.includes("row('软件更新'") && ui.includes("row('导出日志'") && ui.includes("row('背景'") && ui.includes("row('AI 助手'"), '车机上提到的手机页面真的有');
 check(!lack(all(/\bb\.(\w+)/g, back2).concat(all(/\b(?:BG|CB)\.(\w+)/g, ui)), all(/put\("(\w+)"/g, read('../shared/src/com/car/talk/link/Backdrop.java'))).length, '背景的字段原生都给');
 check(/<script src="back\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景，再装界面');
 
 console.log('== 页面');
-const Do = ui.slice(ui.indexOf('var Do = {')), acts = all(/data-do="(\w+)[:"']/g, ui).concat(all(/\bbtn\('(\w+)/g, ui), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
+const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
-const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, ui).concat(all(/\bbtn\('[^']*'(?: \+ \w+)?, [^()]*?, '[\w ]*', '(\w+)'\)/g, ui));
+const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every).concat(all(/\bbtn\('[^']*'(?: \+ \w+)?, [^()]*?, '[\w ]*', '(\w+)'\)/g, ui));
 check(icons.length > 10 && !lack(want, icons).length, '用到的图标都画了', lack(want, icons).join(' '));
 const back = [...new Set([].concat(...Object.values(java).map(s => all(/\bjs\("(?:window\.\w+&&)?(\w+)\(/g, s))))];
 check(back.length >= 4 && back.every(n => new RegExp('window\\.' + n + '\\b|function ' + n + '\\(').test(ui)), '原生回调的函数页面都有', back.join(' '));
 const pages = all(/'page:(\w+)'/g, ui), P = ui.slice(ui.indexOf('var P = {'), ui.indexOf('function hostSheet'));
 check(pages.every(p => new RegExp('\\n  ' + p + ': function').test(P)), '每个设置子页都画了', pages.join(' '));
 /* 老手机的 WebView 可能停在很旧的版本，和车机用同一条线 */
-const code = (back2 + ui).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), style = css.replace(/\/\*[\s\S]*?\*\//g, '');
+const code = (back2 + every).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), style = css.replace(/\/\*[\s\S]*?\*\//g, '');
 const newJs = code.match(/\?\.[a-zA-Z_[(]|\?\?|\.flat\(|\.flatMap\(|\.replaceAll\(|\.at\(-|fromEntries|#[a-z]+\s*=/g) || [];
 check(!newJs.length, '脚本没用旧手机不认识的写法', newJs.join(' '));
 const newCss = style.match(/(?:^|[;{])\s*(?:gap|row-gap|column-gap|inset|aspect-ratio|backdrop-filter)\s*:|\b(?:clamp|min|max)\(|conic-gradient|:is\(|:where\(|:has\(|\ddvh/gm) || [];
 check(!newCss.length, '样式没用旧手机不认识的写法', newCss.join(' '));
 const bold = require('../../car/test/glyphs.js')(path.join(CAR, 'assets/ui/fonts/NotoSansSC-Bold.woff2'));
-const shown = [html].concat(ui, Object.values(java)).map(s => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('');
+const shown = [html].concat(every, Object.values(java)).map(s => s.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('');
 const gone = [...new Set(shown.match(/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/g))].filter(c => !bold.has(c.codePointAt(0)));
 check(!gone.length, '自带的粗体字库不缺字', gone.join(''));
 

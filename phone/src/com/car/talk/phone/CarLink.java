@@ -45,6 +45,10 @@ final class CarLink {
         void stopAll();
         /** 车机上点了「发到手机」，要这边来取日志 */
         void logs();
+        /** 车机那边的信号记忆库变了 */
+        void book();
+        /** 车机那边的 AI 设置变了，或者送了一份过来，见 Twin.told */
+        void mind(JSONObject o);
     }
     interface Reply { void on(JSONObject data); }
 
@@ -320,6 +324,8 @@ final class CarLink {
     // ---------------------------------------------------------------- 给别处用
 
     boolean on() { return line != null && ON.equals(phase); }
+    /** 这台手机的编号 */
+    String id() { return myId; }
 
     /** 车外的声音可能还在往车里传：正在响，或者两秒内刚停 */
     boolean echo() { return air || busy || System.currentTimeMillis() - Math.max(airEnd, busyEnd) < 2000; }
@@ -408,6 +414,10 @@ final class CarLink {
                     ear.stopAll();
                 } else if ("logs".equals(t)) {
                     ear.logs();
+                } else if ("book".equals(t)) {
+                    ear.book();
+                } else if ("mind".equals(t)) {
+                    ear.mind(o);
                 } else if ("note".equals(t)) {
                     if (o.optBoolean("warn")) ear.warn(o.optString("text")); else ear.toast(o.optString("text"));
                 } else if ("bye".equals(t)) {

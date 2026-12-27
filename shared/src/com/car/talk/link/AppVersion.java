@@ -5,8 +5,8 @@ package com.car.talk.link;
  * 别去问系统：系统登记的是装着的那一版，跑着的可能是后来自己换上的新版，见 {@link Runs}。
  */
 public final class AppVersion {
-    public static final String NAME = "1.7.0";
-    public static final int CODE = 10700;
+    public static final String NAME = "1.8.0";
+    public static final int CODE = 10800;
 
     private AppVersion() { }
 

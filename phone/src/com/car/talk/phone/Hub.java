@@ -9,13 +9,17 @@ import android.widget.Toast;
 
 import com.car.talk.link.Again;
 import com.car.talk.link.Backdrop;
+import com.car.talk.link.Book;
 import com.car.talk.link.Log;
+import com.car.talk.link.Mind;
 import com.car.talk.link.Update;
+
+import org.json.JSONObject;
 
 import java.io.File;
 
 /** 整个手机端的中枢，进程里只有一个。界面关了它还在：话筒一直开着时靠它和 {@link MicService} 撑着 */
-final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
+final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
     private static Hub I;
     static synchronized Hub get(Context c) {
         if (I == null) I = new Hub(c.getApplicationContext());
@@ -31,6 +35,10 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     final Update mine, cars;
     /** 手机端自己的背景；替车机挑的背景，取好景就传过去 */
     final Backdrop back, carBack;
+    /** 手机自己的 AI 助手。车机没有网时，手机的照样能用 */
+    final Mind mind;
+    /** 和车机对一对：信号记忆库、AI 设置 */
+    final Twin twin;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile MainActivity ui;
 
@@ -58,7 +66,17 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
             @Override public boolean busy() { return false; }        // 手机放得动；「一直开着」时也不该一直停住
         });
         carBack = new Backdrop(c, "bgcar", false, null);
+        mind = new Mind(new File(c.getNoBackupFilesDir(), "mind.json"), link.id(), new Mind.Ear() {
+            @Override public void changed() {
+                if (mindAt != mind.at()) { mindAt = mind.at(); twin.sync(); }
+                Hub.this.changed();
+            }
+            @Override public String facts() { return Brief.text(app, Hub.this); }
+        });
+        mindAt = mind.at();
+        twin = new Twin(c.getSharedPreferences("phone", Context.MODE_PRIVATE), link, mind, new Book(new File(c.getFilesDir(), "signals.json"), null), this);
     }
+    private volatile long mindAt;
 
     // ---------------------------------------------------------------- 界面来了、走了
 
@@ -94,7 +112,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     /** 换上新版要重启一下：等到没在说话、没在传，也没人正在点 */
     final Again.Host swap = new Again.Host() {
         @Override public boolean busy() {
-            return talker.on() || talker.recording() || files.busy() || cars.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
+            return talker.on() || talker.recording() || files.busy() || cars.busy() || mind.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
         }
         @Override public Activity ui() { return ui; }
     };
@@ -118,8 +136,11 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
         main.removeCallbacks(tell);
         main.postDelayed(tell, 30);
         String now = link.phase;
-        if (now.equals(CarLink.ON) && !was.equals(now)) talker.tellAlways();      // 重连上了，车机那边要重新知道
+        boolean met = now.equals(CarLink.ON) && !was.equals(now);
         was = now;
+        if (!met) return;
+        talker.tellAlways();      // 重连上了，车机那边要重新知道
+        twin.met();
     }
 
     @Override public void toast(String text) { tell(text, false); }
@@ -137,6 +158,8 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     }
 
     @Override public void talkOver(int n, String why) { talker.over(n, why); }
+    @Override public void book() { twin.book(); }
+    @Override public void mind(JSONObject o) { twin.told(o); }
 
     @Override public void logs() {
         files.logs();

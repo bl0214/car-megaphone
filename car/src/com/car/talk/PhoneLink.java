@@ -7,10 +7,12 @@ import android.os.Build;
 
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
+import com.car.talk.link.Mind;
 import com.car.talk.link.Pair;
 import com.car.talk.link.Wire;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.IOException;
@@ -55,9 +57,9 @@ final class PhoneLink {
             "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
             "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
             "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test", "scene/learn", "scene/trial",
-            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear"));
+            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind"));
     /** 要好几秒的，另开线程，别挡住调音量 */
-    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag"));
+    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind"));
 
     private final Context app;
     private final SharedPreferences sp, book;
@@ -148,6 +150,9 @@ final class PhoneLink {
                 .put("ask", a == null || a.say != 0 ? JSONObject.NULL : new JSONObject().put("id", a.id + a.code).put("name", a.name).put("code", a.code));
     }
 
+    /** 这台车机的编号 */
+    String id() { return myId; }
+
     /** 连着的手机叫什么，没连着就是空 */
     String peer() { Session s = main; return s == null ? "" : s.name; }
 
@@ -165,7 +170,9 @@ final class PhoneLink {
         else if ("forget".equals(op)) {
             JSONArray r = new JSONArray(), all = phones();
             for (int i = 0; i < all.length(); i++) if (!all.getJSONObject(i).getString("id").equals(id)) r.put(all.getJSONObject(i));
-            book.edit().putString("list", r.toString()).apply();
+            Set<String> m = minds();
+            m.remove(id);
+            book.edit().putString("list", r.toString()).putStringSet("minds", m).apply();
             Session s = main;
             if (s != null && s.id.equals(id)) s.bye("车机不再允许这台手机，要重新配对");
         }
@@ -195,6 +202,41 @@ final class PhoneLink {
         Session s = main;
         if (s == null) return;
         try { s.event(new JSONObject().put("t", "note").put("text", text).put("warn", warn).toString()); } catch (Exception ignore) { }
+    }
+
+    // ---------------------------------------------------------------- AI 设置，和手机对一对
+
+    /** 用户在车机上点过「也给手机用」的那几台 */
+    private Set<String> minds() { return new HashSet<String>(book.getStringSet("minds", new HashSet<String>())); }
+
+    /** 手机报上它那份是什么样（里面没有密钥）。点过给它用、之后这边又改了的，再送一份过去 */
+    void meet(JSONObject card, Mind mind) throws JSONException {
+        Session s = main;
+        if (s == null || card == null) return;
+        s.card = card;
+        if (!minds().contains(s.id)) return;
+        String what = mind.meet(card);
+        if (what.equals("push")) s.event(new JSONObject().put("t", "mind").put("cfg", mind.whole()).toString());
+        else if (what.equals("drop")) s.event(new JSONObject().put("t", "mind").put("drop", card.optString("by")).toString());
+    }
+
+    /** 车机上点了「也给手机用」。@return 手机还在不在 */
+    boolean give(Mind mind) throws JSONException {
+        Session s = main;
+        JSONObject c = mind.whole();
+        if (s == null || s.card == null || c == null) return false;
+        Set<String> m = minds();
+        m.add(s.id);
+        book.edit().putStringSet("minds", m).apply();
+        s.event(new JSONObject().put("t", "mind").put("cfg", c).put("force", true).toString());
+        return true;
+    }
+
+    /** 「也给手机用」那一行：连着的手机叫什么、它有没有自己的、和这边是不是同一份。没连着、或者手机端太旧就是 null */
+    JSONObject twin(Mind mind) throws JSONException {
+        Session s = main;
+        JSONObject c = s == null ? null : s.card;
+        return c == null ? null : new JSONObject().put("name", s.name).put("has", c.optBoolean("on")).put("same", Mind.same(c, mind.card()));
     }
 
     // ---------------------------------------------------------------- 认识的手机
@@ -320,6 +362,8 @@ final class PhoneLink {
         final String id, name;
         /** 手机那边把麦克风设成常开 */
         volatile boolean always;
+        /** 手机那份 AI 设置是什么样，1.8 起的手机端一连上就会报 */
+        volatile JSONObject card;
         private volatile boolean dead;
         private volatile PhoneMic mic;
         private final ExecutorService calls = Executors.newSingleThreadExecutor();
@@ -391,11 +435,15 @@ final class PhoneLink {
             catch (Exception ignore) { }
         }
 
-        /** 车里的状态一变就告诉手机，手机再来拉完整的 */
+        /** 车里的状态一变就告诉手机，手机再来拉完整的。记忆库、AI 设置变了也说一声，手机好来对一对 */
         private void watch() {
             String last = "";
+            TalkHost h = TalkHost.get(app);
+            int known = Scenes.get(app).book().rev();
+            long mind = h.mindAt();
             while (!dead) {
-                TalkHost h = TalkHost.get(app);
+                if (known != Scenes.get(app).book().rev()) { known = Scenes.get(app).book().rev(); event("{\"t\":\"book\"}"); }
+                if (mind != h.mindAt()) { mind = h.mindAt(); event("{\"t\":\"mind\"}"); }
                 boolean busy = ExtPlayer.get().current() != null, own = h.micBusy(), song = h.songOn();
                 String now = h.sig() + (busy ? "b" : "") + (own ? "o" : "") + (song ? "s" : "");
                 if (!now.equals(last)) {

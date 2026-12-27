@@ -81,6 +81,7 @@ final class Report {
         for (String k : new String[]{"mode", "defer", "sense", "nr", "awake"}) s.append(k).append('=').append(sp.contains(k) ? sp.getAll().get(k) : "默认").append(' ');
         Finder.Car car = link.car;
         s.append("\n车机：").append(link.on() ? "连着" : "没连着（" + link.phase + " " + link.why + "）").append(car == null ? "" : " " + car.host).append("，车机端 ").append(link.version.length() == 0 ? "没见过" : link.version).append('\n');
+        s.append("AI 助手：").append(Hub.get(c).mind.about()).append('\n');
         s.append("车机的记录：").append(why.length() == 0 ? "在「车机」文件夹里" : "没有，" + why).append('\n');
 
         s.append("\n== 网络\n");

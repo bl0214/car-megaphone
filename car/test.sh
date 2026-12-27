@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 车机端自检，不需要车机。在 Git Bash 里跑：
-#   JAVA_HOME=<jdk17> JAR=<android-28/android.jar> [NODE=<node>] [CHROME=<Chromium 66 的 chrome.exe>] ./test.sh [logic] [channel] [ui]
-# 不写就全跑。channel 很慢，可以拆开跑：channel:1/3 是三份里的第一份。
+#   JAVA_HOME=<jdk17> JAR=<android-28/android.jar> JSON=<android-json> [NODE=<node>] [CHROME=<Chromium 66 的 chrome.exe>] ./test.sh [logic] [channel] [ui]
+# 这几样 tools/get-tools.sh 都会备好。不写就全跑。channel 很慢，可以拆开跑：channel:1/3 是三份里的第一份。
 # 界面检查要和车机同版本的 Chromium 66，没给就跳过
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -17,8 +17,9 @@ logic() {
 
 channel() {   # 第几份 一共几份
   echo "== 车外通道（假的车外系统）$1/$2"
-  # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来
-  local port=2331 i=0 x a f pids=() names=() again=()
+  # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来。每一份的端口错开，在同一台电脑上也不会撞
+  local base=$((2291 + 40 * $1)) i=0 x a f pids=() names=() again=()
+  local port=$base
   for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
            "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2" wake "wake|--no-ftp" log; do
@@ -28,22 +29,22 @@ channel() {   # 第几份 一共几份
     LOG=1 PORT=$port FAKE_ARGS="$a" bash test/ext_test.sh "${x%%|*}" > "$T/$port.txt" 2>&1 & pids+=($!); names+=("$x"); port=$((port + 1))
   done
   for i in "${!pids[@]}"; do
-    f="$T/$((2331 + i)).txt"; echo "-- ${names[$i]}"
+    f="$T/$((base + i)).txt"; echo "-- ${names[$i]}"
     if wait "${pids[$i]}"; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else again+=("$i"); grep -v "Picked up" "$f"; fi
   done
   # 机器卡一两秒，声音就真的会晚，不一定是代码不对：等别的都跑完，没过的单独再来一次，还不过才算
   for i in "${again[@]}"; do
-    x=${names[$i]}; f="$T/$((2331 + i)).txt"; a=""; [[ $x == *"|"* ]] && a="${x#*|}"
+    x=${names[$i]}; f="$T/$((base + i)).txt"; a=""; [[ $x == *"|"* ]] && a="${x#*|}"
     [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning::车外通道「$x」第一次没过，单独重跑：$(grep -E "^ +失败|Exception" "$f" | head -1)"
     echo "-- 单独重跑 $x"
-    if LOG=1 PORT=$((2331 + i)) FAKE_ARGS="$a" bash test/ext_test.sh "${x%%|*}" > "$f" 2>&1; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else rc=1; grep -v "Picked up" "$f"; fi
+    if LOG=1 PORT=$((base + i)) FAKE_ARGS="$a" bash test/ext_test.sh "${x%%|*}" > "$f" 2>&1; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else rc=1; grep -v "Picked up" "$f"; fi
   done
 }
 
 ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T}"
-  for g in talk,rec sound,song scene setup takes,back up light size phone; do
+  for g in talk,rec sound,song scene learn mind setup takes,back up light size phone; do
     twice "车机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
   done
 }

@@ -129,15 +129,23 @@ final class SignalWatch {
 
     /** 给人看的名字 */
     static String label(String key) {
+        if (key.contains(SignalMatch.AND) && !key.startsWith("log:")) {
+            String[] p = SignalMatch.parts(key);
+            return label(p[0]) + " 和 " + label(p[1]);
+        }
         if ("screen".equals(key)) return "中控屏亮灭";
         if (key.startsWith("set:")) return "系统设置 " + key.substring(key.indexOf('/') + 1);
         if (key.startsWith("act:")) return "系统广播 " + key.substring(key.lastIndexOf('.') + 1);
-        if (key.startsWith("log:")) return "车外系统日志 " + SignalMatch.logText(key);
+        if (key.startsWith("log:")) return "车外系统日志 " + SignalMatch.logName(key);
         if (key.startsWith("prop:16200b02")) return "车门锁";
         if (key.startsWith("prop:16400b0")) return "车门开合";
         if (key.startsWith("prop:11400409")) return "电源状态";
         if (key.startsWith("prop:15200b82")) return "安全带";
+        if (key.startsWith("prop:11400408")) return "转向灯";
         if (key.startsWith("prop:1140040")) return "挡位";
+        if (key.matches("prop:11400e[01]3.*")) return "双闪";
+        if (key.startsWith("prop:1120030b")) return "充电枪";
+        if (key.startsWith("prop:11600309")) return "电量";
         return "车辆信号 " + key.substring(5);
     }
 

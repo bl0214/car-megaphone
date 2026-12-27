@@ -27,7 +27,7 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("down")) down();
         if (only.isEmpty() || only.equals("loud")) loud();
         if (only.isEmpty() || only.equals("scene")) scene();
-        if (only.isEmpty() || only.equals("signal")) { signal(); carLog(); guided(); sceneLog(); }
+        if (only.isEmpty() || only.equals("signal")) { signal(); carLog(); guided(); topics(); learned(); sceneLog(); }
         if (only.isEmpty() || only.equals("dsp")) dsp();
         if (only.isEmpty() || only.equals("wav")) wav();
         if (only.isEmpty() || only.equals("cmd")) cmd();
@@ -1004,9 +1004,9 @@ public class PureCheck {
         e.add(new SignalMatch.Ev(13500, "screen", "0"));
         e.add(new SignalMatch.Ev(19400, "prop:21400abc:0", "0"));     // 解锁
         e.add(new SignalMatch.Ev(20100, "screen", "1"));
-        List<SignalMatch.Hit> h = SignalMatch.rank(e, SignalMatch.LOCK);
-        check(!h.isEmpty() && h.get(0).key.equals("prop:21400abc:0") && h.get(0).lock.equals("1") && h.get(0).unlock.equals("0"),
-                "从一堆读数里认出锁车信号，锁 = " + (h.isEmpty() ? "?" : h.get(0).lock));
+        List<SignalMatch.Hit> h = SignalMatch.rank(e, SignalMatch.LOCK, null);
+        check(!h.isEmpty() && h.get(0).key.equals("prop:21400abc:0") && h.get(0).on.equals("1") && h.get(0).off.equals("0"),
+                "从一堆读数里认出锁车信号，锁 = " + (h.isEmpty() ? "?" : h.get(0).on));
         boolean speed = false;
         for (SignalMatch.Hit x : h) speed |= x.key.contains("11600207");
         check(!speed, "一直在变的车速不会被当成锁车信号");
@@ -1022,8 +1022,17 @@ public class PureCheck {
         check("- door lock #".equals(odd[0]) && "1".equals(odd[1]), "不认识的日志格式也能拆：" + odd[0] + " → " + odd[1]);
         String[] dots = SignalMatch.splitLog("Dec 27 14:08:47.310     vt_avm.421944..0      vt_avm      0  [signalAdapter][1032]PEPS2_SysPowerMod value:2");
         check(dots[0].equals("vt_avm vt_avm # [signalAdapter][#]PEPS#_SysPowerMod value:#") && dots[1].equals("0,1032,2,2"), "进程号后面还拖着东西的也拆得对，不然重启一次就认不得了：" + dots[0]);
+        String avas = "log:avasSvr slog # [signalAdapter][#]", hmi = "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@";
+        String[][] names = {{avas + "BCM#_DoorLockSts value:#@3", "BCM_DoorLockSts"}, {hmi + "3", "seatWarn"}, {hmi + "2", "doorWarn"}, {avas + "R_PBOX#_LTurnLmpSts_R_PBox value:#@3", "R_PBOX_LTurnLmpSts_R_PBox"},
+                {"log:avasSvr slog # [writeData][#][AVAS-OTHER]receive mode:#, gear:#, speed:#.#, speedValid:#, engineRuning:#, power mode:#,@3", "gear"}, {"log:HMI HMI # [PowerManager.cpp][#] lock cur=#,pre=#@2", "lock cur"},
+                {"log:HMI HMI # LockCar=#@1", "LockCar"}, {"log:- xx #@1", ""}, {"log:HMI HMI # [Door.cpp][#] driver door opened@*", "driver door opened"}, {avas + "BCM#_DoorLockSts value:#@1", ""},
+                {avas + "A#_LTurn value:#@3&&" + avas + "A#_RTurn value:#@3", "A_LTurn、A_RTurn"}, {"log:x slog # lock ok||x slog # unlock ok", "lock ok / unlock ok"}};
+        for (String[] x : names) {
+            String got = SignalMatch.logName(x[0]);
+            check(x[1].length() == 0 ? got.length() < 40 : got.equals(x[1]), "名字认得出：" + got);
+        }
         System.out.println("     显示成：" + SignalMatch.logText("log:" + a[0] + "@1") + " | " + SignalMatch.logText("log:central x # all doors locked||central x # doors unlocked by remote"));
-        check(SignalMatch.rank(new ArrayList<SignalMatch.Ev>(), SignalMatch.LOCK).isEmpty(), "什么都没录到时不硬凑答案");
+        check(SignalMatch.rank(new ArrayList<SignalMatch.Ev>(), SignalMatch.LOCK, null).isEmpty(), "什么都没录到时不硬凑答案");
 
         /* 日志里带流水号：每行都不一样，要认出其中 0/1 的那个数，而不是流水号 */
         String[] log = {"3000|BCM heartbeat door ok seq 4", "8000|BCM door lock status 1 seq 17", "13000|BCM heartbeat door ok seq 5", "18600|BCM door lock status 0 seq 18", "23000|BCM heartbeat door ok seq 6"};
@@ -1031,9 +1040,9 @@ public class PureCheck {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 bcm.4104 slog 0 " + l.substring(l.indexOf('|') + 1));
             e.add(new SignalMatch.Ev(Long.parseLong(l.substring(0, l.indexOf('|'))), "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e, SignalMatch.LOCK);
+        h = SignalMatch.rank(e, SignalMatch.LOCK, null);
         String next = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 02 09:10:01.250 bcm.7 slog* 0 BCM door lock status 1 seq 9031"));
-        check(!h.isEmpty() && h.get(0).lock.equals(next), "日志带流水号也能认，第二天再锁车还对得上（" + (h.isEmpty() ? "没认出" : h.get(0).key + " = " + h.get(0).lock) + "）");
+        check(!h.isEmpty() && h.get(0).on.equals(next), "日志带流水号也能认，第二天再锁车还对得上（" + (h.isEmpty() ? "没认出" : h.get(0).key + " = " + h.get(0).on) + "）");
         check(SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 02 09:10:01.250 bcm.7 slog* 0 BCM heartbeat door ok seq 7")) == null, "别的日志行不会误触发");
         e.clear();
         String[] two = {"2500|avas: idle", "7000|central locking: all doors locked", "7100|chime: play shut", "16500|central locking: doors unlocked by remote"};
@@ -1041,18 +1050,18 @@ public class PureCheck {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 bcm.4104 slog 0 " + l.substring(l.indexOf('|') + 1));
             e.add(new SignalMatch.Ev(Long.parseLong(l.substring(0, l.indexOf('|'))), "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e, SignalMatch.LOCK);
+        h = SignalMatch.rank(e, SignalMatch.LOCK, null);
         String x = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:00.000 bcm.88 slog 0 central locking: all doors locked"));
         String y = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:09.000 bcm.88 slog 0 central locking: doors unlocked by remote"));
-        check(!h.isEmpty() && h.get(0).lock.equals(x) && h.get(0).unlock.equals(y), "锁车、解锁各打一句不同的日志时，能配成一对");
+        check(!h.isEmpty() && h.get(0).on.equals(x) && h.get(0).off.equals(y), "锁车、解锁各打一句不同的日志时，能配成一对");
         /* 每秒重复打印的状态：只在锁车、解锁时变 */
         e.clear();
         for (int i = 1; i < 30; i++) {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 bcm.4104 slog 0 door state lock=" + (i >= 8 && i < 19 ? 1 : 0) + " cnt=" + (100 + i));
             e.add(new SignalMatch.Ev(i * 1000, "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e, SignalMatch.LOCK);
-        check(!h.isEmpty() && h.get(0).lock.equals("1") && h.get(0).seen == 29, "每秒重复的状态日志也能认，并且知道它是重复打印的（" + (h.isEmpty() ? 0 : h.get(0).seen) + " 次）");
+        h = SignalMatch.rank(e, SignalMatch.LOCK, null);
+        check(!h.isEmpty() && h.get(0).on.equals("1") && h.get(0).seen == 29, "每秒重复的状态日志也能认，并且知道它是重复打印的（" + (h.isEmpty() ? 0 : h.get(0).seen) + " 次）");
 
         System.out.println("== 安全带信号识别");
         String belt = SignalMatch.BELT;
@@ -1063,25 +1072,25 @@ public class PureCheck {
         e.add(new SignalMatch.Ev(4100, "prop:21400abc:0", "1"));       // 同时变的别的东西
         e.add(new SignalMatch.Ev(14000, "prop:15200b82:1", "0"));
         e.add(new SignalMatch.Ev(14100, "prop:21400abc:0", "0"));
-        h = SignalMatch.rank(e, belt);
-        check(!h.isEmpty() && h.get(0).key.equals("prop:15200b82:1") && h.get(0).lock.equals("1") && h.get(0).unlock.equals("0"), "有标准的安全带属性就用它，系上 = " + (h.isEmpty() ? "?" : h.get(0).lock));
+        h = SignalMatch.rank(e, belt, null);
+        check(!h.isEmpty() && h.get(0).key.equals("prop:15200b82:1") && h.get(0).on.equals("1") && h.get(0).off.equals("0"), "有标准的安全带属性就用它，系上 = " + (h.isEmpty() ? "?" : h.get(0).on));
         e.clear();
         for (int i = 1; i < 30; i++) for (String l : new String[]{"SRS telltale drv_belt=" + (i >= 8 && i < 19 ? 0 : 1) + " cnt=" + (100 + i), "BCM door lock status 0 seq " + i}) {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 cluster.4104 slog 0 " + l);
             e.add(new SignalMatch.Ev(i * 1000, "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e, belt);
-        check(!h.isEmpty() && h.get(0).key.contains("belt") && h.get(0).lock.equals("0") && h.get(0).unlock.equals("1"), "从仪表的日志里认出安全带灯，0 是系上也分得清（" + (h.isEmpty() ? "没认出" : h.get(0).key) + "）");
+        h = SignalMatch.rank(e, belt, null);
+        check(!h.isEmpty() && h.get(0).key.contains("belt") && h.get(0).on.equals("0") && h.get(0).off.equals("1"), "从仪表的日志里认出安全带灯，0 是系上也分得清（" + (h.isEmpty() ? "没认出" : h.get(0).key) + "）");
         e.clear();
         String[] pair = {"3000|cabin: driver buckled", "3100|chime: stop", "13000|cabin: driver unbuckled"};
         for (String l : pair) {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 body.4104 slog 0 " + l.substring(l.indexOf('|') + 1));
             e.add(new SignalMatch.Ev(Long.parseLong(l.substring(0, l.indexOf('|'))), "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e, belt);
+        h = SignalMatch.rank(e, belt, null);
         x = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:00.000 body.88 slog 0 cabin: driver buckled"));
         y = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:09.000 body.88 slog 0 cabin: driver unbuckled"));
-        check(!h.isEmpty() && h.get(0).lock.equals(x) && h.get(0).unlock.equals(y), "系上、解开各打一句不同的日志，也能配成一对");
+        check(!h.isEmpty() && h.get(0).on.equals(x) && h.get(0).off.equals(y), "系上、解开各打一句不同的日志，也能配成一对");
         check("bcm,cluster".equals(SignalMatch.logSource("log:bcm x lock@0", "prop:15200b82:1", "log:cluster y belt@0")) && "".equals(SignalMatch.logSource("log:bcm x lock@0", "log:;rm y belt@0")), "锁车和安全带来自两个程序时两个都听");
     }
 
@@ -1174,18 +1183,18 @@ public class PureCheck {
             e.add(ev(at + 50, raw("14:08:47.360", HMI, "[PowerManager.cpp][102] lock cur=" + (1 - i % 2) + ",pre=" + i % 2)));
         }
         java.util.Collections.sort(e, new java.util.Comparator<SignalMatch.Ev>() { @Override public int compare(SignalMatch.Ev a, SignalMatch.Ev b) { return Long.compare(a.t, b.t); } });
-        List<SignalMatch.Hit> h = SignalMatch.match(e, SignalMatch.LOCK, CUE);
+        List<SignalMatch.Hit> h = SignalMatch.match(e, SignalMatch.LOCK, CUE, null);
         String all = "";
-        for (SignalMatch.Hit x : h) all += SignalMatch.logText(x.key) + "@" + x.key.replaceFirst(".*@", "") + "=" + x.lock + "/" + x.unlock + " " + Math.round(x.score) + "；";
+        for (SignalMatch.Hit x : h) all += SignalMatch.logText(x.key) + "@" + x.key.replaceFirst(".*@", "") + "=" + x.on + "/" + x.off + " " + Math.round(x.score) + "；";
         check(h.size() == 2 && all.contains("DoorLockSts") && all.contains("lock cur") && !all.contains("Accel") && !all.contains("Turn"), "锁车：只留下真跟着变的两行，加速度和闪灯都筛掉：" + all);
         SignalMatch.Hit d = h.get(0).key.contains("DoorLock") ? h.get(0) : h.get(1), m = d == h.get(0) ? h.get(1) : h.get(0);
-        check(d.lock.equals("2") && d.unlock.equals("1") && m.key.endsWith("@2") && m.lock.equals("1") && m.unlock.equals("0"), "锁着、开着分得清；一行里有「现在」和「上一次」两个数时取现在的");
+        check(d.on.equals("2") && d.off.equals("1") && m.key.endsWith("@2") && m.on.equals("1") && m.off.equals("0"), "锁着、开着分得清；一行里有「现在」和「上一次」两个数时取现在的");
         /* 开始时就已经锁着：第一步没有动静 */
         List<SignalMatch.Ev> f = new ArrayList<>();
         for (int i = 1; i < 4; i++) f.add(ev(CUE[i] + 2500, raw("14:08:47.500", AVAS, "[signalAdapter][1662]BCM3_DoorLockSts value:" + (i % 2 == 0 ? 2 : 1))));
-        h = SignalMatch.match(f, SignalMatch.LOCK, CUE);
-        check(h.size() == 1 && h.get(0).lock.equals("2") && h.get(0).unlock.equals("1"), "开始时就已经锁着，也认得出");
-        check(SignalMatch.match(e.subList(0, 60), SignalMatch.LOCK, CUE).isEmpty(), "什么都没做，就什么都不说");
+        h = SignalMatch.match(f, SignalMatch.LOCK, CUE, null);
+        check(h.size() == 1 && h.get(0).on.equals("2") && h.get(0).off.equals("1"), "开始时就已经锁着，也认得出");
+        check(SignalMatch.match(e.subList(0, 60), SignalMatch.LOCK, CUE, null).isEmpty(), "什么都没做，就什么都不说");
 
         /* 倒挡：挡位数字、倒车影像、AVAS 的声音模式都会跟着变，要挑挡位 */
         e.clear();
@@ -1196,13 +1205,13 @@ public class PureCheck {
             e.add(ev(at + 200, raw("14:08:43.400", "vt_avm.421944..0", on ? "[avm]start preview" : "[avm]stop preview")));
             e.add(ev(at + 210, raw("14:08:43.400", "vt_avm.421944..0", "[avm] view id " + (on ? 5 : 9))));
         }
-        h = SignalMatch.match(e, SignalMatch.REVERSE, CUE);
-        check(!h.isEmpty() && h.get(0).key.contains("gear:#") && SignalMatch.isGear(h.get(0).key) && h.get(0).lock.equals("1") && h.get(0).unlock.equals("0"), "倒挡：同一行里有好几个数跟着变，挑 gear 后面那个：" + (h.isEmpty() ? "没认出" : h.get(0).key.replaceFirst(".*@", "@") + " = " + h.get(0).lock + "/" + h.get(0).unlock));
+        h = SignalMatch.match(e, SignalMatch.REVERSE, CUE, null);
+        check(!h.isEmpty() && h.get(0).key.contains("gear:#") && SignalMatch.isGear(h.get(0).key) && h.get(0).on.equals("1") && h.get(0).off.equals("0"), "倒挡：同一行里有好几个数跟着变，挑 gear 后面那个：" + (h.isEmpty() ? "没认出" : h.get(0).key.replaceFirst(".*@", "@") + " = " + h.get(0).on + "/" + h.get(0).off));
         String next = SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog(raw("09:00:00.000", "avasSvr.88", avas(1, 0.5))));
         check("1".equals(next), "第二天倒车，车在动也对得上");
         List<SignalMatch.Ev> only = new ArrayList<>();
         for (SignalMatch.Ev x : e) if (x.key.contains("preview")) only.add(x);
-        h = SignalMatch.match(only, SignalMatch.REVERSE, CUE);
+        h = SignalMatch.match(only, SignalMatch.REVERSE, CUE, null);
         check(h.size() == 1 && !SignalMatch.isGear(h.get(0).key) && h.get(0).key.contains("start preview||"), "只有倒车影像开关两句话时，也能配成一对用");
         /* 安全带 */
         e.clear();
@@ -1211,10 +1220,220 @@ public class PureCheck {
             e.add(ev(CUE[i] + 2000, raw("14:16:21.970", HMI, warn(1, off, 1, 1 - off, 3))));
             if (off == 0) e.add(ev(CUE[i] + 2500, raw("14:16:22.470", HMI, warn(1, 0, 1, 0, 4))));
         }
-        h = SignalMatch.match(e, SignalMatch.BELT, CUE);
-        check(!h.isEmpty() && SignalMatch.near(h.get(0).key).contains("seatWarn") && !SignalMatch.near(h.get(0).key).contains("m_") && h.get(0).lock.equals("0") && h.get(0).unlock.equals("1"), "安全带：挑 seatWarn，不挑实车上选错过的 value：" + (h.isEmpty() ? "没认出" : SignalMatch.near(h.get(0).key)));
+        h = SignalMatch.match(e, SignalMatch.BELT, CUE, null);
+        check(!h.isEmpty() && SignalMatch.near(h.get(0).key).contains("seatWarn") && !SignalMatch.near(h.get(0).key).contains("m_") && h.get(0).on.equals("0") && h.get(0).off.equals("1"), "安全带：挑 seatWarn，不挑实车上选错过的 value：" + (h.isEmpty() ? "没认出" : SignalMatch.near(h.get(0).key)));
         check(SignalMatch.noise(raw("14:08:45.000", AVAS, "[signalAdapter][1477]ABM2_VehLgtAccel value:0.1")) && SignalMatch.noise(raw("14:08:45.000", AVAS, "-----ONLINE-----")) && SignalMatch.noise(raw("14:08:45.000", "diag_service.36880", "socket: 20, connect error : No route to host"))
                 && !SignalMatch.noise(raw("14:08:45.000", AVAS, "[signalAdapter][1662]BCM3_DoorLockSts value:1")) && !SignalMatch.noise(raw("14:08:45.000", AVAS, avas(1, 0))), "实车上骗过人的几种刷屏日志，识别时不看");
+    }
+
+    static SignalMatch.Ev line(long at, String from, String text) { return ev(at, raw("14:10:00.000", from, text)); }
+    static List<SignalMatch.Ev> sorted(List<SignalMatch.Ev> e) {
+        java.util.Collections.sort(e, new java.util.Comparator<SignalMatch.Ev>() { @Override public int compare(SignalMatch.Ev a, SignalMatch.Ev b) { return Long.compare(a.t, b.t); } });
+        return e;
+    }
+    static String tell(List<SignalMatch.Hit> l) {
+        String s = "";
+        for (SignalMatch.Hit h : l) s += SignalMatch.logText(h.key) + " " + h.on + "/" + h.off + (h.hold > 0 ? " 等 " + h.hold : "") + " " + Math.round(h.score) + (h.sure ? "" : "?") + "；";
+        return s.length() == 0 ? "没认出" : s;
+    }
+    /** 第 1、3 步打开一盏灯，听到下一句提示过一会才关 */
+    static void lamp(List<SignalMatch.Ev> e, String from, String text, int late) {
+        for (int w = 0; w < 4; w += 2) for (long t = CUE[w] + 1500; t < CUE[w + 1] + late; t += 700) {
+            e.add(line(t, from, text.replace("$", "1")));
+            e.add(line(t + 350, from, text.replace("$", "0")));
+        }
+    }
+
+    static void topics() {
+        System.out.println("== 每个场景都能识别");
+        String LT = "[signalAdapter][68]R_PBOX1_LTurnLmpSts_R_PBox value:$", RT = "[signalAdapter][75]R_PBOX1_RTurnLmpSts_R_PBox value:$";
+        List<SignalMatch.Ev> e = new ArrayList<>();
+        lamp(e, AVAS, LT, 1800);
+        List<SignalMatch.Hit> h = SignalMatch.match(sorted(e), "left", CUE, null);
+        check(h.size() == 1 && h.get(0).sure && h.get(0).key.contains("LTurnLmpSts") && h.get(0).on.equals("1") && h.get(0).off.equals("0") && h.get(0).hold == 1400, "左转灯：一闪一闪的也认得出，灭了 1.4 秒算关：" + tell(h));
+        String left = h.get(0).key;
+        e.clear();
+        for (int w = 0; w < 4; w += 2) for (long t = CUE[w] + 2000; t < CUE[w + 1] + 2500; t += 700) e.add(line(t, "cluster.77", "tick: play turn sound L seq " + t));
+        h = SignalMatch.match(sorted(e), "left", CUE, null);
+        check(h.size() == 1 && h.get(0).key.endsWith("@*") && h.get(0).on.equals("*") && h.get(0).hold == 1400 && "*".equals(SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog(raw("09:00:00.000", "cluster.5", "tick: play turn sound L seq 88")))), "灯闪一下打一行、没有 0 和 1 的，有这一行就算：" + tell(h));
+        e.clear();
+        for (int w = 0; w < 4; w += 2) { e.add(line(CUE[w] + 1500, AVAS, "[signalAdapter][9]BCM1_TurnLmpSwtSts value:2")); e.add(line(CUE[w + 1] + 1500, AVAS, "[signalAdapter][9]BCM1_TurnLmpSwtSts value:0")); }
+        h = SignalMatch.match(sorted(e), "right", CUE, null);
+        check(h.size() == 1 && h.get(0).on.equals("2") && h.get(0).off.equals("0") && h.get(0).hold == 0, "拨杆只报一次位置的也行：" + tell(h));
+
+        /* 双闪：两盏灯一起闪，没有哪一行写着双闪 */
+        e.clear();
+        lamp(e, AVAS, LT, 1800);
+        lamp(e, AVAS, RT, 1800);
+        h = SignalMatch.match(sorted(e), "hazard", CUE, null);
+        check(!h.isEmpty() && h.get(0).key.contains(SignalMatch.AND) && h.get(0).key.contains("LTurn") && h.get(0).key.contains("RTurn") && h.get(0).sure, "双闪：两盏灯都在闪才算，只看一盏的话打转向灯也会响：" + tell(h));
+        check(SignalMatch.parts(h.get(0).key).length == 2 && "avasSvr".equals(SignalMatch.logSource(h.get(0).key)) && SignalMatch.logText(h.get(0).key).contains(" / "), "两盏灯写在一起，拆得开、说得清：" + SignalMatch.logText(h.get(0).key));
+        for (int w = 0; w < 4; w++) e.add(line(CUE[w] + 900, "HzrdAlarmSwich.5", "[handle][31]hazard switch state " + (1 - w % 2)));
+        h = SignalMatch.match(sorted(e), "hazard", CUE, null);
+        check(!h.isEmpty() && h.get(0).key.contains("hazard switch") && h.get(0).on.equals("1") && h.get(0).off.equals("0"), "有一行直接写着双闪的，就用那一行：" + tell(h));
+        e.clear();
+        lamp(e, AVAS, LT, 9000);                              // 一直没关
+        check(SignalMatch.match(sorted(e), "left", CUE, null).isEmpty(), "提示了关掉还在闪，就不算");
+
+        /* 车门：只在打开时打一行；锁也跟着动 */
+        e.clear();
+        for (int w = 0; w < 4; w += 2) { e.add(line(CUE[w] + 1800, "body.7", "door event: driver opened, seq " + w)); e.add(line(CUE[w] + 1700, AVAS, "[signalAdapter][1662]BCM3_DoorLockSts value:1")); }
+        h = SignalMatch.match(sorted(e), "door", CUE, null);
+        check(!h.isEmpty() && h.get(0).key.contains("driver opened") && h.get(0).hold == 3000 && h.get(0).sure, "开门只打一行、关门不打的，也能用：" + tell(h));
+        check(!Topic.of("lock").once() && SignalMatch.match(sorted(e), "lock", CUE, null).isEmpty(), "锁车不行：只知道锁、不知道开，会一直以为锁着");
+        for (int w = 0; w < 4; w++) e.add(line(CUE[w] + 1750, HMI, warn(1 - w % 2, 0, w % 2, 0, 3)));
+        h = SignalMatch.match(sorted(e), "door", CUE, null);
+        check(!h.isEmpty() && SignalMatch.near(h.get(0).key).contains("doorWarn") && h.get(0).on.equals("1") && h.get(0).off.equals("0"), "开着、关着都报的更好：" + tell(h));
+
+        /* 电源：先断电再通电。一下子好多行都在变 */
+        e.clear();
+        for (int w = 0; w < 4; w++) {
+            boolean off = w % 2 == 0;
+            e.add(line(CUE[w] + 2500, AVAS, "[signalAdapter][1032]PEPS2_SysPowerMod value:" + (off ? 0 : 2)));
+            e.add(line(CUE[w] + 2600, HMI, "[HardkeyMgr.cpp][88] m_ign_state = " + (off ? 1 : 0) + " cur_ign_state= " + (off ? 0 : 1)));
+            e.add(line(CUE[w] + 2700, "POWM.77836", "[applyAMPOnOff][76]AMPHandler AMPONOFF ivi mode 9 cluster mode " + (off ? 3 : 6) + " presleep3sexp 1"));
+            e.add(line(CUE[w] + 2800, "vt_avm.421944..0", off ? "[VTHMI_SetKeysts][90]power_off update" : "[VTHMI_SetKeysts][90]power_on update"));
+        }
+        h = SignalMatch.match(sorted(e), "power", CUE, null);
+        check(h.size() >= 3 && h.get(0).key.contains("SysPowerMod") && h.get(0).on.equals("0") && h.get(0).off.equals("2") && !h.get(0).key.contains("AMP"), "电源：断电是 0，通电是 2，功放跟着开关的那行排在后面：" + tell(h));
+
+        /* 前进挡：从 P 挂到 D 会路过 R 和 N */
+        e.clear();
+        for (int w = 0; w < 4; w++) for (int i = 0; i < 4; i++) e.add(line(CUE[w] + 2000 + i * 120, AVAS, avas(w % 2 == 0 ? i : 3 - i, 0)));
+        h = SignalMatch.match(sorted(e), "drive", CUE, null);
+        check(!h.isEmpty() && h.get(0).on.equals("3") && h.get(0).off.equals("0") && SignalMatch.isGear(h.get(0).key), "前进挡：路过倒挡、空挡不影响：" + tell(h));
+        e.clear();
+        for (int w = 0; w < 4; w++) e.add(line(CUE[w] + 2000, AVAS, avas(w % 2 == 0 ? 2 : 0, 0)));
+        h = SignalMatch.match(sorted(e), "neutral", CUE, null);
+        check(!h.isEmpty() && h.get(0).on.equals("2") && h.get(0).off.equals("0"), "空挡：" + tell(h));
+
+        /* 充电枪：跟着变的还有充电提示音、手机无线充电 */
+        e.clear();
+        for (int w = 0; w < 4; w++) {
+            int on = 1 - w % 2;
+            e.add(line(CUE[w] + 5000, AVAS, "[signalAdapter][771]OBC1_ChrgCnctrSts value:" + on));
+            e.add(line(CUE[w] + 5100, "audio.9", "ChargeShutMode = " + on));
+            e.add(line(CUE[w] + 5200, "BACKLIGHT.12", "set level " + on));
+        }
+        h = SignalMatch.match(sorted(e), "charge", CUE, null);
+        check(!h.isEmpty() && h.get(0).key.contains("ChrgCnctrSts") && h.get(0).on.equals("1") && h.get(0).score - h.get(1).score > 20, "充电枪：" + tell(h));
+
+        /* 两遍的数不一样、第一遍没做成 */
+        e.clear();
+        int[] lock = {2, 1, 3, 1};
+        for (int w = 0; w < 4; w++) { e.add(line(CUE[w] + 2000, AVAS, "[signalAdapter][1662]BCM3_DoorLockSts value:" + lock[w])); e.add(line(CUE[w] + 2000, AVAS, "[idle][5]load " + lock[w])); }
+        h = SignalMatch.match(sorted(e), "lock", CUE, null);
+        check(h.size() == 1 && h.get(0).on.equals("2|3") && h.get(0).off.equals("1") && h.get(0).sure, "遥控锁是 2、按键锁是 3，两个都算锁上；名字不像的不敢这么猜：" + tell(h));
+        e.clear();
+        for (int w = 1; w < 4; w++) e.add(line(CUE[w] + 2000, AVAS, "[signalAdapter][1662]BCM3_DoorLockSts value:" + (w == 2 ? 2 : 1)));
+        e.add(0, line(500, AVAS, "[signalAdapter][1662]BCM3_DoorLockSts value:1"));
+        h = SignalMatch.match(sorted(e), "lock", CUE, null);
+        check(h.size() == 1 && !h.get(0).sure && h.get(0).on.equals("2"), "第一遍没做成的，只列出来让人挑，不自己用上：" + tell(h));
+
+        /* 记过的：好的加分，不对的减分，别人正用着的不要 */
+        e.clear();
+        for (int w = 0; w < 4; w++) { e.add(line(CUE[w] + 2000, "a.1", "xx yy " + w % 2)); e.add(line(CUE[w] + 2100, "b.1", "zz ww " + w % 2)); }
+        final String[] good = {"b"};
+        SignalMatch.Memory mem = new SignalMatch.Memory() { @Override public double of(String topic, SignalMatch.Hit x) { return x.key.startsWith("log:" + good[0]) ? 40 : -30; } };
+        h = SignalMatch.match(sorted(e), "door", CUE, mem);
+        String first = h.get(0).key;
+        good[0] = "a";
+        check(first.startsWith("log:b ") && SignalMatch.match(e, "door", CUE, mem).get(0).key.startsWith("log:a "), "分不出来的时候，记忆库里确认过的排前面");
+
+        /* 电量 */
+        e.clear();
+        String[] rows = {"HMI.1163337|[EvPage.cpp][20] soc=63 range=88", "ev.3|BMS1_BattSOC value:632", "HMI.1163337|page index 63", "avasSvr.1749122|[signalAdapter][3]ECM_X value:7", "body.3|temp 63.5 volt 12.6"};
+        for (String r : rows) e.add(line(100, r.substring(0, r.indexOf('|')), r.substring(r.indexOf('|') + 1)));
+        h = SignalMatch.number(sorted(e), 63, null);
+        check(h.size() >= 3 && h.get(0).key.contains("soc=") && h.get(0).key.endsWith("@2") && h.get(0).scale == 1 && h.get(1).key.contains("BattSOC") && h.get(1).scale == 0.1 && SignalMatch.percent("587", 0.1) == 59 && SignalMatch.percent("250", 1) == -1, "电量：仪表上写 63，报 63 的、报 632 的都找得到：" + tell(h));
+        check(SignalMatch.scale("0.63", 63) == 100 && SignalMatch.scale("0x3F", 63) == 1 && SignalMatch.scale("64", 63) == 0 && SignalMatch.scale("x", 63) == 0, "电量还可能写成 0.63、0x3F");
+
+        /* 每个场景都有对应的信号，每种信号的提示音都在 */
+        String lack = "";
+        for (String k : new String[]{"lock", "unlock", "reverse", "belt", "low", "left", "right", "drive", "park", "start", "off", "neutral", "hazard", "door", "charge"}) if (Topic.of(Topic.ofScene(k)) == null) lack += k + " ";
+        for (Topic t : Topic.ALL) for (String c : new String[]{t.cueOne, t.cueTwo}) for (String n : new String[]{"", "2"})
+            if (c.length() > 0 && !new java.io.File("assets/say/cue/" + c + n + ".ogg").exists()) lack += c + n + ".ogg ";
+        check(lack.length() == 0, "十五个场景都有对应的信号，每句提示音都在：" + lack);
+
+        /* 给 AI 看的 */
+        e.clear();
+        for (int w = 0; w < 4; w++) { e.add(line(CUE[w] + 2000, AVAS, "[signalAdapter][1662]BCM3_XqSts value:" + (w % 2 == 0 ? 2 : 1))); }
+        lamp(e, AVAS, LT, 1800);
+        e.add(line(13000, "a.1", "door misc 5"));
+        e.add(line(15000, "a.1", "door misc 6"));
+        List<String[]> ask = SignalMatch.brief(sorted(e), "lock", CUE, null, 80);
+        String all = "";
+        for (String[] a : ask) all += SignalMatch.logText(a[0]) + "｜" + a[1] + "；";
+        check(all.contains("XqSts value｜14.0=2 25.0=1 36.0=2 47.0=1") && all.contains("…共变了") && all.contains("door misc"), "给 AI 的单子：什么时候变成多少，名字像但对不上的也在：" + all);
+        SignalMatch.Hit c = SignalMatch.check(e, "lock", CUE, null, "log:avasSvr slog # [signalAdapter][#]BCM#_XqSts value:#@3", "2", "1");
+        SignalMatch.Hit m = SignalMatch.check(e, "lock", CUE, null, "log:a slog # door misc #@1", "5", "6");
+        check(c != null && c.sure && c.on.equals("2") && c.off.equals("1") && m != null && !m.sure && m.gapMs == 2000 && SignalMatch.check(e, "lock", CUE, null, "log:a slog # door misc #@1", "9", "6") == null && SignalMatch.check(e, "lock", CUE, null, "log:没有的@1", "1", "0") == null, "AI 挑的要拿记录核一遍：对得上的直接用，记录里没有的不认");
+    }
+
+    /** 从 t 开始闪 n 下，亮 350 灭 350。@return 最后一下灭掉的时刻 */
+    static long blink(Sig[] s, int[] part, long t, int n) {
+        for (int i = 0; i < n; i++, t += 700) for (int k = 0; k < s.length; k++) { s[k].set(part[k], "1", t); s[k].set(part[k], "0", t + 350); }
+        return t - 350;
+    }
+
+    static void learned() {
+        System.out.println("== 学会的信号怎么用");
+        Sig l = new Sig("left", "log:a L:#@0", "1", "0", false, 1400, 1), r = new Sig("right", "log:a R:#@0", "1", "0", false, 1400, 1);
+        check(l.state(1000) == null && l.known(1000) == Boolean.FALSE && Sig.turn(l, null, -1, false, 1000) == 0, "转向灯没听到过就是没打");
+        long t = blink(new Sig[]{l}, new int[]{0}, 10000, 2);
+        check(Sig.turn(l, null, -1, false, t) == 0, "只学过左边：闪一两下不算，可能是锁车时两边一起闪");
+        l.forget();
+        t = blink(new Sig[]{l}, new int[]{0}, 20000, 3);
+        check(Sig.turn(l, null, -1, false, t) == 2 && Sig.turn(l, null, -1, false, t + 1300) == 2 && Sig.turn(l, null, -1, false, t + 1500) == 0 && l.live(t + 1500) && !l.live(t + 1900), "闪到第三下就算左转，停了 1.4 秒算关掉");
+        l.set(0, "1", 30000);
+        check(Sig.turn(l, r, -1, false, 30100) == 0 && Sig.turn(l, r, -1, false, 30250) == 2, "两边都学过的，等 0.2 秒看看另一边亮不亮就行");
+        l.forget();
+        t = blink(new Sig[]{l, r}, new int[]{0, 0}, 40000, 2);
+        check(!Sig.both(l, r, t) && Sig.turn(l, r, -1, false, t) == 0, "两边一起闪两下，不是转向，也不是双闪");
+        t = blink(new Sig[]{l, r}, new int[]{0, 0}, t + 350, 3);
+        check(Sig.both(l, r, t) && Sig.turn(l, r, -1, false, t) == 0, "一起闪够 2.5 秒就是双闪");
+        check(Sig.turn(null, r, 2, false, t + 3000) == 2 && Sig.turn(null, r, 0, false, t + 3000) == 0, "没学过的那一边，听别的来源的");
+
+        Sig h = new Sig("hazard", "log:a L:#@0&&log:a R:#@0", "1&&1", "0&&0", false, 1400, 1);
+        t = blink(new Sig[]{h}, new int[]{0}, 10000, 8);
+        check(Boolean.FALSE.equals(h.state(t)), "双闪看两盏灯：只有左边闪，不算");
+        h.forget();
+        t = blink(new Sig[]{h, h}, new int[]{0, 1}, 20000, 2);
+        boolean early = Boolean.TRUE.equals(h.state(t));
+        t = blink(new Sig[]{h, h}, new int[]{0, 1}, t + 350, 3);
+        check(!early && Boolean.TRUE.equals(h.state(t)) && Boolean.FALSE.equals(h.state(t + 1500)), "两盏一起闪够 2.5 秒才算，停了就算关掉");
+
+        Sig d = new Sig("door", "log:a door opened@*", "*", "", false, 3000, 1), p = new Sig("door", "prop:16400b00:1", "1", "0", false, 0, 1), s = new Sig("door", "log:a door #@0", "1", "0", true, 0, 1);
+        check(d.known(1) == Boolean.FALSE && p.known(1) == null && s.known(1) == null && d.set(0, "*", 5000) && Boolean.TRUE.equals(d.state(5100)) && Boolean.FALSE.equals(d.state(8001)), "只在开门时打一行的：听到算开，过 3 秒算关；属性和反复打印的，没读到就是不知道");
+        Sig k = new Sig("lock", "log:a lock:#@0", "2|3", "1", false, 0, 1);
+        k.set(0, "3", 1);
+        Boolean a = k.state(1);
+        k.set(0, "0", 2);
+        Boolean b = k.state(2);
+        k.set(0, "1", 3);
+        check(Boolean.TRUE.equals(a) && Boolean.TRUE.equals(b) && Boolean.FALSE.equals(k.state(3)) && k.first(), "两种锁法都算锁上；认不出的数字不理会，还是原来的样子");
+
+        Map<String, Sig> g = new HashMap<String, Sig>();
+        Sig rev = new Sig("reverse", "log:a gear:#@0", "1", "0", false, 0, 1), drv = new Sig("drive", "log:a gear:#@0", "3", "0", false, 0, 1), cam = new Sig("reverse", "log:a camera:#@0", "1", "0", false, 0, 1);
+        check(Sig.gear(g, 1).isEmpty(), "没学过挡位就是不知道");
+        g.put("reverse", rev);
+        String got = Sig.gear(g, 1);
+        for (String v : new String[]{"0", "1", "2", "3"}) { rev.set(0, v, 1); got += Sig.gear(g, 1); }
+        check(got.equals("PRND"), "倒挡是 1、P 是 0 的，能推出 N 和 D：" + got);
+        g.clear();
+        g.put("drive", drv);
+        got = "";
+        for (String v : new String[]{"0", "1", "2", "3"}) { drv.set(0, v, 1); got += Sig.gear(g, 1); }
+        check(got.equals("P--D"), "只学过 D 的，P 和 D 认得，中间两个不敢说：" + got);
+        g.put("reverse", cam);
+        drv.set(0, "1", 2);
+        cam.set(0, "1", 2);
+        got = Sig.gear(g, 2);
+        cam.set(0, "0", 3);
+        drv.set(0, "0", 3);
+        got += Sig.gear(g, 3);
+        check(got.equals("RP"), "倒车影像开了是 R，关了听别的信号说是什么挡：" + got);
+        check(l.same(new Sig("left", "log:a L:#@0", "1", "0", true, 1400, 1)) && !l.same(r) && !l.same(null), "换了信号才从头开始认");
     }
 
     static void sceneLog() {

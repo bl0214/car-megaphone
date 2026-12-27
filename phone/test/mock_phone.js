@@ -4,17 +4,17 @@
  */
 (function () {
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
-  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.7.0',
+  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.8.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.7.0', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', dark: q.get('theme') !== 'light'};
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
    * 地址里 ?new=1 一打开就有新版要问，?new=car 只有车机旧；?new=fell 换过、没起来；?sys=1 得走系统安装器；?oldcar=1.4.0 车机是哪一版；?net=0 上不了网
    */
-  var NEXT = '1.8.0', ask = q.get('new');
+  var NEXT = '1.9.0', ask = q.get('new');
   function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false}; }
-  d.up = {phone: app(ask === 'car' ? NEXT : '1.7.0'), car: app(q.get('first') ? '' : d.version)};
+  d.up = {phone: app(ask === 'car' ? NEXT : '1.8.0'), car: app(q.get('first') ? '' : d.version)};
   d.app = d.up.phone.now;
   function found() {
     [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 打开软件时会告诉你有新版，点一下就更新\n- 更新不用再走安装画面\n- 新版起不来会自己退回来\n- 不想要的版本可以忽略'; u.size = x[1]; });
@@ -68,10 +68,24 @@
   if (!q.get('carbg')) car.api['bg/clear']();
   function brief() { return {on: back.on, seq: seqB, frame: SCREEN}; }
 
+  /*
+   * 手机上的 AI，和车机的用同一个假的。?ai=1 手机上填好了，?carai=1 车机上填好了。
+   * gave = 点过「也给车机用」送过去的那一份
+   */
+  var gave = '', mind = car.fakeMind(function (m) {
+    if (d.phase !== 'on') return {};
+    if (d.version[2] < 8) return {car: {old: true}};
+    return {car: {has: car.mind.m.on, same: car.mind.m.on && gave === m.url + m.model + m.tail}};
+  });
+  if (q.get('ai')) mind.on();
+  if (q.get('carai')) car.mind.on({model: 'Qwen/Qwen3-8B', tail: '9xK1'});
+
   function busyNow() { d.song = car.d.music.playing; if (!d.busy) return; }
 
   var api = {
-    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always ? now() - t0 : 0, bg: brief()}, d); },
+    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always ? now() - t0 : 0, bg: brief(), ai: mind.m.on}, d); },
+    'me/mind': function (b) { if (b.op === 'give') { car.mind.on({url: mind.m.url, model: mind.m.model, tail: mind.m.tail}); gave = mind.m.url + mind.m.model + mind.m.tail; b = {}; } return mind.op(b); },
+    'me/key': function (b) { window.__phone.key = b.url; },
     'me/find': function () { d.phase = 'find'; d.why = ''; setTimeout(function () { d.phase = 'pick'; d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}]; me(); }, 700); },
     'me/join': function (b) { if (!/^\d+(\.\d+){3}/.test(b.host)) return {ok: false, error: '地址要像 192.168.43.1 这样'}; d.phase = 'pair'; setTimeout(function () { d.phase = 'on'; me(); }, 1500); },
     'me/cancel': function () { d.phase = 'none'; me(); }, 'me/leave': function () { d.phase = 'off'; d.always = false; }, 'me/forget': function (b) { d.cars = d.cars.filter(function (c) { return c.id !== b.id; }); },
@@ -126,13 +140,13 @@
     d.jobs.push(j);
     var t = setInterval(function () { j.done = Math.min(j.size, j.done + j.size / 12); if (j.done >= j.size) { j.state = 'ok'; clearInterval(t); if (then) then(); } me(); }, 120);
   }
-  window.__phone = {d: d, api: api, sent: sent, cut: function () { gone = true; }};
+  window.__phone = {d: d, api: api, sent: sent, mind: mind, cut: function () { gone = true; }};
   window.PhoneHost = {
     call: function (s) {
       var r = JSON.parse(s), f = r.path.indexOf('car/') ? api[r.path] : car.api[r.path.slice(4)];
       if (!f) throw new Error('没有这个接口 ' + r.path);
       var out = Object.assign({ok: true}, f(r.body) || {});
-      /* 老的车机端：1.6 以前没有放歌的开关，歌一直能放；1.7 以前没有最近说过的、换背景、车辆信号 */
+      /* 老的车机端：1.6 以前没有放歌的开关，歌一直能放；1.7 以前没有最近说过的、换背景、车辆信号；1.8 以前只能识别三种，没有 AI 和记忆库 */
       if (r.path === 'car/state' && d.version[2] < 6) delete out.music;
       if (r.path === 'car/state' && d.version[2] < 7) { delete out.takes; delete out.bg; }
       if (/^car\/scene/.test(r.path) && d.version[2] < 7 && out.scene) {
@@ -140,7 +154,13 @@
         ['now', 'past', 'trial', 'learn', 'learned'].forEach(function (k) { delete out.scene[k]; });
         out.scene.list.forEach(function (x) { delete x.teach; });
       }
-      if (r.path.indexOf('car/') && !/me\/(ls|rm|tts|rec|bg\/.*|thanks)$/.test(r.path)) return JSON.stringify({sync: true, data: out});
+      if (r.path === 'car/state' && d.version[2] < 8) delete out.ai;
+      if (/^car\/scene/.test(r.path) && d.version[2] < 8 && out.scene) {
+        out.scene = JSON.parse(JSON.stringify(out.scene));
+        out.scene.list.forEach(function (x) { delete x.learn; });
+        ['n', 'ai', 'say'].forEach(function (k) { if (out.scene.learn) delete out.scene.learn[k]; });
+      }
+      if (r.path.indexOf('car/') && !/me\/(ls|rm|tts|rec|bg\/.*|thanks)$/.test(r.path) && !/^(look|give)$/.test(r.path === 'me/mind' && r.body.op)) return JSON.stringify({sync: true, data: out});
       setTimeout(function () { window.__res(r.id, JSON.parse(JSON.stringify(out))); if (/play|stop|toggle/.test(r.path)) setTimeout(me, 60); }, 15);
       return JSON.stringify({sync: false});
     },

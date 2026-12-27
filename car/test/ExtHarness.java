@@ -130,7 +130,7 @@ public class ExtHarness {
             @Override public void line(String s, long age) { got.add((age == 0 ? "" : age < 0 ? "?" : age / 1000 + "秒前 ") + s.replaceAll(".*(value:|cur=|seq )", "")); }
             @Override public void lost() { lost[0]++; }
         };
-        LogTail l = new LogTail("avasSvr,HMI", CarLog.PAST, false, sink);
+        LogTail l = new LogTail("avasSvr,HMI", CarLog.PAST, 40, false, sink);
         l.start();
         for (int i = 0; i < 100 && l.steadyMs() < 300; i++) Thread.sleep(100);
         String old = got.toString();
@@ -155,7 +155,7 @@ public class ExtHarness {
         Thread.sleep(3500);
         check(live().equals("0 / " + links), "停下以后，车外没有留下还在跑的日志工具：" + live());
         calls = null;
-        LogTail none = new LogTail("nobody", "", false, sink);
+        LogTail none = new LogTail("nobody", "", 0, false, sink);
         none.start();
         Thread.sleep(8500);
         check(none.steadyMs() == 0 || live().startsWith("0 /"), "一轮下来一行都没有的，自己放掉连接：" + live());

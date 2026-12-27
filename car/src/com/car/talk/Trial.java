@@ -39,7 +39,7 @@ final class Trial implements LogTail.Sink {
         final int me = ++turn;
         until = now() + LONG_MS;
         box = new BlackBox(BlackBox.TRIAL, "试车");
-        tail = new LogTail("", "", true, this);
+        tail = new LogTail("", "", 0, true, this);
         tail.start();
         VehicleMonitor.getShared(app).acquireShortWakeLock(LONG_MS);      // 锁了车也别睡着
         Log.i("Trial", "试车开始");

@@ -4,14 +4,20 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.PermissionInfo;
+import android.os.Environment;
 import android.os.SystemClock;
 
+import com.car.talk.link.Book;
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -52,6 +58,8 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     private final Context app;
     private final SharedPreferences sp;
     private final SceneLogic logic = new SceneLogic();
+    /** 认出来过的信号都记在这里 */
+    private final Book book;
     private final CarState car;
     private final SignalLearn learn;
     private final Trial trial;
@@ -64,8 +72,11 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     private Scenes(Context c) {
         app = c;
         sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
-        car = new CarState(c, sp, logic, this);
-        learn = new SignalLearn(c, this, this);
+        book = new Book(new File(c.getFilesDir(), "signals.json"), new File(Environment.getExternalStorageDirectory(), "CarTalk/signals.json"));
+        try { book.seed(new JSONArray(Own.text("signals.json"))); }
+        catch (IOException | JSONException e) { Log.w(TAG, "自带的信号读不出来: " + e); }
+        car = new CarState(c, sp, logic, book, this);
+        learn = new SignalLearn(c, sp, car.memory, this, this);
         trial = new Trial(c, this);
         past = new Past(c);
         if (!sp.getBoolean("scene_v2", false)) {
@@ -118,7 +129,10 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         for (final String key : hits) {
             if (key == null) continue;
             final boolean on = on(key);
+            /* 识别时本来就要反复锁车、开门，别跟着响，会盖住提示 */
+            if (learn.running()) { past.add(key, name(key), "正在识别信号，没有响"); continue; }
             past.add(key, name(key), on ? "正要响" : "认出来了，这个场景关着，没有响");
+            car.counted(Topic.ofScene(key));
             if (trial.on()) {
                 trial.heard(key, name(key), !on || inside(key) ? null : new Runnable() { @Override public void run() { ring(key, "试车时响过了", false); } });
                 past.did(key, on ? "试车时念了，也响了" : "试车时念了，这个场景关着");
@@ -381,18 +395,84 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     /** 最近一次场景音，诊断用 */
     String lastNote() { return lastKey.length() == 0 ? "还没响过" : lastKey + " " + lastNote + " " + new java.util.Date(lastAt); }
 
-    JSONObject learn(JSONObject b) {
+    /**
+     * 识别信号。op: start 开始（电量要带上仪表上的数 n）/ finish 做完了 / cancel 不找了 / use 换成单子里的第几个 / clear 正用着的不对，不用了
+     */
+    JSONObject learn(JSONObject b) throws JSONException {
         String op = b.optString("op", ""), topic = SignalLearn.topicOf(b.optString("topic"));
-        if ("start".equals(op)) { start(); learn.start(topic); }
+        synchronized (this) { aiNo++; ai = aiSay = ""; }          // 重新来过，上一次 AI 说的就不算了
+        if ("start".equals(op)) {
+            int n = b.optInt("n");
+            if (Topic.of(topic).number() && (n < 1 || n > 100)) return json();
+            start();
+            learn.start(topic, n);
+        }
         else if ("finish".equals(op)) learn.finish();
         else if ("cancel".equals(op)) learn.cancel();
         else if ("use".equals(op)) {
-            SignalMatch.Hit h = learn.pick(b.optInt("index", 0));
-            if (h != null) car.learned(learn.topic(), h);
-        } else if ("clear".equals(op)) car.forget(topic);
+            SignalMatch.Hit was = learn.used(), h = learn.pick(b.optInt("index", 0));
+            if (h == null) return json();
+            if (was != null && was != h) book.mark(learn.topic(), was.key, "bad");       // 用过了又换，说明原来那个不对
+            car.learned(learn.topic(), h, h.why.length() > 0 ? "ai" : "pick");
+        } else if ("clear".equals(op)) car.forget(topic, true);
         return json();
     }
-    @Override public void found(String topic, SignalMatch.Hit h) { car.learned(topic, h); }
+    @Override public void found(String topic, SignalMatch.Hit h, String from) { car.learned(topic, h, from); }
+
+    /** 请 AI 挑的进展：空 / ask 正在问 / done、bad 问完了，要给人看的话在 aiSay 里 */
+    private String ai = "", aiSay = "";
+    private int aiNo;
+
+    /** 开始问。@return 这一次的编号，问完了带上 */
+    synchronized int asking() { ai = "ask"; aiSay = ""; return ++aiNo; }
+
+    /** 问完了。中途又重新识别了的，旧的回答不要 */
+    void asked(int no, String text, String bad) {
+        synchronized (this) { if (no != aiNo) return; }
+        String say = bad.length() > 0 ? bad : answer(text);
+        synchronized (this) { if (no == aiNo) { ai = bad.length() > 0 ? "bad" : "done"; aiSay = say; } }
+    }
+
+    /** 刚识别完的那一次，拿去问 AI 的话。没什么可问就是 null */
+    JSONArray question() throws JSONException {
+        SignalAsk a = learn.ask();
+        if (a == null || a.empty()) return null;
+        List<JSONObject> known = new ArrayList<JSONObject>();
+        /* 这一次刚用上、还没触发过的，是不是它还不知道，不能说成确认过 */
+        for (JSONObject o : book.about(a.topic.id)) if (o.optLong("at") < learn.since() || o.optInt("n") > 0 || "bad".equals(o.optString("state"))) known.add(o);
+        return a.messages(known);
+    }
+
+    /** AI 回答了：核得上的就用上。@return 给人看的一句话 */
+    private String answer(String text) {
+        SignalAsk a = learn.ask();
+        if (a == null) return "刚才那次识别的记录已经不在了，要重新做一遍";
+        List<SignalMatch.Hit> l = a.read(text);
+        SignalMatch.Hit h = learn.take(a.topic.id, l);
+        Log.i(TAG, "AI 挑了 " + l.size() + " 个" + (h == null ? "" : "，用 " + h.key));
+        if (h == null) return a.say.length() > 0 ? a.say : "它也没找到像的，再做一遍试试，动作和提示挨得近一点";
+        car.learned(a.topic.id, h, "ai");
+        return a.say.length() > 0 ? a.say : "挑了一个，已经用上了";
+    }
+
+    /**
+     * 记忆库。op: 空 = 看 / mark 把一条改成 state / use 现在就用这一条 / merge 和手机上那份合到一起
+     */
+    JSONObject book(JSONObject b) throws JSONException {
+        String op = b.optString("op"), topic = b.optString("topic"), key = b.optString("key"), state = b.optString("state");
+        if ("mark".equals(op) && Arrays.asList("", "bad", "gone").contains(state)) {
+            if (state.length() > 0 && Topic.of(topic) != null && car.key(topic).equals(key)) car.forget(topic, false);
+            book.mark(topic, key, state);
+            car.recheck();
+        } else if ("use".equals(op) && Topic.of(topic) != null) {
+            JSONObject o = book.get(topic, key);
+            if (o != null) { book.mark(topic, key, ""); car.adopt(o); }
+        } else if ("merge".equals(op) && book.merge(b.optJSONArray("list"))) car.recheck();
+        JSONObject use = new JSONObject();
+        for (Topic t : Topic.ALL) if (car.has(t.id)) use.put(t.id, car.key(t.id));
+        return new JSONObject().put("rev", book.rev()).put("list", book.json()).put("use", use).put("car", android.os.Build.MODEL);
+    }
+    Book book() { return book; }
 
     /** 试车：on 开始 / 结束，mark 在黑匣子里记一笔，clear 清掉「最近认出的」 */
     JSONObject trial(JSONObject b) {
@@ -414,21 +494,21 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
             o.put("last_key", lastKey);
             o.put("last_note", lastNote);
             o.put("last_at", lastAt);
-            o.put("learn", learn.json());
-            o.put("learned", new JSONObject().put("lock", car.has(SignalMatch.LOCK)).put("belt", car.has(SignalMatch.BELT)).put("reverse", car.has(SignalMatch.REVERSE)));
+            synchronized (this) { o.put("learn", learn.json().put("ai", ai).put("say", aiSay)); }
+            JSONObject got = new JSONObject();
+            for (Topic t : Topic.ALL) got.put(t.id, car.has(t.id));
+            o.put("learned", got);
             o.put("trial", trial.json()).put("past", past.json()).put("now", car.now());
             JSONArray a = new JSONArray();
             for (int i = 0; i < KEYS.length; i++) {
                 String k = KEYS[i];
                 String[] sig = signal(k);
-                /* 读不到信号、也没开过的场景不列出来；安全带和低电量总是列着，写明读不读得到 */
-                if (sig[0].equals("no") && !on(k) && !INSIDE.contains(k)) continue;
                 a.put(new JSONObject().put("key", k).put("name", NAMES[i]).put("when", WHEN[i])
                         .put("on", on(k)).put("sound", sp.getString("scene_snd_" + k, "default"))
                         .put("sound_name", sourceName(k))
                         .put("loop", LASTING.contains(k) ? loops(k) : JSONObject.NULL)
                         .put("out", INSIDE.contains(k) ? !inside(k) : JSONObject.NULL).put("at", "low".equals(k) ? lowAt() : JSONObject.NULL)
-                        .put("sig", sig[0]).put("sig_text", sig[1]).put("teach", teach(k)));
+                        .put("sig", sig[0]).put("sig_text", sig[1]).put("teach", teach(k)).put("learn", Topic.ofScene(k)));
             }
             o.put("list", a);
         } catch (Exception e) {
@@ -445,10 +525,10 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         } catch (PackageManager.NameNotFoundException e) { return false; }
     }
 
-    /** {ok 读得到 / guess 换别的办法判断 / learn 要教一遍 / wait 应该读得到、还没碰上过 / ask 要去允许 / no 读不到, 说明} */
+    /** {ok 读得到 / guess 换别的办法判断 / learn 要识别一次 / wait 应该读得到、还没碰上过 / ask 要去允许, 说明} */
     private String[] signal(String k) { return "low".equals(k) && wantsEnergy() ? new String[]{"ask", "车机还没允许读电量"} : car.signal(k); }
 
-    /** 能教一遍的是哪一种信号，空 = 教不了 */
+    /** 1.7 的手机只认得这三种信号，别的不能告诉它；新的手机看 learn */
     private static String teach(String k) {
         return "lock".equals(k) || "unlock".equals(k) ? SignalMatch.LOCK : "belt".equals(k) ? SignalMatch.BELT
                 : "reverse".equals(k) || "drive".equals(k) || "park".equals(k) || "neutral".equals(k) ? SignalMatch.REVERSE : "";

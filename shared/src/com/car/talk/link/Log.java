@@ -7,13 +7,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.io.RandomAccessFile;
 import java.io.StringWriter;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 /**
  * 运行记录。用法和 android.util.Log 一样，另外在软件自己的目录里留一份，「导出日志」时用。
@@ -83,6 +87,51 @@ public final class Log {
             if (!f.isFile()) continue;
             InputStream in = new FileInputStream(f);
             try { for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n); } finally { in.close(); }
+        }
+    }
+
+    private static final int BACK = 64 * 1024, WIDE = 160;
+
+    /**
+     * 最近的提醒和错误，旧的在前，给 AI 看的。
+     * @param like 只要「标签: 内容」像这样的（正则）。别的记录里可能有文件名、打过的字、手机的名字，不往外带
+     */
+    public static String tail(int most, String like) {
+        flush(800);
+        Writer w = writer;
+        if (w == null) return "";
+        Pattern want = Pattern.compile("\\d\\d-\\d\\d \\S+ [WE] (?:" + like + ").*"), head = Pattern.compile("\\d\\d-\\d\\d \\d\\d:.*");
+        List<String> l = new ArrayList<String>();
+        boolean crash = false;
+        int left = 0;
+        for (int i = 1; i >= 0; i--) {
+            String[] all;
+            try { all = end(w.file(i)).split("\n"); } catch (IOException e) { continue; }
+            for (String s : all) {
+                if (head.matcher(s).matches()) {
+                    crash = s.contains(" E 闪退: ");
+                    left = 3;
+                    if (!want.matcher(s).matches()) { crash = false; continue; }
+                } else {
+                    if (s.startsWith("Caused by")) left = 2;
+                    if (!crash || left-- <= 0) continue;            // 闪退后面跟着出错的地方，头几行就够了
+                }
+                l.add(s.length() > WIDE ? s.substring(0, WIDE) + "…" : s);
+            }
+        }
+        StringBuilder b = new StringBuilder();
+        for (String s : l.subList(Math.max(0, l.size() - most), l.size())) b.append(s).append('\n');
+        return b.toString();
+    }
+
+    private static String end(File f) throws IOException {
+        try (RandomAccessFile r = new RandomAccessFile(f, "r")) {
+            long from = Math.max(0, r.length() - BACK);
+            byte[] b = new byte[(int) (r.length() - from)];
+            r.seek(from);
+            r.readFully(b);
+            String s = new String(b, "UTF-8");
+            return from == 0 ? s : s.substring(s.indexOf('\n') + 1);          // 开头那半行不要
         }
     }
 

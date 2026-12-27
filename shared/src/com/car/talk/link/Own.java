@@ -44,6 +44,16 @@ public final class Own {
 
     public static InputStream open(String name) throws IOException { return zip().getInputStream(entry(name)); }
 
+    /** 一个文字文件的内容 */
+    public static String text(String name) throws IOException {
+        try (InputStream in = open(name)) {
+            java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[8192];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+            return o.toString("UTF-8");
+        }
+    }
+
     /** 没有这个文件就是 0 */
     public static int size(String name) { try { return (int) entry(name).getSize(); } catch (IOException e) { return 0; } }
 

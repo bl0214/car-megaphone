@@ -11,7 +11,7 @@ const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
 fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
 java.Update = link.Update;
 java.Backdrop = link.Backdrop;
-const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), every = learn + mind + ui, css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -44,11 +44,12 @@ const data = {
 };
 /* 假接口故意不给的：只有出过问题的车上才有 */
 const RARE = {U: ['factory'], S: ['at']};      // S.at 是页面自己记的收到时间
+const topics = all(/new Topic\((?:"(\w+)"|SignalMatch)/g, java.Topic).filter(Boolean).concat(all(/String (?:LOCK|BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\b(?:BELT|REVERSE) = "(\w+)"/g, java.SignalMatch));
 Object.keys(data).forEach(k => {
   const [o, files] = data[k], src = files.map(f => java[f] || '').join('\n'), put = all(/put\("(\w+)"/g, src);
   const names = [];
   (function walk(x) { Object.keys(x).forEach(n => { names.push(n); if (x[n] && typeof x[n] === 'object' && !Array.isArray(x[n])) walk(x[n]); }); })(o);
-  const ghost = lack(names, put.concat('ok'));
+  const ghost = lack(names, put.concat('ok', k === 'C' ? topics : []));          // 「认识了没有」是按信号的编号列的
   check(!ghost.length, k + ' 的字段原生都给', ghost.join(' ') || names.length + ' 个');
   const wrong = [];
   ui.replace(new RegExp('\\b' + k + '\\.(\\w+)(?:\\.(\\w+))?', 'g'), (m, a, b, at) => {
@@ -68,6 +69,34 @@ const setBody = java.TalkHost.slice(java.TalkHost.indexOf('private JSONObject se
 const keys = all(/\b(?:seg|sw)\('set\.(\w+)'/g, ui);
 check(keys.length > 5 && keys.every(k => setBody.includes('"' + k + '"')), '每个设置项原生都会存', keys.join(' '));
 
+console.log('== 识别信号、记忆库、AI 助手');
+check(['learn.js', 'mind.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
+const own = vm.runInNewContext('var MD=null,document={addEventListener(){}};function setInterval(){}' + every.slice(0, (learn + mind).length) + ';({SCENE,MARKS,LEARN,ACTS,SITES,QUICK,FROM,mindSite,mindOf})', {}), S2 = java.Scenes, list = n => (S2.match(new RegExp('String\\[\\] ' + n + ' = \\{([^}]*)\\}')) || [])[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
+check(String(Object.keys(own.SCENE)) === String(list('KEYS')) && String(Object.values(own.SCENE)) === String(list('NAMES')), '十五个场景的名字和原生一样');
+check(topics.length === 12 && String(Object.keys(own.LEARN).sort()) === String(topics.slice().sort()), '每种信号都写了怎么识别', topics.join(' '));
+/* 写的「大约多少秒」和真正要多久差不到一成 */
+const slow = topics.filter(t => {
+  const m = java.Topic.match(new RegExp('new Topic\\((?:"' + t + '"|SignalMatch\\.' + t.toUpperCase() + '),(?: "[^"]*",){5} (\\d+), (\\d+)')), say = +(own.LEARN[t].go.match(/大约 (\d+) 秒/) || [])[1];
+  const ms = t === 'low' ? +(java.SignalLearn.match(/SCAN_MS = (\d+)/) || [])[1] : m && +m[1] + 4 * (+m[2] + +(java.SignalLearn.match(/SAY_MS = (\d+)/) || [])[1]);
+  return !ms || !say || Math.abs(say - ms / 1000) > say * 0.1;
+});
+check(!slow.length, '写的时间和真的差不多', slow.join(' '));
+const cues = [].concat(...topics.filter(t => t !== 'low').map(t => java.Topic.match(new RegExp('new Topic\\((?:"' + t + '"|SignalMatch\\.' + t.toUpperCase() + '),(?: "[^"]*",){3} "(\\w+)", "(\\w+)"')).slice(1))).map(c => [c, c + '2']).reduce((a, b) => a.concat(b), []);
+check(!cues.filter(c => !fs.existsSync(path.join(ROOT, 'assets/say/cue', c + '.ogg'))).length, '每一步的提示都录了', cues.filter(c => !fs.existsSync(path.join(ROOT, 'assets/say/cue', c + '.ogg'))).join(' ') || new Set(cues).size + ' 句');
+const dish = mock.book({}), bookPut = all(/put\("(\w+)"/g, java.Scenes + java.TalkHost + link.Book), fields = Object.keys(dish).concat(...dish.list.map(o => Object.keys(o))), bookRead = all(/\bo\.(\w+)/g, learn.slice(learn.indexOf('/* ---- 信号记忆库')));
+check(!lack(Object.keys(dish), bookPut).length && !lack(bookRead, fields).length, '记忆库的字段对得上', bookRead.join(' '));
+const seeds = JSON.parse(read('assets/signals.json'));
+check(seeds.length > 4 && seeds.every(o => topics.includes(o.topic) && /^(log|prop):.+@\d$/.test(o.key) && o.car && o.name && o.on !== o.off && /^(built|seed)$/.test(o.from)), '自带的信号都写全了', seeds.length + ' 条');
+const card = mock.mind({}), mindPut = all(/put\("(\w+)"/g, link.Mind.slice(link.Mind.indexOf('JSONObject json()'), link.Mind.indexOf('private synchronized int begin'))), mindRead = all(/\bMD\.(\w+)/g, every).concat(all(/\bm\.(\w+)/g, mind.slice(mind.indexOf('function mindFill'), mind.indexOf('function mindKeep'))));
+check(!lack(Object.keys(card), mindPut.concat('ok', 'phone')).length && !lack(mindRead, mindPut).length, 'AI 助手的字段原生都给', lack(mindRead, mindPut).join(' ') || mindPut.join(' '));
+const helps = src => all(/^  (\w+): /gm, src.slice(src.indexOf('var HELP = {'), src.indexOf('\n};', src.indexOf('var HELP = {')))), ph = fs.readFileSync(path.join(ROOT, '../phone/assets/ui/ui.js'), 'utf8'), hc = helps(ui), hp = helps(ph);
+check(hc.length > 10 && hp.length > 10 && !lack(hc.concat(hp), Object.keys(own.ACTS)).length && !lack(Object.keys(own.ACTS), hc.concat(hp)).length, 'AI 能给的按钮，点了都有反应', '车机 ' + hc.length + ' 种，手机 ' + hp.length + ' 种');
+check(own.SITES.every((s, i) => s.name && (i === own.SITES.length - 1 ? !s.url : /^https:/.test(s.url) && /^https:/.test(s.key) && s.model && own.mindSite(s.url) === i)), '每一家的地址都认得回来', own.SITES.map(s => s.name).join(' '));
+/* 写给 AI 的说明书里提到的页面、按钮，界面上得真有，不然它会指一条走不通的路 */
+const lost = [], where = [every, ph + learn + mind];
+link.Manual.replace(/(车机|手机)「([^」]+)」/g, (m, who, p) => { p.split(' → ').forEach(x => { if (!where[who === '车机' ? 0 : 1].includes("'" + x) && !where[who === '车机' ? 0 : 1].includes('>' + x)) lost.push(who + ' ' + x); }); return m; });
+check(!lost.length, '写给 AI 的说明书里，页面都真的有', [...new Set(lost)].join('，') || (link.Manual.match(/(车机|手机)「/g) || []).length + ' 处');
+
 console.log('== 背景取景');
 check(back === fs.readFileSync(path.join(ROOT, '../phone/assets/ui/back.js'), 'utf8'), '车机端和手机端用的是同一份');
 check(/<script src="back\.js"><\/script>\s*<script src="ui\.js">/.test(read('assets/ui/index.html')), '页面先装取景，再装界面');
@@ -76,13 +105,13 @@ const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fi
 check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
 console.log('== 页面');
-const DoBody = ui.slice(ui.indexOf('var Do = {')), acts = all(/data-do="(\w+)/g, ui).concat(all(/\bbtn\('(\w+)/g, ui), all(/\b(?:seg|sw)\('(\w+)'/g, ui));
+const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*:").test(DoBody));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
-const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, ui);
+const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every);
 check(icons.length > 10 && !lack(want, icons).length, '用到的图标都画了', lack(want, icons).join(' '));
 /* 车机是 Chromium 66：这些写法要么不认，要么不起作用 */
-const code = (back + ui).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), style = css.replace(/\/\*[\s\S]*?\*\//g, '');
+const code = (back + every).replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), style = css.replace(/\/\*[\s\S]*?\*\//g, '');
 const newJs = code.match(/\?\.[a-zA-Z_[(]|\?\?|\.flat\(|\.flatMap\(|\.replaceAll\(|\.at\(-|fromEntries|#[a-z]+\s*=/g) || [];
 check(!newJs.length, '脚本没用车机不认识的写法', newJs.join(' '));
 const newCss = style.match(/(?:^|[;{])\s*(?:gap|row-gap|column-gap|inset|aspect-ratio|backdrop-filter)\s*:|\b(?:clamp|min|max)\(|conic-gradient|:is\(|:where\(|:has\(|\ddvh/gm) || [];
@@ -90,7 +119,7 @@ check(!newCss.length, '样式没用车机不认识的写法', newCss.join(' '));
 
 const glyphs = require('./glyphs.js');
 const bold = glyphs(path.join(ROOT, 'assets/ui/fonts/NotoSansSC-Bold.woff2'));
-const shown = [ui.replace(/\/\*[\s\S]*?\*\//g, ''), read('assets/ui/index.html'), java.Scenes, java.TalkHost, java.Chimes, java.BuiltinSounds, java.MusicLib].join('');
+const shown = [every.replace(/\/\*[\s\S]*?\*\//g, ''), read('assets/ui/index.html'), java.Scenes, java.TalkHost, java.Chimes, java.BuiltinSounds, java.MusicLib].join('');
 const gone = [...new Set(shown.match(/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/g))].filter(c => !bold.has(c.codePointAt(0)));
 check(bold.size > 3000 && !gone.length, '自带的粗体字库不缺字', gone.join('') || bold.size + ' 个字');
 
