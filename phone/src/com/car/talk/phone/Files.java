@@ -51,6 +51,8 @@ final class Files {
         Uri uri;
         long size = -1, done;
         volatile boolean quit;
+        /** 新版传过去了，但车机自己换不了，要人在车机上点安装 */
+        boolean tap;
     }
 
     private final Context app;
@@ -165,7 +167,7 @@ final class Files {
     synchronized JSONArray json() throws JSONException {
         JSONArray r = new JSONArray();
         for (Job j : jobs) r.put(new JSONObject().put("id", j.id).put("up", j.up).put("kind", j.kind).put("name", j.name).put("size", j.size).put("done", j.done)
-                .put("state", j.state).put("why", j.why).put("kept", j.uri != null).put("open", j.uri != null && !j.up && !"log".equals(j.kind) && Build.VERSION.SDK_INT >= 29));
+                .put("state", j.state).put("why", j.why).put("tap", j.tap).put("kept", j.uri != null).put("open", j.uri != null && !j.up && !"log".equals(j.kind) && Build.VERSION.SDK_INT >= 29));
         return r;
     }
 
@@ -227,7 +229,7 @@ final class Files {
     private void put(Wire w, Job j) throws IOException, JSONException {
         File copy = null;
         try (InputStream in = open(j)) {
-            if (j.size > 0) { push(w, j.kind, j.name, in, j.size, j); return; }
+            if (j.size > 0) { j.tap = push(w, j.kind, j.name, in, j.size, j).optBoolean("tap", true); return; }
             copy = new File(app.getCacheDir(), "send-" + j.id + ".tmp");        // 有的来源不说多大，先存一份量一量
             try (OutputStream o = new FileOutputStream(copy)) { byte[] b = new byte[PIECE]; for (int k; !j.quit && (k = in.read(b)) > 0; ) o.write(b, 0, k); }
             catch (IOException e) { throw new Said("读不出这个文件，也可能是手机存储满了"); }

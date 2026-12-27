@@ -3,6 +3,7 @@ package com.car.talk;
 import android.content.Context;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -65,7 +66,7 @@ final class Phrases {
     }
 
     private static byte[] read(Context c, String name) throws IOException {
-        InputStream in = c.getAssets().open(DIR + name);
+        InputStream in = Own.open(DIR + name);
         try {
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             byte[] b = new byte[16384];

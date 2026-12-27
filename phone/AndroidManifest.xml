@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.car.talk.phone"
-    android:versionCode="10500"
-    android:versionName="1.5.0">
+    android:versionCode="10600"
+    android:versionName="1.6.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -17,7 +17,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <!-- 下好的新版交给系统安装器 -->
+    <!-- 新版动了这个文件时，要交给系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 安卓 9 及以前，把车机里的文件存进手机要用 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
@@ -27,8 +27,11 @@
         <intent><action android:name="android.intent.action.VIEW" /><data android:mimeType="*/*" /></intent>
     </queries>
 
+    <!-- appComponentFactory 是外壳：下载来的新版由它挑出来跑，不用经过系统安装器。
+         这个文件改了（除了版本号），那一版就得走系统安装器，见 tools/pack.py -->
     <application
         android:name=".App"
+        android:appComponentFactory="com.car.talk.link.Shell"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -53,6 +56,14 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- 换上新版时接力重启用 -->
+        <activity
+            android:name="com.car.talk.link.Again"
+            android:exported="false"
+            android:process=":again"
+            android:screenOrientation="portrait"
+            android:theme="@style/AppTheme" />
+
         <!-- 把下好的安装包递给系统安装器、把日志包递给微信之类。只有点名允许的那一个文件能读 -->
         <provider
             android:name="com.car.talk.link.Give"

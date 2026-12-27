@@ -1,15 +1,20 @@
 package com.car.talk.phone;
 
+import android.app.Activity;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.widget.Toast;
 
+import com.car.talk.link.Again;
 import com.car.talk.link.Log;
 import com.car.talk.link.Update;
 
+import java.io.File;
+
 /** 整个手机端的中枢，进程里只有一个。界面关了它还在：话筒一直开着时靠它和 {@link MicService} 撑着 */
-final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Update.Ear {
+final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     private static Hub I;
     static synchronized Hub get(Context c) {
         if (I == null) I = new Hub(c.getApplicationContext());
@@ -21,7 +26,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Update.Ear {
     final Talker talker;
     final Files files;
     final Voice voice;
-    /** 手机端自己的更新；替车机下的更新，下好再传过去 */
+    /** 手机端自己的更新；替车机下的更新，下好就传过去 */
     final Update mine, cars;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile MainActivity ui;
@@ -32,18 +37,29 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Update.Ear {
         talker = new Talker(c, link, this);
         files = new Files(c, link, this);
         voice = new Voice(c);
-        mine = new Update(c, "phone", this);
-        cars = new Update(c, "car", this);
+        mine = new Update(c, "phone", new Update.Ear() {
+            @Override public void changed() { Hub.this.changed(); }
+            @Override public void got(File f) {
+                if (f == null) { Again.soon(swap); return; }
+                MainActivity a = ui;
+                if (a != null) a.install(false); else toast("新版下好了，打开「车外喊话」就能装");
+            }
+        });
+        cars = new Update(c, "car", new Update.Ear() {
+            @Override public void changed() { Hub.this.changed(); }
+            @Override public void got(File f) { if (link.on()) files.push(f); }
+        });
         mine.clean();
     }
 
     // ---------------------------------------------------------------- 界面来了、走了
 
-    void attach(MainActivity a) {
+    /** @param open 用户打开的；不然就是从自己带去的那一页回来 */
+    void attach(MainActivity a, boolean open) {
         ui = a;
         main.removeCallbacks(rest);
         link.open();
-        mine.check(true);
+        if (open) mine.open();
     }
 
     /** 离开界面一会儿、又没有话筒开着、没有文件在传、不是在等车机点允许，就断开，不占着车机 */
@@ -62,6 +78,17 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Update.Ear {
             if (talker.always() || files.busy() || CarLink.PAIR.equals(link.phase)) main.postDelayed(this, 8000);
             else link.close();
         }
+    };
+
+    /** 上一次点东西是什么时候 */
+    volatile long acted;
+
+    /** 换上新版要重启一下：等到没在说话、没在传，也没人正在点 */
+    final Again.Host swap = new Again.Host() {
+        @Override public boolean busy() {
+            return talker.on() || talker.recording() || files.busy() || cars.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
+        }
+        @Override public Activity ui() { return ui; }
     };
 
     /** 从最近任务里划掉了 */
@@ -87,12 +114,15 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Update.Ear {
         was = now;
     }
 
-    @Override public void toast(final String text) {
+    @Override public void toast(String text) { tell(text, false); }
+    @Override public void warn(String text) { tell(text, true); }
+
+    private void tell(final String text, final boolean warn) {
         Log.i("Hub", "提示：" + text);
         main.post(new Runnable() {
             @Override public void run() {
                 MainActivity a = ui;
-                if (a != null) a.js("window.toast&&toast(" + org.json.JSONObject.quote(text) + ")");
+                if (a != null) a.js("window.toast&&toast(" + org.json.JSONObject.quote(text) + "," + warn + ")");
                 else Toast.makeText(app, text, Toast.LENGTH_LONG).show();
             }
         });

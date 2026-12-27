@@ -64,6 +64,8 @@ final class ExtPlayer {
         volatile int round;
         volatile long startAt;
         volatile int durMs;
+        /** 录的时候已经提醒过太长了，播的时候不再说一遍 */
+        boolean told;
         /** 刚说的话的样子，界面画音波用；音效没有 */
         int[] outline;
 

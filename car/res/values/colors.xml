@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 打开时先露出来的底色，和界面一样，夜里不会先白一下 -->
+    <color name="back">#E9EBEE</color>
+</resources>

@@ -19,14 +19,7 @@ find "$ROOT/src" "$TOP/shared/src" "$B/gen" -name '*.java' | sed 's/\\/\//g' > "
 "$JB/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$JAR34" -d "$B/obj" @"$B/sources.txt"
 "$JB/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --release --min-api 26 --lib "$JAR34" --output "$B/dex" \
     $(find "$B/obj" -name '*.class' | sort)
-python -I -c "
-import sys, zipfile
-src, dex, out = sys.argv[1:4]
-with zipfile.ZipFile(src) as a, zipfile.ZipFile(out, 'w') as b:
-    for i in a.infolist():
-        b.writestr(i, a.read(i.filename))
-    b.write(dex, 'classes.dex', zipfile.ZIP_DEFLATED)
-" "$B/base.apk" "$B/dex/classes.dex" "$B/unsigned.apk"
+python -I "$ROOT/../tools/pack.py" "$B/base.apk" "$B/dex/classes.dex" "$ROOT/AndroidManifest.xml" "$B/unsigned.apk"
 "$BT/zipalign.exe" -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
 "$JB/java" -jar "$BT/lib/apksigner.jar" sign --ks "$KEYS/tank400-sign.jks" --ks-pass "file:$KEYS/password.txt" \
     --min-sdk-version 26 --out "$OUT" "$B/aligned.apk"

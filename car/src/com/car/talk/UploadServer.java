@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Environment;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -105,9 +106,10 @@ public class UploadServer {
                 s.setSoTimeout(30000);
                 pool.execute(new Runnable() {
                     @Override public void run() {
+                        TalkHost.moving.incrementAndGet();
                         try { handle(s); }
                         catch (Exception e) { Log.w(TAG, "连接异常: " + e); }
-                        finally { try { s.close(); } catch (Exception ignore) { } }
+                        finally { TalkHost.moving.decrementAndGet(); try { s.close(); } catch (Exception ignore) { } }
                     }
                 });
             } catch (Exception e) {
@@ -206,21 +208,14 @@ public class UploadServer {
             if (!f.isFile() || !MusicLib.playable(f.getName())) continue;
             b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0));
         }
-        return TalkHost.ok().put("sounds", a).put("songs", b).put("app", appSize());
+        return TalkHost.ok().put("sounds", a).put("songs", b).put("music", TalkHost.get(ctx).musicOn()).put("app", Own.size(APP));
     }
 
     /** 手机端安装包跟着车机端一起打包，手机扫码就能装，不用上网 */
     private static final String APP = "phone/CarTalkPhone.apk";
 
-    private int appSize() {
-        try {
-            InputStream in = ctx.getAssets().open(APP);
-            try { return in.available(); } finally { in.close(); }
-        } catch (Exception e) { return 0; }
-    }
-
     private void app(OutputStream out) throws Exception {
-        if (appSize() == 0) { fail(out, 404, "这个版本里没有带手机端"); return; }
+        if (Own.size(APP) == 0) { fail(out, 404, "这个版本里没有带手机端"); return; }
         byte[] b = asset(APP);
         head(out, 200, "application/vnd.android.package-archive", b.length, "Content-Disposition: attachment; filename=CarTalkPhone.apk\r\n");
         out.write(b);
@@ -294,7 +289,7 @@ public class UploadServer {
     }
 
     private byte[] asset(String path) throws Exception {
-        InputStream in = ctx.getAssets().open(path);
+        InputStream in = Own.open(path);
         try {
             ByteArrayOutputStream b = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];

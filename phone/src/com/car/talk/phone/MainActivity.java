@@ -21,11 +21,13 @@ import android.webkit.ConsoleMessage;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 import com.car.talk.link.Update;
 
 import java.util.ArrayList;
@@ -37,7 +39,7 @@ public class MainActivity extends Activity {
 
     private WebView web;
     private Hub hub;
-    private boolean ready;
+    private boolean ready, sent;
     private final List<String> later = new ArrayList<String>();
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -58,6 +60,7 @@ public class MainActivity extends Activity {
             @Override public boolean onConsoleMessage(ConsoleMessage m) { Log.w("页面", m.message() + " @" + m.lineNumber()); return true; }
         });
         web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return Own.serve(r.getUrl().toString()); }
             /* 只显示自带的界面，链接一律交给浏览器 */
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException ignore) { }
@@ -70,11 +73,13 @@ public class MainActivity extends Activity {
             }
         });
         setContentView(web);
-        web.loadUrl("file:///android_asset/ui/index.html");
+        web.loadUrl(Own.BASE + "ui/index.html");
         shared(getIntent());
     }
 
-    @Override protected void onStart() { super.onStart(); hub.attach(this); hub.changed(); }
+    /** 每次打开都查一次有没有新版。自己带用户去了别的页（选文件、系统设置），回来不算重新打开 */
+    @Override protected void onStart() { super.onStart(); hub.attach(this, !sent); sent = false; hub.changed(); }
+    @Override public void startActivityForResult(Intent i, int code, Bundle o) { sent = true; super.startActivityForResult(i, code, o); }
     @Override protected void onStop() { hub.detach(this); super.onStop(); }
     @Override protected void onDestroy() { web.destroy(); super.onDestroy(); }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); hub.changed(); }

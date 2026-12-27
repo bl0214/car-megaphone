@@ -37,6 +37,8 @@ final class CarLink {
     interface Ear {
         void changed();
         void toast(String text);
+        /** 要当心的事，比一般的提示醒目 */
+        void warn(String text);
         /** 车机那边第 n 场结束了，或者没开成。-1 = 连接断了 */
         void talkOver(int n, String why);
         /** 车机上点了停止 */
@@ -407,7 +409,7 @@ final class CarLink {
                 } else if ("logs".equals(t)) {
                     ear.logs();
                 } else if ("note".equals(t)) {
-                    ear.toast(o.optString("text"));
+                    if (o.optBoolean("warn")) ear.warn(o.optString("text")); else ear.toast(o.optString("text"));
                 } else if ("bye".equals(t)) {
                     synchronized (CarLink.this) { want = false; gen++; }        // 车机不要这条连接了，别再自己连回去
                     phase(NONE, o.optString("why"));

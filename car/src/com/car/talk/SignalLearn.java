@@ -3,6 +3,7 @@ package com.car.talk;
 import android.content.Context;
 import android.os.Environment;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 
 import org.json.JSONArray;

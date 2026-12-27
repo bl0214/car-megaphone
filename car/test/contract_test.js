@@ -7,7 +7,9 @@ const ROOT = path.join(__dirname, '..'), SRC = path.join(ROOT, 'src/com/car/talk
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
-java.Update = read('../shared/src/com/car/talk/link/Update.java');
+const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
+fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
+java.Update = link.Update;
 const ui = read('assets/ui/ui.js'), css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
@@ -81,9 +83,22 @@ check(bold.size > 3000 && !gone.length, '自带的粗体字库不缺字', gone.j
 
 console.log('== 打包');
 const name = (manifest.match(/versionName="([^"]+)"/) || [])[1], num = (manifest.match(/versionCode="(\d+)"/) || [])[1];
-check(java.AppVersion.includes('NAME = "' + name + '"') && java.AppVersion.includes('CODE = ' + num + ';'), '版本号两处一致', name + ' / ' + num);
+check(link.AppVersion.includes('NAME = "' + name + '"') && link.AppVersion.includes('CODE = ' + num + ';'), '版本号两处一致', name + ' / ' + num);
 const parts = all(/android:name="\.(\w+)"/g, manifest);
 check(parts.every(p => java[p]), '清单里的组件都有代码', parts.join(' '));
+
+console.log('== 自己换版本');
+const both = [manifest, read('../phone/AndroidManifest.xml')], mine = Object.assign({}, java, link), pj = path.join(ROOT, '../phone/src/com/car/talk/phone');
+fs.readdirSync(pj).forEach(f => { mine['phone/' + f.replace('.java', '')] = fs.readFileSync(path.join(pj, f), 'utf8'); });
+check(both.every(m => m.includes('android:appComponentFactory="com.car.talk.link.Shell"') && /android:name="com\.car\.talk\.link\.Again"\s+android:exported="false"\s+android:process=":again"/.test(m)), '两个 App 都接了外壳');
+/* 换上新版以后，系统给的资源还是装着的旧版里的：界面、声音、图标都要从 Own 拿 */
+const old = Object.keys(mine).filter(k => k !== 'Own' && /getAssets\(|(?<![\w.])R\.\w+\.\w+|android_asset/.test(mine[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')));
+check(!old.length, '没有从系统给的旧资源里取东西', old.join(' '));
+/* 外壳的编号：只改版本号和注释不变，动了别的就变 */
+const py = require('child_process').spawnSync('python', ['-I', '-B', '-c', 'import sys,json,importlib.util as u\ns=u.spec_from_file_location("pack",sys.argv[1]);p=u.module_from_spec(s);s.loader.exec_module(p)\nprint(json.dumps([p.shell(x) for x in json.load(sys.stdin)]))', path.join(ROOT, '../tools/pack.py')],
+  {encoding: 'utf8', env: Object.assign({}, process.env, {PYTHONIOENCODING: 'utf-8'}), input: JSON.stringify([manifest, manifest.replace(/versionCode="\d+"/, 'versionCode="10999"').replace(/versionName="[^"]+"/, 'versionName="1.9.99"').replace(/<!--[\s\S]*?-->/g, '').replace(/\r?\n/g, '\r\n'), manifest.replace('</application>', '<activity android:name=".X" /></application>'), both[1]]).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))});
+const ids = py.status === 0 ? JSON.parse(py.stdout) : [];
+check(ids.length === 4 && ids[0] === ids[1] && ids[0] !== ids[2] && ids[0] !== ids[3], '只改版本号不用重新安装，动了清单才用', ids[0] || String(py.stderr || py.error).slice(-300));
 
 console.log('== 车上的底线');
 const src = Object.keys(java).map(k => java[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('\n');

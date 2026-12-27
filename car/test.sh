@@ -43,7 +43,7 @@ channel() {   # 第几份 一共几份
 ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T}"
-  for g in talk,rec sound,song scene,setup light size phone; do
+  for g in talk,rec sound,song scene,setup up light size phone; do
     twice "车机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
   done
 }

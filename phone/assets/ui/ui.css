@@ -171,6 +171,9 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .set>.btn{width:100%;margin:.1rem 0 .04rem}
 .notes{white-space:pre-line;font-size:.15rem;line-height:1.65}
 .scroll>.foot{padding-top:.14rem}
+.ver{font-size:.26rem;line-height:1.4;margin-bottom:.04rem}
+#sheet .notes{max-height:2.2rem;overflow-y:auto;margin-bottom:.14rem}
+#sheet .big+.foot{margin-top:0}
 
 /* 正在传的 */
 .job{position:relative;overflow:hidden;display:flex;align-items:center;min-height:.6rem;border-radius:.12rem;background:var(--s1);margin-bottom:.08rem;padding-left:.14rem}
@@ -216,6 +219,8 @@ body.light .job.bad .d{color:#B8340F}
 #sheet .body{overflow-y:auto}
 #sheet .body::-webkit-scrollbar{display:none}
 #sheet .para{color:var(--t2);font-size:.15rem;margin-bottom:.12rem}
+#sheet .para.big{display:flex;align-items:center;color:var(--t1);font-size:.17rem}
+#sheet .para.big svg{flex:none;width:.44rem;height:.44rem;margin-right:.14rem;color:#FFC53D}
 #sheet .foot{display:flex;margin-top:.14rem}
 #sheet .foot .btn{flex:1;padding:0 .08rem}
 #sheet .foot .btn+.btn{margin-left:.08rem}
@@ -233,3 +238,5 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 
 #toast{position:fixed;z-index:6;left:.2rem;right:.2rem;bottom:1.5rem;padding:.14rem .18rem;border-radius:.14rem;background:var(--on);color:var(--onT);font-size:.16rem;opacity:0;transform:translateY(.1rem);transition:opacity .16s,transform .16s;pointer-events:none}
 #toast.show{opacity:1;transform:none}
+#toast.warn{display:flex;align-items:center;top:1.5rem;bottom:auto;background:#FFC53D;color:#14100C}
+#toast.warn svg{flex:none;width:.32rem;height:.32rem;margin-right:.14rem}

@@ -29,14 +29,16 @@ function api(path, body) {
 }
 
 var toastTimer;
-function toast(text) {
-  $('#toast').textContent = text;
-  $('#toast').className = 'show';
+/** warn = 要当心的事：黄的，带感叹号，多停一会儿 */
+function toast(text, warn) {
+  $('#toast').innerHTML = (warn ? svg('warn') : '') + '<span>' + esc(text) + '</span>';
+  $('#toast').className = warn ? 'show warn' : 'show';
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(function () { $('#toast').className = ''; }, 2200 + text.length * 90);
+  toastTimer = setTimeout(function () { $('#toast').className = ''; }, warn ? 7000 : 2200 + text.length * 90);
 }
 
 var ICON = {
+  warn: 'M12 2L23 21.500H1zM10.800 9v6.500h2.400V9zM10.800 17v2.300h2.400V17z',
   mic: 'M12 1.500a3.600 3.600 0 0 0-3.600 3.600v5.800a3.600 3.600 0 0 0 7.200 0V5.100A3.600 3.600 0 0 0 12 1.500zM4.900 10.400h2.200a4.900 4.900 0 0 0 9.800 0h2.200a7.100 7.100 0 0 1-6 7v2.500h3v2.200H7.900v-2.200h3v-2.500a7.100 7.100 0 0 1-6-7z',
   sound: 'M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13.500 13l7.500 4-7.500 4z',
   song: 'M9 4.200L20.500 2v13.700a3.400 3.400 0 1 1-2.500-3.300V6.700l-6.500 1.250v9.700A3.400 3.400 0 1 1 9 14.400z',
@@ -470,12 +472,14 @@ function learnSheet(topic) {
 
 /* ---------- 设置 ---------- */
 
-var U = null, page = 'ball', NEW = '<em class="new">新</em>';
+/* U 设置页的全部；UP 软件更新，弹窗也要用 */
+var U = null, UP = null, page = 'ball', NEW = '<em class="new">新</em>';
 var PAGES = [['ball', '悬浮球', 'ball'], ['voice', '响度和音质', 'mic'], ['phone', '手机', 'phone'], ['horn', '车外喇叭', 'horn'], ['key', '方向盘按键', 'wheel'], ['look', '通用', 'sun'], ['about', '致谢', 'heart']];
 
 function pullSetup() {
   return api('setup').then(function (d) {
     U = d;
+    UP = d.up;
     if (tab === 'setup') V.setup.paint();
     if (sheetPaint) sheetPaint();
     if (U.factory && U.factory.busy) setTimeout(pullSetup, 1500);
@@ -491,7 +495,7 @@ V.setup = {
   paint: function () {
     if (!U || !$('.detail')) return;
     put($('.list'), PAGES.map(function (p) {
-      return '<button class="item ' + (p[0] === page ? 'cur' : '') + '" data-do="page:' + p[0] + '"><div class="ic">' + svg(p[2]) + '</div><div class="t">' + p[1] + '</div>' + (p[0] === 'look' && U.up.ver ? NEW : '') + '</button>';
+      return '<button class="item ' + (p[0] === page ? 'cur' : '') + '" data-do="page:' + p[0] + '"><div class="ic">' + svg(p[2]) + '</div><div class="t">' + p[1] + '</div>' + (p[0] === 'look' && S.news ? NEW : '') + '</button>';
     }).join(''));
     put($('.detail .top'), '<div><h1>' + PAGES.filter(function (p) { return p[0] === page; })[0][1] + '</h1></div>');
     if (!drag) put($('.detail .scroll'), P[page]());
@@ -542,6 +546,7 @@ var P = {
     var ok = S.link === 'ok';
     return line(ok ? '已接通' : S.link ? '接不通' : '还没连过', ok ? '车外喇叭可以用' : S.link ? esc(S.link) : '点右边试一声', btn('horn', '车外响一声', 'hi', 'horn'))
       + line('演练模式', '所有声音只在车里响，适合在小区里试功能', sw('mode', S.sandbox))
+      + line('放歌和唱歌', S.music ? '已打开，在左边的「唱歌」里。放一会儿歇一会儿，音量别开到最大' : '车外同步放歌，还能跟着唱。长时间放可能损坏车外喇叭，所以平时关着', sw('music', S.music))
       + line('原车锁车提示音', '觉得和这里的锁车音重叠，可以在车机「系统设置 → 声音 → 车外音效」里关掉原车的')
       + line('诊断', '有哪里不对时检查一遍，再把日志发到手机上给人看。只读取，不改车上任何东西', btn('diag', '开始检查'))
       + line('连接参数', '坦克 400 不用改。换了车型才需要', btn('link', '查看'))
@@ -556,9 +561,9 @@ var P = {
       + line('怎么播', '和首页选的方式一样。首页选了录音试听时，方向盘键松手就直接播出去');
   },
   look: function () {
-    var u = U.up;
-    return line('版本 ' + esc(U.version), u.ver ? '有新版 ' + esc(u.ver) + (u.state === 'ready' ? '，已经下好，点开安装' : '') : u.at ? '已经是最新，' + ago(u.at) + '查过' : '新版发布在 GitHub，车机连着网就能查',
-      btn('update', u.ver ? '更新' : '检查更新', u.ver ? 'hi' : ''))
+    var u = UP;
+    return line('版本 ' + esc(U.version), u.ver ? '有新版 ' + esc(u.ver) + (u.fell ? '，换上以后没起来，已经退回来了' : u.skip ? '，不再提醒' : '') : u.at ? '已经是最新，' + ago(u.at) + '查过' : '新版发布在 GitHub，车机连着网就能查',
+      btn('update', u.ver ? '更新' : '检查更新', S.news ? 'hi' : ''))
       + line('外观', '自动会跟着车机的白天和夜间模式切换', seg('set.theme', S.theme, [['auto', '自动'], ['dark', '深色'], ['light', '浅色']]))
       + line('允许别的软件触发', '自动化软件发广播 com.car.talk.PLAY，带上 name（声音的名字）就播到车外，带上 scene（belt 安全带、low 低电量）就响那个场景音', sw('set.ext_play', U.ext_play))
       + line('读到的车辆状态', !U.car.gear && U.car.kmh < 0 ? '挡位和车速都读不到' : '挡位 ' + (U.car.gear || '读不到') + '，车速' + (U.car.kmh < 0 ? '读不到' : ' ' + U.car.kmh + ' km/h'))
@@ -607,6 +612,15 @@ function hdSheet() {
   });
 }
 
+/** 放歌、唱歌会伤喇叭：说清楚，再点一次才打开 */
+function musicSheet() {
+  sheet('打开放歌和唱歌？', function () {
+    return '<p class="para big">' + svg('warn') + '车外喇叭是放提示音用的，不是音响。长时间放歌、唱歌会让它一直发热，有损坏的风险。</p>'
+      + '<p class="para">一定要用的话，放一会儿歇一会儿，音量别开到最大。</p>'
+      + '<div class="foot">' + btn('close', '先不打开', 'hi') + btn('musicOn', '我知道风险，打开') + '</div>';
+  });
+}
+
 function diagSheet() {
   var d = null;
   sheet('诊断', function () {
@@ -618,26 +632,47 @@ function diagSheet() {
   api('diag').then(function (r) { d = r; if (sheetPaint) sheetPaint(); });
 }
 
-/** 在线更新：查、下、装都在这一页 */
-function updateSheet() {
-  function got(d) { if (U) U.up = d.up; if (sheetPaint) sheetPaint(); if (tab === 'setup') V.setup.paint(); }
+/**
+ * 软件更新。ask = 打开软件时自己弹出来的：只占右边，左边的喊话键照样能按。
+ * 关掉就是「忽略」，下次打开再问。
+ */
+function updateSheet(ask) {
+  function got(d) { UP = d.up; if (sheetPaint) sheetPaint(); if (tab === 'setup') V.setup.paint(); }
   sheet('软件更新', function () {
-    var u = U.up, st = u.state, notes = u.notes ? '<div class="notes">' + esc(u.notes) + '</div>' : '';
+    var u = UP, st = u.state, name = '<h1 class="ver">', end = '</h1>', notes = u.notes ? '<div class="notes">' + esc(u.notes) + '</div>' : '';
+    function foot(h) { return '<div class="foot">' + h + '</div>'; }
     if (st === 'check') return '<p class="para">正在问 GitHub 有没有新版</p>';
-    if (st === 'get') return '<h1 class="ver">正在下载 ' + esc(u.ver) + '</h1><div class="prog"><i style="width:' + (u.done / u.size * 100).toFixed(1) + '%"></i></div><p class="para">' + mb(u.done) + ' / ' + mb(u.size) + '。断了会接着下，也可以关掉这一页让它自己下。</p>'
-      + '<div class="foot">' + btn('up:cancel', '不下了') + '</div>';
-    if (st === 'bad') return '<p class="para">' + esc(u.why) + '。</p><p class="para">车机上不了 GitHub 的话，可以用手机端下好再传过来：手机的「设置 → 软件更新」。</p><div class="foot">' + btn(u.ver ? 'up:get' : 'up:check', '再试一次', 'hi') + '</div>';
-    if (st === 'ready') return '<h1 class="ver">' + esc(u.ver) + ' 已经下好</h1>' + notes + '<p class="para">点「安装」后，按车机弹出来的画面走。装的时候软件会关一下，声音和设置都留着。车机不让装的话，就存到 Download，再用沙发管家装。</p>'
-      + '<div class="foot">' + btn('up:keep', '存到 Download') + btn('up:install', '安装', 'hi') + '</div>';
-    if (u.ver) return '<h1 class="ver">有新版 ' + esc(u.ver) + '</h1>' + notes + '<div class="foot">' + btn('up:get', '下载，' + mb(u.size), 'hi', 'down') + '</div>';
-    return '<h1 class="ver">' + esc(u.now) + ' 已经是最新</h1><p class="para">' + (u.at ? ago(u.at) + '查过。' : '') + '打开软件时会自己查，半天最多一次。只向 GitHub 问版本号，不上传任何东西。</p><div class="foot">' + btn('up:check', '再查一次') + '</div>';
+    if (st === 'get') return name + '正在下载 ' + esc(u.ver) + end + '<div class="prog"><i style="width:' + (u.done / u.size * 100).toFixed(1) + '%"></i></div><p class="para">' + mb(u.done) + ' / ' + mb(u.size) + '。断了会接着下，关掉这一页也会接着下。</p>'
+      + foot(btn('up:cancel', '不下了'));
+    if (st === 'swap') return name + esc(u.ver) + ' 准备好了' + end + (S.talk.on || S.now || S.song || S.inside || S.rec.state !== 'idle'
+      ? '<p class="para">等手上这件事做完，软件会自己重新打开，打开就是新版。</p>' + foot(btn('up:now', '不等了，马上换', 'hi')) : '<p class="para">马上重新打开。</p>');
+    if (st === 'bad') return '<p class="para">' + esc(u.why) + '。</p><p class="para">车机上不了 GitHub 的话，可以用手机端下好传过来：手机的「设置 → 软件更新」。</p>' + foot(btn(u.ver ? 'up:go' : 'up:check', '再试一次', 'hi'));
+    if (st === 'ready' && u.sys) return name + esc(u.ver) + ' 下好了，要安装一次' + end + notes + '<p class="para">这一版软件自己换不了，要走车机的安装画面，设置和声音都会留着。车机不让装的话，就存到 Download，再用沙发管家装。</p>'
+      + foot(btn('up:install', '安装', 'hi') + btn('up:keep', '存到 Download'));
+    if (u.fell) return name + esc(u.ver) + ' 换上以后没起来' + end + '<p class="para">已经退回 ' + esc(u.now) + '，声音和设置都在。可以再试一次，也可以等下一版。</p>' + foot(btn('up:go', '再试一次'));
+    if (u.ver) return name + '有新版 ' + esc(u.ver) + end + '<p class="para">现在是 ' + esc(u.now) + '。更新后软件会自己重新打开，设置和声音都留着。' + (u.skip ? '这一版点过「忽略此版本」，不会再弹出来问。' : '') + '</p>' + notes
+      + foot(btn('up:go', '更新', 'hi', 'down') + (ask ? btn('close', '忽略') : '') + (u.skip ? '' : btn('up:skip', '忽略此版本')));
+    return name + esc(u.now) + ' 已经是最新' + end + '<p class="para">' + (u.at ? ago(u.at) + '查过。' : '') + '每次打开软件都会查一次。只向 GitHub 问版本号，不上传任何东西。</p>' + foot(btn('up:check', '再查一次'));
   }, 600);
   sheetTick = function () { api('update').then(got); };
   sheetKind = 'update';
-  if (!U.up.ver && U.up.state === '') Do.up('check');
+  if (ask) {
+    if (tab === 'talk') $('#mask').className = 'show half';
+    sheetAt = Date.now();
+    onClose = function () { api('update', {op: 'later'}); };
+  } else if (!UP.ver && UP.state === '') Do.up('check');
 }
-/** 手机把新版传过来了 */
-window.showUpdate = function () { pullSetup().then(updateSheet); };
+/** 下好了、但要人点安装：手上没事就翻到那一页 */
+window.showUpdate = function () { wantUp = true; popUp(); };
+
+/** 有新版要问，等手上没事了再弹 */
+var wantUp = false, sheetAt = 0, touchAt = 0;
+function popUp() {
+  if (!S || !wantUp && !S.ask || sheetPaint || press || drag || S.talk.on || S.now || S.rec.state === 'rec' || Date.now() - touchAt < 1200) return;
+  var ask = !wantUp;
+  wantUp = false;
+  api('update').then(function (d) { UP = d.up; if (!sheetPaint) updateSheet(ask); });
+}
 
 function resetSheet() {
   sheet('恢复默认设置', function () {
@@ -799,6 +834,8 @@ var Do = {
     api('phone', {op: op, id: i < 0 ? '' : v.slice(i + 1)}).then(function () { if (sheetKind === 'ask') closeSheet(); refresh(); if (tab === 'setup') pullSetup(); });
   },
 
+  music: function (v) { if (v === '1') musicSheet(); else api('settings', {music_on: false}).then(refresh); },
+  musicOn: function () { api('settings', {music_on: true, sure: true}).then(function (d) { closeSheet(); if (d.ok) toast('打开了，在左边的「唱歌」里'); refresh(); }); },
   song: function (d) { api('music/step', {d: +d}).then(function () { pullSong(false); }); },
   songToggle: function () { api('music/toggle').then(function () { setTimeout(function () { pullSong(false); }, 150); }); },
   pickSong: function (id) { api(M.track && M.track.id === id ? 'music/toggle' : 'music/play', {id: id}).then(function () { setTimeout(function () { pullSong(false); }, 150); }); },
@@ -826,11 +863,13 @@ var Do = {
   dbl: dblSheet,
   setDbl: function (id) { api('settings', {ball_dbl: id}).then(function () { closeSheet(); pullSetup(); }); },
   horn: function () { api('channel/test').then(refresh); },
-  hd: hdSheet, diag: diagSheet, reset: resetSheet, ballPic: picSheet, update: updateSheet,
+  hd: hdSheet, diag: diagSheet, reset: resetSheet, ballPic: picSheet, update: function () { updateSheet(); },
   up: function (op) {
+    if (op === 'skip') { toast(UP.ver + ' 不再提醒，想更新时到「设置 → 通用」'); closeSheet(); }
     api('update', {op: op}).then(function (d) {
       if (op === 'keep' && d.ok) toast('已存到 ' + d.file);
-      if (d.up) U.up = d.up;
+      if (op === 'skip') refresh();
+      if (d.up) UP = d.up;
       if (sheetPaint) sheetPaint();
     });
   },
@@ -878,6 +917,8 @@ function pickHome(ref) {
 }
 
 document.addEventListener('click', function (e) {
+  /* 刚弹出来的那一下，多半是本来要点别的 */
+  if (Date.now() - sheetAt < 600 && e.target.closest('#mask')) return;
   if (e.target.id === 'mask') { closeSheet(); return; }
   var el = e.target.closest('[data-tab]');
   if (el) { go(el.dataset.tab); return; }
@@ -911,6 +952,7 @@ function slide(e) {
 }
 
 document.addEventListener('pointerdown', function (e) {
+  touchAt = Date.now();
   var el = e.target.closest('.lvl') || e.target.closest('.bar');
   if (el) {
     drag = {el: el, key: el.dataset.lvl, bar: !el.dataset.lvl, v: -1, id: e.pointerId};
@@ -964,7 +1006,7 @@ function refresh() {
     s.at = Date.now();
     S = s;
     document.body.className = s.dark ? 'dark' : 'light';
-    if (noticeSeq >= 0 && s.notice.seq !== noticeSeq) toast(s.notice.text);
+    if (noticeSeq >= 0 && s.notice.seq !== noticeSeq) toast(s.notice.text, s.notice.warn);
     noticeSeq = s.notice.seq;
     if (s.rec.error && s.rec.error !== recErr) toast(s.rec.error);
     recErr = s.rec.error;
@@ -973,15 +1015,18 @@ function refresh() {
     var a = s.phone.ask;
     if (a && a.id !== asked) { asked = a.id; askSheet(); }
     if (!a && sheetKind === 'ask') closeSheet();
+    popUp();
   });
 }
 window.refresh = refresh;
 
 function paint() {
+  if (tab === 'song' && !S.music) return go('talk');      // 在手机上关掉了
   var names = {talk: ['喊话', 'mic'], sound: ['声音', 'sound'], song: ['唱歌', 'song'], scene: ['场景', 'scene'], setup: ['设置', 'setup']};
   Object.keys(names).forEach(function (k) {
     var b = $('[data-tab=' + k + ']');
     b.className = k === tab ? 'cur' : '';
+    b.hidden = k === 'song' && !S.music;
     put(b, svg(names[k][1]) + names[k][0] + (k === 'setup' && S.news ? NEW : ''));
   });
   /* 只要车外有声音，左下角这一块就是橙色的「停止」，在哪一页都一样 */
@@ -993,6 +1038,7 @@ function paint() {
 }
 
 function go(t) {
+  if (sheetKind === 'update') closeSheet();
   tab = t;
   edit = '';
   V[t].open();
@@ -1021,4 +1067,5 @@ function frame() {
 addEventListener('resize', function () { fit(); if (S) paint(); });
 document.body.className = /dark=0/.test(location.search) ? 'light' : 'dark';
 V.talk.open();
-refresh().then(frame);
+/* 画出来了就说一声：刚换上的新版要靠这一声知道自己没问题 */
+refresh().then(function () { frame(); return api('update', {op: 'shown'}); }).then(refresh);

@@ -1,5 +1,7 @@
 name: 测试和打包
 
+# 推到 main 上的新版本号，测试全过以后自动发布，已经装着的软件下次打开就会问要不要更新
+
 on:
   push:
     branches: [main]
@@ -11,7 +13,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}      # main 上可能正在发布，别半路掐断
 
 defaults:
   run:
@@ -66,11 +68,14 @@ jobs:
         with: {distribution: temurin, java-version: 17}
       - name: 下载工具
         run: bash tools/get-tools.sh jar28 jar34 bt >> "$GITHUB_ENV"
+      # 正式密钥只用来签 main 上还没发布过的版本，免得同一个版本号有两份不一样的正式包
       - name: 准备签名密钥
         env:
-          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
-          SIGN_PASSWORD: ${{ secrets.SIGN_PASSWORD }}
+          SIGN_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.SIGN_KEYSTORE_BASE64 || '' }}
+          SIGN_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.SIGN_PASSWORD || '' }}
         run: |
+          V=$(grep -oE 'versionName="[^"]+' car/AndroidManifest.xml | cut -d'"' -f2)
+          [ -z "$(git ls-remote origin "refs/tags/v$V")" ] || { echo "$V 已经发布过，用临时密钥"; unset SIGN_KEYSTORE_BASE64 SIGN_PASSWORD; }
           export KEYS="$(cygpath -m "$RUNNER_TEMP")/keys"
           tail=$(bash tools/ci-key.sh)
           printf 'KEYS=%s\nTAIL=%s\n' "$KEYS" "$tail" >> "$GITHUB_ENV"
@@ -106,6 +111,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: {name: 安装包, path: dist}
+      - name: 取上一个发布版，试试能不能换成这一版
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir last || mkdir -p last
       - name: 打开 KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -115,10 +124,27 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           disable-animations: true
-          script: bash tools/smoke.sh dist/CarTalk-car-*.apk dist/CarTalk-phone-*.apk shots
+          script: bash tools/smoke.sh dist/CarTalk-car-*.apk dist/CarTalk-phone-*.apk shots last
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with:
           name: 截图-android${{ matrix.android }}
           path: shots
           retention-days: 7
+
+  publish:
+    name: 发布
+    needs: [build, emulator]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write      # 建发布、打标签
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: {name: 安装包, path: dist}
+      - name: 新版本就发布
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/publish.sh dist

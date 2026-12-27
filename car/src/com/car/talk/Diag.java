@@ -8,6 +8,9 @@ import android.os.Build;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 
+import com.car.talk.link.AppVersion;
+import com.car.talk.link.Update;
+
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -43,6 +46,7 @@ final class Diag {
         StringBuilder s = new StringBuilder();
         Date now = new Date();
         s.append("车外喊话 ").append(AppVersion.NAME).append("（").append(AppVersion.CODE).append("） ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)).append('\n');
+        s.append("更新：").append(Update.about(c)).append('\n');
         DisplayMetrics m = c.getResources().getDisplayMetrics();
         s.append("车机 ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE)
                 .append("（API ").append(Build.VERSION.SDK_INT).append("），").append(m.widthPixels).append('×').append(m.heightPixels).append("，密度 ").append(m.densityDpi).append('\n');

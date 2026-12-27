@@ -126,7 +126,7 @@ final class MusicEngine {
     }
 
     void pause() {
-        h.post(new Runnable() { @Override public void run() { pausedByFocus = false; if (playing || ending) doPause(); } });
+        h.post(new Runnable() { @Override public void run() { pausedByFocus = false; if (playing || loading || ending) doPause(); } });
     }
 
     void step(final int d) {

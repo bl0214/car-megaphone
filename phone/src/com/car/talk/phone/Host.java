@@ -3,8 +3,11 @@ package com.car.talk.phone;
 import android.content.SharedPreferences;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.os.SystemClock;
 import android.webkit.JavascriptInterface;
 
+import com.car.talk.link.Again;
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
@@ -48,7 +51,10 @@ final class Host {
             final String path = r.optString("path");
             JSONObject b0 = r.optJSONObject("body");
             final JSONObject b = b0 == null ? new JSONObject() : b0;
-            if (!POLL.contains(path)) Log.i("点了", path + (path.equals("me/tts") ? "" : " " + b));
+            if (!POLL.contains(path) && !"shown".equals(b.optString("op"))) {
+                Log.i("点了", path + (path.equals("me/tts") ? "" : " " + b));
+                if (!path.equals("me/up")) hub.acted = SystemClock.elapsedRealtime();
+            }
             if (path.startsWith("car/")) {
                 hub.link.call(path.substring(4), b, new CarLink.Reply() { @Override public void on(JSONObject d) { back(id, d); } });
                 return "{\"sync\":false}";
@@ -159,17 +165,34 @@ final class Host {
         }
     }
 
-    /** 软件更新：check 查一次 / get 下载 / cancel 不下了 / install 装手机端 / push 把车机端传给车机 */
+    /**
+     * 软件更新：check 查一次 / go 更新，车机的下好就传过去 / cancel 不下了 / later 忽略 / skip 忽略此版本 /
+     * now 不等了，马上换 / install 走系统安装器 / push 再传一次给车机 / shown 界面画出来了
+     */
     private JSONObject up(String op, Update u) throws JSONException {
-        if ("check".equals(op)) hub.mine.check(false);
-        else if ("get".equals(op)) u.get();
-        else if ("cancel".equals(op)) u.cancel();
-        else if ("install".equals(op)) ui.install(false);
-        else if ("push".equals(op)) {
-            File f = hub.cars.ready();
-            if (f == null) return CarLink.err("安装包不在了，重新下载一次");
-            if (!hub.link.on()) return CarLink.err("先连上车机，再传");
-            hub.files.push(f);
+        switch (op) {
+            case "check": hub.mine.check(); break;
+            case "go": u.go(); break;
+            case "cancel": u.cancel(); break;
+            case "later": u.later(); break;
+            case "skip": u.skip(); break;
+            case "now":
+                hub.talker.always(false);
+                hub.talker.hold(false, true);
+                Again.now(hub.swap);
+                break;
+            case "install": ui.install(false); break;
+            case "push": {
+                File f = hub.cars.ready();
+                if (f == null) return CarLink.err("安装包不在了，重新下载一次");
+                if (!hub.link.on()) return CarLink.err("先连上车机，再传");
+                hub.files.push(f);
+                break;
+            }
+            case "shown": {
+                String s = hub.mine.shown();
+                if (s.length() > 0) hub.toast(s);
+            }
         }
         return ok();
     }
@@ -190,8 +213,8 @@ final class Host {
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
                 .put("mode", sp.getString("mode", "hold")).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
-                .put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", Update.version(ui))
-                .put("up", new JSONObject().put("phone", hub.mine.json(Update.version(ui))).put("car", hub.cars.json(l.version)))
+                .put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.NAME)
+                .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }
 }

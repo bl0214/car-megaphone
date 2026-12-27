@@ -22,7 +22,7 @@ import java.util.Comparator;
 /**
  * 手机传文件的那条连接，一次一件事：
  *   put  sound 音效 / voice 手机录的一句，存进行车语 / play 录好就播 / song 歌 / pic 悬浮球图片 / file 放进车机的 Download
- *        update 手机替车机下好的新版安装包，要在车机上点安装
+ *        update 手机替车机下好的新版，核对过就自己换上
  *   get  sound / song / file 取回手机，log 日志包
  *   list song / file，del song / file
  * Download 里只看得到这一层的文件，路径走不到别处去。
@@ -41,6 +41,7 @@ final class PhoneFiles {
             try { m = w.read(); } catch (EOFException e) { return; }
             JSONObject o = new JSONObject(m.text()), r;
             In body = null;
+            TalkHost.moving.incrementAndGet();
             try {
                 String op = o.optString("op"), kind = o.optString("kind"), name = o.optString("name");
                 if ("put".equals(op)) {
@@ -57,7 +58,7 @@ final class PhoneFiles {
                 Log.w(TAG, "传文件出错: " + e);
                 r = TalkHost.errObj(e.getMessage() == null ? "没传成功" : e.getMessage());
                 if (body != null) body.drain();         // 手机还在发，读完它才听得见这句话
-            }
+            } finally { TalkHost.moving.decrementAndGet(); }
             say(w, r);
         }
     }
@@ -86,7 +87,7 @@ final class PhoneFiles {
             }
             case "play": {
                 Clip v = AudioDecoder.decode(c, "phone.wav", in.all((int) size), true);
-                h.playOnce(new Clip(AudioDecoder.trimSilence(v.pcm, v.rate), v.rate, true), name);
+                h.playOnce(new Clip(AudioDecoder.trimSilence(v.pcm, v.rate), v.rate, true), name, false);
                 return TalkHost.ok();
             }
             case "song": {
@@ -101,7 +102,7 @@ final class PhoneFiles {
                 return TalkHost.ok().put("name", keep(name, in, size).getName());
             case "update": {
                 File part = new File(Give.dir(c), "phone.part");
-                try { save(in, size, part); return TalkHost.ok().put("name", h.gotUpdate(part)); } finally { part.delete(); }
+                try { save(in, size, part); return h.gotUpdate(part); } finally { part.delete(); }
             }
             default:
                 throw new IOException("车机端太旧，收不了这个");

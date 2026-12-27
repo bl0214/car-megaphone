@@ -390,8 +390,14 @@ final class Scenes implements VehicleMonitor.SignalListener {
             if (j != null && j.kind == ExtPlayer.SCENE && j.id.equals(k)) j.stop = true;
         }
         start();
-        if (!TalkHost.isSandbox()) new Thread(new Runnable() {
-            @Override public void run() { prepareAll(); }
+        final String picked = (b.has("sound") || b.has("out")) && !inside(k) ? k : "";
+        new Thread(new Runnable() {
+            @Override public void run() {
+                /* 真响的时候人多半不在屏幕前，所以挑的时候就提醒 */
+                int ms = picked.length() == 0 ? 0 : clip(picked).ms();
+                if (ms > TooLong.LIMIT_MS) TalkHost.get(app).warn("这段有 " + ms / 1000 + " 秒。响太久可能伤到车外喇叭，最好换一段短的");
+                if (!TalkHost.isSandbox()) prepareAll();
+            }
         }, "scene-prep").start();
         return json();
     }

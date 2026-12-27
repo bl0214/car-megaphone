@@ -72,6 +72,12 @@ const STEPS = {
     await touch('touchMove', x + 700, y + 100);
     await sleep(100);
     check(await js('__mock.d.talk.on'), '实时喊话时手指滑动不会中断');
+    await js(`__mock.say('车外连着响了 10 秒。响太久可能伤到喇叭，最好歇一会儿', true);refresh()`);
+    await sleep(400);
+    const [bx, by, bw, bh] = await js(`(function(){var r=document.querySelector('#toast').getBoundingClientRect();return [r.left,r.top,r.right,r.bottom]})()`), key = await js(`document.querySelector('#stage').getBoundingClientRect().right`);
+    check(await js(`document.querySelector('#toast').className`) === 'show warn' && await js('__mock.d.talk.on') && await st() === 'air', '响了 10 秒：冒黄色气泡，喊话照样继续');
+    check(bx >= key && by > 0 && bw < W && bh < HH, '气泡不挡喊话键，也不出屏');
+    await shot('talk-long');
     await touch('touchEnd');
     await sleep(250);
     check(!await js('__mock.d.talk.on') && await st() === 'idle', '松手就停');
@@ -230,6 +236,27 @@ const STEPS = {
     check(!await js('__mock.d.up.on'), '关掉弹层就关掉传输服务');
   },
   async song() {
+    const tabs = () => js(`[].filter.call(document.querySelectorAll('#rail [data-tab]'),function(b){return b.offsetWidth}).map(function(b){return b.textContent}).join()`);
+    await js('refresh()');
+    await sleep(200);
+    check(!/唱歌/.test(await tabs()) && (await tabs()).split(',').length === 4, '放歌和唱歌平时关着，左边没有这一页');
+    await tap('[data-tab=setup]');
+    await tap(doing('page:horn'));
+    await shot('music-off');
+    await tap(doing('music:1'));
+    await sleep(700);
+    await shot('sheet-music');
+    const b = await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return [e.textContent,e.getBoundingClientRect().left]})`);
+    check(b.map(x => x[0]).join() === '先不打开,我知道风险，打开' && b[0][1] < b[1][1] && !await js('S.music'), '打开前先说清楚会伤喇叭，再点一次才算');
+    await tap(doing('close'));
+    check(!await js('__mock.d.set.music_on') && !/唱歌/.test(await tabs()), '不打开就还是关着');
+    check(/先确认/.test(await js(`__mock.api.settings({music_on:true}).error`)), '没确认过，原生也不让开');
+    await tap(doing('music:1'));
+    await sleep(700);
+    await tap(doing('musicOn'));
+    await sleep(300);
+    await shot('music-on');
+    check(await js('S.music') && /唱歌/.test(await tabs()), '确认以后左边出现「唱歌」');
     await tap('[data-tab=song]');
     await sleep(300);
     await shot('song-idle');
@@ -263,6 +290,20 @@ const STEPS = {
     await tap('#stop');
     await sleep(200);
     check(!await js('__mock.d.music.playing'), '左下角停止也停歌');
+    await tap('.songs .item', 1);
+    await sleep(400);
+    await js(`api('settings',{music_on:false}).then(refresh)`);
+    await sleep(300);
+    check(await js('tab') === 'talk' && !/唱歌/.test(await tabs()) && !await js('__mock.d.music.playing'), '在手机上关掉：歌停了，这一页也收起来');
+    await tap('[data-tab=setup]');
+    await tap(doing('page:horn'));
+    await tap(doing('music:1'));
+    await sleep(700);
+    await tap(doing('musicOn'));
+    await sleep(200);
+    await tap(doing('music:0'));
+    await sleep(200);
+    check(!await js('S.music') && !await js(`document.querySelector('#mask').className`), '关掉不用确认');
   },
   async scene() {
     await tap('[data-tab=scene]');
@@ -379,17 +420,8 @@ const STEPS = {
     await sleep(100);
     check(/正在问/.test(await js(`document.querySelector('#sheet').textContent`)), '点检查更新就去查');
     await sleep(1500);
-    check(/有新版 1.6.0/.test(await js(`document.querySelector('#sheet').textContent`)) && /安全带/.test(await js(`document.querySelector('.notes').textContent`)), '查到新版，写着改了什么');
+    check(/有新版 1.7.0/.test(await js(`document.querySelector('#sheet').textContent`)) && /忽略/.test(await js(`document.querySelector('.notes').textContent`)), '查到新版，写着改了什么');
     await shot('sheet-update');
-    await tap(doing('up:get'));
-    await sleep(900);
-    await shot('sheet-update-get');
-    check(await js(`parseFloat(document.querySelector('.prog i').style.width)`) > 10, '下载时看得到进度');
-    await sleep(2200);
-    await shot('sheet-update-ready');
-    await tap(doing('up:keep'));
-    await tap(doing('up:install'));
-    check(await js('__mock.d.installed'), '下好了能装，也能存出来');
     await js('goBack()');
     await sleep(100);
     await js('refresh()');
@@ -413,8 +445,91 @@ const STEPS = {
     await js(`__mock.api.shout_mode({mode:'send'})`);
     await js(`__mock.d.sandbox=false;refresh()`);
   },
+  /* 打开软件时有新版 */
+  async up() {
+    const base = 'http://127.0.0.1:' + HTTP + '/', sheet = () => js(`document.querySelector('#mask').className ? document.querySelector('#sheet').textContent : ''`);
+    const open = async (q, ms) => { await send('Page.navigate', {url: base + q}); await sleep(ms || 1900); };
+    await open('?new=1');
+    check(/有新版 1.7.0/.test(await sheet()) && /现在是 1.6.0/.test(await sheet()), '一打开就问要不要更新');
+    await shot('up-ask');
+    const b = await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return [e.textContent,e.getBoundingClientRect().left,e.offsetWidth]})`);
+    check(b.map(x => x[0]).join() === '更新,忽略,忽略此版本' && b[0][1] < b[1][1] && b[0][2] > b[2][2], '三个选择：更新在最左边，也最大');
+    const [x, y] = await at('#stage');
+    await touch('touchStart', x, y);
+    await sleep(500);
+    check(await js('__mock.d.talk.on') && !!await sheet(), '弹窗开着，左边照样能按住喊话');
+    await touch('touchEnd');
+    await js(`__mock.d.now=null;refresh()`);
+    await tap(doing('close'));
+    check(!await sheet() && await js('__mock.d.later') === 1, '忽略');
+    await sleep(1500);
+    await js('refresh()');
+    await sleep(300);
+    check(!await sheet() && await js(`document.querySelectorAll('.new').length`) === 1, '这次不再弹，「设置」上留着标记');
+    await tap('[data-tab=setup]');
+    await tap(doing('page:look'));
+    await tap(doing('update'));
+    check(!/忽略$/.test((await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return e.textContent}).join()`))), '自己点进来看的，不用再放「忽略」');
+
+    await open('?new=1');
+    await tap(doing('up:skip'));
+    await shot('up-skip');
+    check(!await sheet() && await js('__mock.api.update({}).up.skip'), '忽略此版本');
+    await js('refresh()');
+    await sleep(1500);
+    check(!await sheet() && !await js(`document.querySelectorAll('.new').length`), '以后不弹，也没有标记');
+    await tap('[data-tab=setup]');
+    await tap(doing('page:look'));
+    await shot('up-look-skip');
+    await tap(doing('update'));
+    check(/不会再弹/.test(await sheet()) && await js(`!!document.querySelector('[data-do="up:go"]')`), '想更新时，设置里还能更新');
+
+    await open('?new=1', 100);
+    await js(`new Promise(function(ok){var t=setInterval(function(){var b=window.S&&document.querySelector('[data-do="up:go"]');if(b){clearInterval(t);b.click();ok()}},20)})`);
+    check(await js(`!__mock.api.update({}).up.state`), '刚弹出来那一下点不动，免得误点');
+    await sleep(900);
+    await js(`__mock.d.set.music_on=true;__mock.api['music/play']({id:'m1'});refresh()`);
+    await tap(doing('up:go'));
+    await sleep(900);
+    check(await js(`parseFloat(document.querySelector('.prog i').style.width)`) > 10, '下载时看得到进度');
+    await shot('up-get');
+    await sleep(2400);
+    await shot('up-wait');
+    check(/等手上这件事做完/.test(await sheet()) && !await js('__mock.d.swapped'), '正在放歌，先等着');
+    await tap(doing('up:now'));
+    await sleep(500);
+    check(await js('__mock.d.swapped && S.news') === '', '也可以不等，马上换');
+
+    await open('?new=1&sys=1');
+    await tap(doing('up:go'));
+    await sleep(3200);
+    await shot('up-sys');
+    await tap(doing('up:keep'));
+    await tap(doing('up:install'));
+    check(await js('__mock.d.installed'), '自己换不了的：能安装，也能存出来');
+
+    await open('?new=fell');
+    check(!await sheet(), '换过没起来的那一版，不再弹');
+    await tap('[data-tab=setup]');
+    await tap(doing('page:look'));
+    await tap(doing('update'));
+    await shot('up-fell');
+    check(/没起来/.test(await sheet()), '设置里说清楚，可以再试');
+
+    await open('?new=1&net=0', 300);
+    await js(`__mock.d.talk={on:true,kind:'latch',src:'page',at:Date.now()-5000};refresh()`);
+    await sleep(1500);
+    check(!await sheet(), '正在喊话时不弹');
+    await js(`__mock.d.talk.on=false;refresh()`);
+    await sleep(500);
+    check(/有新版/.test(await sheet()), '喊完了再弹');
+    await tap('[data-tab=sound]');
+    check(!await sheet() && await js('__mock.d.later') === 1, '去别的页，就当是忽略');
+    check(await js('__mock.d.shown'), '界面画出来以后，告诉过原生');
+    await open('');
+  },
   async light() {
-    await js(`__mock.d.theme='light';refresh()`);
+    await js(`__mock.d.theme='light';__mock.d.set.music_on=true;refresh()`);
     await tap('[data-tab=talk]');
     await sleep(200);
     await shot('light-talk');
@@ -433,6 +548,9 @@ const STEPS = {
     await tap('[data-tab=setup]');
     await sleep(200);
     await shot('light-setup');
+    await js(`__mock.say('说了 10 秒了。一次放太久可能伤到车外喇叭，最好分几次说', true);refresh()`);
+    await sleep(300);
+    await shot('light-long');
   },
   /* 手机扫码打开的网页 */
   async phone() {
@@ -459,11 +577,17 @@ const STEPS = {
     await sleep(200);
     check(await js(`document.querySelectorAll('#sounds li').length`) === 3, '删除');
     await shot('phone');
+    await send('Page.navigate', {url: 'http://127.0.0.1:' + HTTP + '/phone?nomusic'});
+    await sleep(500);
+    check(await js(`document.querySelector('#song').hidden && !document.querySelector('#song').offsetHeight && !!document.querySelector('#sounds li')`), '放歌和唱歌关着时，不放传歌的地方');
+    await shot('phone-nomusic');
     fs.rmSync(tmp, {recursive: true});
   },
   /* 每个能点的东西量一遍：短边不小于 88 像素，字不小于 26 像素 */
   async size() {
     const seen = {};
+    await js('__mock.d.set.music_on=true;refresh()');
+    await sleep(200);
     for (const t of ['talk', 'sound', 'sfx', 'song', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'look', 'about']) {
       if (t === 'sfx') await tap(doing('kind:sfx'));
       else if (await js(`!!document.querySelector('[data-tab=${t}]')`)) await tap(`[data-tab=${t}]`);

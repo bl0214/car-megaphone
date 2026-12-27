@@ -18,24 +18,22 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 import com.car.talk.link.Update;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
  * 界面外壳：一个 WebView，显示 assets/ui 里的页面，所有功能都在 TalkHost。
  *
- * 页面走一个虚拟的 https 地址，由 serve() 从安装包里取文件；其它地址一律不放行，
+ * 页面走一个虚拟的 https 地址，由 Own.serve() 从安装包里取文件；其它地址一律不放行，
  * 所以带原生接口的这个 WebView 不会加载任何外来内容。
  */
 public class BoardActivity extends Activity {
     private static final String TAG = "BoardActivity";
-    private static final String BASE = "https://appassets.androidplatform.net/assets/";
     private static final int REQ_PERM = 1001;
 
     private WebView web;
@@ -70,7 +68,7 @@ public class BoardActivity extends Activity {
         });
         web.setWebViewClient(new WebViewClient() {
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-                return serve(r.getUrl().toString());
+                return Own.serve(r.getUrl().toString());
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
         });
@@ -79,36 +77,9 @@ public class BoardActivity extends Activity {
         host.attach(this);
         /* 换安装包后个别车机仍会显示旧页面：清缓存，并让地址每次启动都不同 */
         web.clearCache(true);
-        web.loadUrl(BASE + "ui/index.html?v=" + AppVersion.CODE + "." + android.os.Process.myPid()
+        web.loadUrl(Own.BASE + "ui/index.html?v=" + AppVersion.CODE + "." + android.os.Process.myPid()
                 + "&dark=" + (host.dark() ? 1 : 0));
         AdbGuard.ensureAdbOn(this);
-    }
-
-    private static WebResourceResponse none() {
-        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found",
-                Collections.<String, String>emptyMap(), new ByteArrayInputStream(new byte[0]));
-    }
-
-    private WebResourceResponse serve(String url) {
-        if (!url.startsWith(BASE)) return none();
-        String rel = url.substring(BASE.length());
-        int q = rel.indexOf('?');
-        if (q >= 0) rel = rel.substring(0, q);
-        try {
-            return new WebResourceResponse(mime(rel), "utf-8", 200, "OK",
-                    Collections.singletonMap("Cache-Control", "no-store"), getAssets().open(rel));
-        } catch (IOException e) {
-            Log.w(TAG, "没有这个文件: " + rel);
-            return none();
-        }
-    }
-
-    private static String mime(String path) {
-        if (path.endsWith(".html")) return "text/html";
-        if (path.endsWith(".js")) return "application/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".woff2")) return "font/woff2";
-        return "application/octet-stream";
     }
 
     /** 窗口底色和状态栏跟着深浅色走 */
@@ -137,7 +108,7 @@ public class BoardActivity extends Activity {
         });
     }
 
-    private boolean tapped, store;
+    private boolean tapped, store, sent;
 
     private void askPermissions() {
         List<String> ask = new ArrayList<String>();
@@ -195,13 +166,24 @@ public class BoardActivity extends Activity {
         return checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** 每次打开都查一次有没有新版。自己带用户去了系统的某一页，回来不算重新打开 */
+    @Override protected void onStart() {
+        super.onStart();
+        if (!sent) host.update().open();
+        sent = false;
+    }
+
+    @Override public void startActivityForResult(Intent i, int code, Bundle o) {
+        sent = true;
+        super.startActivityForResult(i, code, o);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
         checkStore();
         /* 从系统的悬浮窗授权页回来时，球在这里补上 */
         host.applyBall();
-        host.update().check(true);
         FloatBallService.setBallVisible(false);
         evalJs("window.refresh && refresh()");
     }

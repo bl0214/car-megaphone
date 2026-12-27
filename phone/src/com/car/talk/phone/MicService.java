@@ -14,6 +14,7 @@ import android.os.IBinder;
 import android.os.PowerManager;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 
 /** 话筒一直开着、或者正在传文件时，锁屏和切到别的软件都不停。通知栏上能直接关 */
 public class MicService extends Service {
@@ -48,7 +49,7 @@ public class MicService extends Service {
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.createNotificationChannel(new NotificationChannel("mic", "正在喊话、传文件", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = new Notification.Builder(this, "mic").setSmallIcon(R.drawable.ic_mic).setContentIntent(open).setOngoing(true)
+        Notification.Builder b = new Notification.Builder(this, "mic").setSmallIcon(Own.icon(this)).setContentIntent(open).setOngoing(true)
                 .setContentTitle(mic ? "手机正当话筒，开口就播到车外" : "正在和车机传文件");
         if (mic) b.addAction(new Notification.Action.Builder(null, "关掉", PendingIntent.getService(this, 1, new Intent(this, MicService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE)).build());
         try {

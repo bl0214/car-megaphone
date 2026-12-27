@@ -87,7 +87,7 @@ final class BallTalk {
        松手监视在线时**不启用**（那时松开事件会即时到达，静音判决只会误杀
        说话中途的停顿）。 */
     private volatile int silenceStopMs;
-    private long lastLoudAt;
+    private volatile long lastLoudAt;
     private int noiseMin = Integer.MAX_VALUE;
     private volatile boolean autoStopped;
     /** 录了又不想播了 */
@@ -136,6 +136,9 @@ final class BallTalk {
         LiveTalk l = live;
         return started && (l == null || l.firstPlayMs() >= 0);
     }
+
+    /** 说的话这一刻正从车外出来；开着麦没说话不算 */
+    boolean speaking() { return take == null && isStarted() && System.currentTimeMillis() - lastLoudAt < 1200; }
 
     /**
      * 检查前置条件并开一条会话；失败会把原因交给 listener，不假装成功。

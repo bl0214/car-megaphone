@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.os.Process;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
 import com.car.talk.link.Update;
@@ -66,7 +67,8 @@ final class Report {
 
     private static String about(Context c, CarLink link, String why) {
         StringBuilder s = new StringBuilder();
-        s.append("车外喊话手机端 ").append(Update.version(c)).append("，导出时间 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
+        s.append("车外喊话手机端 ").append(AppVersion.NAME).append("，导出时间 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
+        s.append("更新：").append(Update.about(c)).append('\n');
         s.append("手机 ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE).append("（API ").append(Build.VERSION.SDK_INT).append("），系统 ").append(Build.DISPLAY).append('\n');
         PackageInfo w = Build.VERSION.SDK_INT >= 26 ? android.webkit.WebView.getCurrentWebViewPackage() : null;
         s.append("网页内核 ").append(w == null ? "没有" : w.packageName + " " + w.versionName).append('\n');

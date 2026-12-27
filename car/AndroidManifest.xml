@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.car.talk"
-    android:versionCode="10500"
-    android:versionName="1.5.0">
+    android:versionCode="10600"
+    android:versionName="1.6.0">
 
     <!-- 车机 Android 9 会把没写 targetSdk 的软件放进 810×320 的小窗，必须写明 28 -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 在线更新：下好新版后打开系统的安装画面 -->
+    <!-- 在线更新：新版动了这个文件时，要打开系统的安装画面 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 手机连接、手机传音频：知道本机在热点 / Wi-Fi 上的地址，听得到手机找车的广播 -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -33,8 +33,11 @@
     <uses-permission android:name="android.car.permission.CAR_ENERGY" />
     <uses-permission android:name="android.car.permission.CONTROL_CAR_SEATS" />
 
+    <!-- appComponentFactory 是外壳：下载来的新版由它挑出来跑，不用经过系统安装器。
+         这个文件改了（除了版本号），那一版就得走系统安装器，见 tools/pack.py -->
     <application
         android:name=".App"
+        android:appComponentFactory="com.car.talk.link.Shell"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -51,6 +54,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 换上新版时接力重启用 -->
+        <activity
+            android:name="com.car.talk.link.Again"
+            android:exported="false"
+            android:process=":again"
+            android:resizeableActivity="false"
+            android:screenOrientation="landscape"
+            android:theme="@style/AppTheme" />
 
         <!-- 悬浮球 + 场景音 -->
         <service android:name=".FloatBallService" android:exported="false" />

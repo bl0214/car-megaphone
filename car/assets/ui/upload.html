@@ -36,11 +36,11 @@ li a,li button{flex:none;font:inherit;font-size:15px;color:var(--t2);background:
 </section>
 <section>
   <h1>音效</h1>
-  <p>几秒到一分钟的短音频。传完就出现在车机的「音效」里，点一下播到车外，也能设成锁车、倒车的提示音。</p>
+  <p>几秒的短音频，最好别超过 10 秒，车外喇叭连着响太久可能会坏。传完就出现在车机的「音效」里，点一下播到车外，也能设成锁车、倒车的提示音。</p>
   <label class="pick">选音频文件<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up"></label>
   <ul id="q_up"></ul><ul id="sounds"></ul>
 </section>
-<section>
+<section id="song" hidden>
   <h1>歌曲</h1>
   <p>整首歌，按原音质保存，出现在车机的「唱歌」里。音乐软件里下载的加密格式（ncm、mflac 等）放不了。</p>
   <label class="pick">选歌曲文件<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up_song"></label>
@@ -74,6 +74,7 @@ function list() {
     $('sounds').innerHTML = d.sounds.map(function (s) {
       return '<li><div><b>' + esc(s.name) + '</b><small>' + s.sec + ' 秒</small></div><a href="/dl?id=' + encodeURIComponent(s.id) + '" download>存回手机</a><button data-del="/del?id=' + encodeURIComponent(s.id) + '" data-name="' + esc(s.name) + '">删除</button></li>';
     }).join('');
+    $('song').hidden = !d.music;
     $('songs').innerHTML = d.songs.map(function (s) {
       return '<li><div><b>' + esc(s.name) + '</b><small>' + s.mb + ' MB</small></div><button data-del="/del_song?name=' + encodeURIComponent(s.name) + '" data-name="' + esc(s.name) + '">删除</button></li>';
     }).join('');
@@ -91,7 +92,7 @@ function next() {
     list();
     next();
   }
-  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB 了，长的请当歌曲传' : '超过 400 MB 了'}); return; }
+  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB 了' + ($('song').hidden ? '' : '，长的请当歌曲传') : '超过 400 MB 了'}); return; }
   ask('POST', '/' + busy.to + '?name=' + encodeURIComponent(busy.file.name), busy.file, finish, function (v) {
     bar.style.width = v * 100 + '%';
     note.textContent = v < 1 ? '正在传 ' + Math.floor(v * 100) + '%，先别锁屏' : '车机正在处理';

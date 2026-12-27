@@ -30,6 +30,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Own;
 
 import org.json.JSONArray;
 
@@ -57,7 +58,7 @@ public class FloatBallService extends Service {
     private static volatile FloatBallService instance;
 
     static final int ORANGE = 0xFFFF6A13;
-    private static final int DARK = 0xFF16191D, CELL = 0xFF2B3036, LINE = 0xFF4A515B, WHITE = 0xFFF2F3F5, INK = 0xFF14100C;
+    private static final int DARK = 0xFF16191D, CELL = 0xFF2B3036, LINE = 0xFF4A515B, WHITE = 0xFFF2F3F5, INK = 0xFF14100C, YELLOW = 0xFFFFC53D;
 
     /** 按住多久算「按住说话」 */
     private static final long HOLD_MS = 240, DOUBLE_MS = 280;
@@ -142,7 +143,7 @@ public class FloatBallService extends Service {
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
         startForeground(20261129, new Notification.Builder(this, "cartalk_ball")
-                .setSmallIcon(R.drawable.ic_mic)
+                .setSmallIcon(Own.icon(this))
                 .setContentTitle("车外喊话正在待命")
                 .setContentText("悬浮球、场景音和手机连接需要它一直在后台")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, BoardActivity.class), 0))
@@ -226,6 +227,7 @@ public class FloatBallService extends Service {
         running = false;
         ui.removeCallbacks(tick);
         closePanel();
+        pop.run();
         if (orb != null) try { wm.removeView(orb); } catch (Exception ignore) { }
         orb = null;
     }
@@ -540,7 +542,7 @@ public class FloatBallService extends Service {
         closePanel();
         TalkHost h = TalkHost.get(this);
         if (!h.recMode()) { h.talk(BallTalk.HOLD, "ball"); return; }
-        try { RecShout.get(this).start(); }
+        try { h.record(); }
         catch (Exception e) { h.notice(e.getMessage()); }
     }
 
@@ -613,11 +615,7 @@ public class FloatBallService extends Service {
         }
         box.addView(row);
         box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        WindowManager.LayoutParams p = overlay(box.getMeasuredWidth(), box.getMeasuredHeight());
-        boolean right = lp.x + winW / 2 > screenW() / 2;
-        p.x = right ? lp.x - p.width - pad / 2 : lp.x + winW + pad / 2;
-        p.y = Math.max(12, Math.min(lp.y + Math.round(cy) - p.height / 2, screenH() - p.height - 12));
-        try { wm.addView(box, p); } catch (Exception e) { Log.w(TAG, "面板加不上: " + e); return; }
+        if (!beside(box, pad / 2, 0)) return;
         panel = box;
         ui.post(paintPanel);
         ui.postDelayed(hidePanel, 30000);        // 不理它就收起来，录音留着，打开界面还能用
@@ -630,6 +628,57 @@ public class FloatBallService extends Service {
         try { wm.removeView(panel); } catch (Exception ignore) { }
         panel = null;
         RecShout.get(this).stopPreview();
+    }
+
+    /** 放在球旁边，朝屏幕中间那一侧。调用前先量好大小 */
+    private boolean beside(View v, int gap, int flags) {
+        WindowManager.LayoutParams p = overlay(v.getMeasuredWidth(), v.getMeasuredHeight());
+        p.flags |= flags;
+        p.x = lp.x + winW / 2 > screenW() / 2 ? lp.x - p.width - gap : lp.x + winW + gap;
+        p.y = Math.max(12, Math.min(lp.y + Math.round(cy) - p.height / 2, screenH() - p.height - 12));
+        try { wm.addView(v, p); return true; }
+        catch (Exception e) { Log.w(TAG, "加不上: " + e); return false; }
+    }
+
+    // ---------------------------------------------------------------- 提醒
+
+    private View bubble;
+    private final Runnable pop = new Runnable() {
+        @Override public void run() {
+            ui.removeCallbacks(this);
+            if (bubble != null) try { wm.removeView(bubble); } catch (Exception ignore) { }
+            bubble = null;
+        }
+    };
+
+    /** 球旁边冒一个黄色的泡，6 秒后自己收，不挡触摸。球没显示着就返回 false */
+    static boolean bubble(final String text) {
+        final FloatBallService s = instance;
+        if (s == null || !running || BoardActivity.isForeground()) return false;
+        s.ui.post(new Runnable() { @Override public void run() { s.blow(text); } });
+        return true;
+    }
+
+    private void blow(String text) {
+        pop.run();
+        if (orb == null) return;
+        int pad = Math.round(disc * 0.14f), dot = Math.round(disc * 0.3f);
+        LinearLayout box = new LinearLayout(this);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(pad, pad, Math.round(pad * 1.3f), pad);
+        box.setBackground(round(YELLOW, disc * 0.16f));
+        TextView mark = label("!", YELLOW, dot * 0.72f), t = label(text.replaceFirst("。", "\n"), INK, disc * 0.17f);
+        mark.setBackground(round(INK, dot / 2f));
+        mark.setIncludeFontPadding(false);
+        box.addView(mark, new LinearLayout.LayoutParams(dot, dot));
+        t.setGravity(Gravity.LEFT);
+        t.setMaxWidth(Math.min(Math.round(disc * 3.8f), screenW() - winW - dot - pad * 4));
+        t.setPadding(pad, 0, 0, 0);
+        box.addView(t);
+        box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        if (!beside(box, pad / 2, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) return;
+        bubble = box;
+        ui.postDelayed(pop, 6000);
     }
 
     private TextView label(String text, int color, float px) {

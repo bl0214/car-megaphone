@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
 import com.car.talk.link.Wire;
@@ -187,10 +188,10 @@ final class PhoneLink {
     }
 
     /** 车机上的提示，手机也看得到 */
-    void note(String text) {
+    void note(String text, boolean warn) {
         Session s = main;
         if (s == null) return;
-        try { s.event(new JSONObject().put("t", "note").put("text", text).toString()); } catch (Exception ignore) { }
+        try { s.event(new JSONObject().put("t", "note").put("text", text).put("warn", warn).toString()); } catch (Exception ignore) { }
     }
 
     // ---------------------------------------------------------------- 认识的手机

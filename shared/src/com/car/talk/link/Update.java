@@ -7,6 +7,9 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 
 import org.json.JSONArray;
@@ -37,7 +40,8 @@ import javax.net.ssl.SSLException;
  *   github.com 的下载地址在车上连不通，api.github.com 连得通，所以先走接口给的附件地址，不行再换网页那条；
  *   安装器读不了软件自己的目录，要靠 {@link Give} 递过去。
  *
- * 装之前核对三样：文件的 SHA-256、包名、签名和现在装着的是不是同一把密钥。
+ * 换之前核对三样：文件的 SHA-256、包名、签名和现在装着的是不是同一把密钥。
+ * 核对完能自己换就自己换（见 {@link Shell}），换不了的才交给系统安装器：安卓 8，或者新版动了清单。
  */
 public final class Update {
     private static final String TAG = "Update", TYPE = "application/vnd.android.package-archive";
@@ -45,11 +49,13 @@ public final class Update {
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String WEB = "https://github.com/" + REPO + "/releases/latest/download/";
     private static final Pattern NAME = Pattern.compile("CarTalk-(car|phone)-(\\d+(?:\\.\\d+)+)\\.apk");
-    /** 自动查的间隔；没查成的话隔多久再试 */
-    private static final long EVERY = 12 * 3600000L, AGAIN = 600000L;
 
-    /** 开始查、开始下、有了结果时叫一声；进度让界面自己来问 */
-    public interface Ear { void changed(); }
+    public interface Ear {
+        /** 开始查、开始下、有了结果时叫一声；进度让界面自己来问 */
+        void changed();
+        /** 点了「更新」，已经下好、核对过。@param f 空 = 已经放好，重启就是新版；不然这个安装包得交给别人去装 */
+        void got(File f);
+    }
 
     /** 能直接给人看的原因 */
     private static final class Bad extends IOException { Bad(String s) { super(s); } }
@@ -62,12 +68,23 @@ public final class Update {
     private final String who, pkg;
     private final boolean self;
     private final Ear ear;
-    /** 空 / check 正在查 / get 正在下 / bad 没成，原因在 why */
+    /** 空 / check 正在查 / get 正在下 / bad 没成，原因在 why / swap 新版放好了，等着重启 */
     private volatile String state = "", why = "";
     private volatile long done;
     private volatile boolean quit;
     private volatile HttpURLConnection conn;
     private Thread job;
+    /** 正在做的是打开软件时顺便查的：不显示，没查成也不出声 */
+    private boolean hush;
+    private Runnable next;
+    private boolean handing;
+    /** 第几次打开界面；哪一次查成过；哪一次点过忽略。查一次两个安装包都有了，所以前两个是共用的 */
+    private static volatile int opening, asked;
+    private volatile int later;
+    /** 换上以后没起来的那一版，没有就是 0 */
+    private volatile int fell;
+    private String sysName = "";
+    private boolean sys;
 
     /** @param who 管哪一个安装包：car 车机端 / phone 手机端。手机也能替车机下载 */
     public Update(Context c, String who, Ear ear) {
@@ -77,27 +94,52 @@ public final class Update {
         this.ear = ear;
         pkg = "car".equals(who) ? "com.car.talk" : "com.car.talk.phone";
         self = pkg.equals(app.getPackageName());
+        int bad = self ? runs().bad() : 0;
+        fell = bad > AppVersion.CODE ? bad : 0;             // 已经跑着更新的了，以前哪一版没起来就不用再提
     }
+
+    private Runs runs() { return runs(app); }
+    private static Runs runs(Context c) { return new Runs(new File(c.getNoBackupFilesDir(), "run")); }
+
+    /** 现在跑的是哪一份，写进日志用 */
+    public static String about(Context c) { return runs(c).toString(); }
 
     // ---------------------------------------------------------------- 给界面
 
-    /** 现在装着的是哪一版 */
-    public static String version(Context c) {
-        try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; }
-        catch (PackageManager.NameNotFoundException e) { return ""; }
-    }
-
-    /** @param now 对方现在是哪一版。ver 不为空 = 有新版；state 比上面多一个 ready = 下好了 */
+    /**
+     * @param now 对方现在是哪一版
+     * @return ver 不为空 = 有新版。ask = 该弹窗问了；skip = 点过「忽略此版本」；fell = 换过，没起来；
+     *         state 比上面多一个 ready = 下好了；sys = 下好的这个得走系统安装器
+     */
     public JSONObject json(String now) {
         JSONObject o = new JSONObject(), r = release(), p = r.optJSONObject(who);
-        String v = r.optString("ver");
-        boolean has = p != null && now.length() > 0 && newer(v, now);
+        String v = r.optString("ver"), s = state;
+        boolean has = p != null && now.length() > 0 && newer(v, now), got = has && whole(p),
+                skip = has && v.equals(sp.getString("skip." + who, "")), bad = has && fell > 0 && v.equals(AppVersion.name(fell));
+        if (s.length() == 0 && got) s = "ready";
         try {
             o.put("now", now).put("ver", has ? v : "").put("notes", has ? r.optString("notes") : "").put("at", sp.getLong("at", 0))
-                    .put("state", state.length() > 0 ? state : has && whole(p) ? "ready" : "").put("why", why)
-                    .put("size", has ? p.optLong("size") : 0).put("done", done);
+                    .put("state", s).put("why", why).put("size", has ? p.optLong("size") : 0).put("done", done)
+                    .put("ask", has && !skip && !bad && later != opening && (got || asked == opening) && (s.length() == 0 || s.equals("ready")))
+                    .put("skip", skip).put("fell", bad).put("sys", s.equals("ready") && sys(file(p)));
         } catch (JSONException ignore) { }
         return o;
+    }
+
+    /**
+     * 界面好好地画出来了。再跑一会儿没事，就算换成功了。
+     * @return 换过版本以后第一次打开，要告诉用户的一句话；没有就是空
+     */
+    public String shown() {
+        runs().shown(AppVersion.CODE);
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override public void run() { runs().steady(AppVersion.CODE); clean(); }
+        }, Runs.STEADY);
+        int ran = sp.getInt("ran", 0);
+        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.name(fell) + " 没起来，已经退回 " + AppVersion.NAME
+                : ran > 0 && ran < AppVersion.CODE ? "已经更新到 " + AppVersion.NAME : "";
+        sp.edit().putInt("ran", AppVersion.CODE).putInt("fell", fell).apply();
+        return s;
     }
 
     private JSONObject release() {
@@ -105,6 +147,15 @@ public final class Update {
     }
     private File file(JSONObject p) { return new File(Give.dir(app), p.optString("name")); }
     private boolean whole(JSONObject p) { File f = file(p); return f.isFile() && f.length() == p.optLong("size"); }
+
+    /** 用户点的那件事还没做完，或者刚下好、正交给别人 */
+    public synchronized boolean busy() { return job != null && !hush || handing; }
+
+    /** 下好的这个，要人在系统安装器里点一下 */
+    public boolean tap() {
+        File f = ready();
+        return f != null && sys(f);
+    }
 
     /** 下好、核对过的安装包；没有就是 null */
     public File ready() {
@@ -127,17 +178,30 @@ public final class Update {
 
     // ---------------------------------------------------------------- 查、下
 
-    /** 查有没有新版。quiet = 打开软件时顺便查：半天内查过就算了，没查成也不出声 */
-    public void check(final boolean quiet) {
-        long now = System.currentTimeMillis();
-        if (quiet && (Math.abs(now - sp.getLong("at", 0)) < EVERY || Math.abs(now - sp.getLong("tried", 0)) < AGAIN)) return;
-        sp.edit().putLong("tried", now).apply();
-        run("check", quiet, new Work() { @Override public void go() throws IOException { look(); } });
+    /** 界面打开了：查一次有没有新版 */
+    public void open() {
+        opening++;
+        run("check", true, new Work() { @Override public void go() throws IOException { look(); } });
     }
 
-    /** 下载，下完核对。断过就接着下 */
-    public void get() {
-        run("get", false, new Work() { @Override public void go() throws IOException { fetch(); } });
+    /** 用户点了「检查更新」 */
+    public void check() {
+        run("check", false, new Work() { @Override public void go() throws IOException { look(); } });
+    }
+
+    /** 点了「更新」：没下的先下，断过就接着下，下好就换上。换不了的交给 {@link Ear#got} */
+    public void go() {
+        later = opening;
+        run("get", false, new Work() { @Override public void go() throws IOException { place(fetch()); } });
+    }
+
+    /** 这次不更，下次打开再问 */
+    public void later() { later = opening; ear.changed(); }
+
+    /** 这一版不要再问了。设置里还是能更新 */
+    public void skip() {
+        sp.edit().putString("skip." + who, release().optString("ver")).apply();
+        ear.changed();
     }
 
     public void cancel() {
@@ -148,11 +212,24 @@ public final class Update {
 
     private interface Work { void go() throws IOException; }
 
-    private synchronized void run(String what, final boolean quiet, final Work w) {
-        if (job != null) return;
+    private synchronized void run(final String what, final boolean quiet, final Work w) {
+        if (state.equals("swap")) return;
+        if (job != null) {
+            if (quiet || !hush) return;                     // 用户点的那一件还没做完
+            why = "";
+            state = what;
+            if (what.equals("check")) hush = false;         // 本来就在查，改成有结果要出声的
+            else {
+                next = new Runnable() { @Override public void run() { Update.this.run(what, false, w); } };
+                cancel();
+            }
+            ear.changed();
+            return;
+        }
         quit = false;
+        hush = quiet;
         why = "";
-        if (!quiet) state = what;
+        state = quiet ? "" : what;
         job = new Thread(new Runnable() {
             @Override public void run() {
                 String bad = "";
@@ -161,13 +238,23 @@ public final class Update {
                     Log.w(TAG, "没成: " + e);
                     bad = quit ? "" : say(e);
                 }
+                Runnable n;
+                boolean hand;
                 synchronized (Update.this) {
+                    n = next;
+                    next = null;
+                    hand = handing = n == null && what.equals("get") && bad.length() == 0 && !quit;
                     job = null;
                     conn = null;
-                    why = quiet ? "" : bad;
-                    state = why.length() > 0 ? "bad" : "";
+                    if (n == null && !state.equals("swap")) {
+                        why = hush ? "" : bad;
+                        state = why.length() > 0 ? "bad" : "";
+                    }
                 }
+                if (n != null) { n.run(); return; }
                 ear.changed();
+                if (!hand) return;
+                try { ear.got(ready()); } finally { synchronized (Update.this) { handing = false; } }
             }
         }, "update");
         job.start();
@@ -196,6 +283,7 @@ public final class Update {
         if (v.length() == 0) throw new Bad("GitHub 上还没有发布过版本");
         Log.i(TAG, "GitHub 上最新是 " + v);
         sp.edit().putString("release", r.toString()).putLong("at", System.currentTimeMillis()).apply();
+        asked = opening;
         clean();
     }
 
@@ -224,12 +312,12 @@ public final class Update {
         return o;
     }
 
-    private void fetch() throws IOException {
+    private PackageInfo fetch() throws IOException {
         JSONObject r = release(), p = r.optJSONObject(who);
         if (p == null) throw new Bad("先检查一下有没有新版");
         File f = file(p), part = new File(f.getPath() + ".part");
         long size = p.optLong("size");
-        if (whole(p)) { verify(f, p); return; }
+        if (whole(p)) return verify(f, p);
         if (part.length() > size) part.delete();
         done = part.length();
         if (f.getParentFile().getUsableSpace() < size * 3 + (50 << 20)) throw new Bad("存储空间不够了，先清出一些");
@@ -248,8 +336,8 @@ public final class Update {
         if (part.length() != size) throw last == null ? new Bad("没下完，再试一次") : last;
         f.delete();
         if (!part.renameTo(f)) throw new Bad("存不下来，看看存储空间");
-        verify(f, p);
         Log.i(TAG, "下好了 " + f.getName());
+        return verify(f, p);
     }
 
     private void pull(String url, File part, long size) throws IOException {
@@ -314,7 +402,7 @@ public final class Update {
         } finally { c.disconnect(); }
     }
 
-    // ---------------------------------------------------------------- 核对、安装
+    // ---------------------------------------------------------------- 核对、换上
 
     @SuppressWarnings("deprecation")
     private PackageInfo verify(File f, JSONObject p) throws IOException {
@@ -327,7 +415,7 @@ public final class Update {
             if (!pkg.equals(i.packageName)) throw new Bad("这不是「车外喊话」的安装包");
             PackageInfo me = pm.getPackageInfo(app.getPackageName(), PackageManager.GET_SIGNATURES);
             if (i.signatures == null || i.signatures.length == 0 || !Arrays.equals(i.signatures, me.signatures)) throw new Bad("安装包的签名和现在用的不一样，没有安装");
-            if (self && i.versionCode <= me.versionCode) throw new Bad("这个安装包不比现在的新");
+            if (self && i.versionCode <= AppVersion.CODE) throw new Bad("这个安装包不比现在的新");
             return i;
         } catch (PackageManager.NameNotFoundException e) { throw new Bad("读不到自己的版本"); }
         catch (Bad e) { f.delete(); throw e; }
@@ -342,12 +430,37 @@ public final class Update {
         } catch (java.security.NoSuchAlgorithmException e) { throw new IOException(e); }
     }
 
+    /** 能自己换的，放到 {@link Shell} 会去找的地方，重启就是新版 */
+    private void place(PackageInfo i) throws IOException {
+        File f = ready();
+        if (f == null || sys(f)) return;
+        try { runs().put(i.versionCode, f, AppVersion.CODE); }
+        catch (IOException e) { Log.w(TAG, "放不过去: " + e); throw new Bad("存不下来，看看存储空间"); }
+        fell = 0;
+        sp.edit().remove("fell").apply();                   // 没起来的那一版再试一次，还是不行的话，要再说一遍
+        synchronized (this) { state = "swap"; }
+        Log.i(TAG, i.versionName + " 放好了，重启就是它");
+    }
+
+    /** 自己换不了，得交给系统安装器：安卓 8，或者外壳和装着的不一样 */
+    private synchronized boolean sys(File f) {
+        if (!self) return true;
+        if (!f.getName().equals(sysName)) {
+            String a = Build.VERSION.SDK_INT < 28 ? "" : Own.shell(new File(app.getApplicationInfo().sourceDir));
+            sys = a.length() == 0 || !a.equals(Own.shell(f));
+            sysName = f.getName();
+        }
+        return sys;
+    }
+
     /** 别处拿来的安装包（手机传给车机的）：核对好，当成已经下好的新版 */
     public String take(File part) throws IOException {
         PackageInfo i = verify(part, null);
         String name = "CarTalk-" + who + "-" + i.versionName + ".apk";
         if (!NAME.matcher(name).matches()) { part.delete(); throw new Bad("看不懂这个安装包的版本"); }
         cancel();
+        Thread j = job;
+        if (j != null) try { j.join(5000); } catch (InterruptedException ignore) { }
         File f = new File(Give.dir(app), name);
         f.delete();
         if (!part.renameTo(f)) throw new Bad("存不下来，看看存储空间");
@@ -362,7 +475,7 @@ public final class Update {
     }
 
     /**
-     * 交给系统安装器，最后一步要用户在它的画面上点。
+     * 自己换不了的，交给系统安装器，最后一步要用户在它的画面上点。
      * 没允许过「安装未知应用」就先打开那一页；用户回来时界面收到 {@link #ASK}，再调一次。
      * @param back 刚从那一页回来
      * @return 没开成的原因；开了返回 null
@@ -393,16 +506,18 @@ public final class Update {
         }
     }
 
-    /** 用不着的安装包删掉：装完了的、不是最新那一版的。下好了还没装的留着 */
+    /** 用不着的安装包删掉：换上了的、不是最新那一版的。下好了还没换的留着 */
     public void clean() {
-        JSONObject r = release();
-        String now = version(app);
+        if (self) {
+            try { runs().tidy(app.getPackageManager().getPackageInfo(pkg, 0).versionCode); } catch (PackageManager.NameNotFoundException ignore) { }
+        }
+        String now = AppVersion.NAME, want = release().optString("ver");
         File[] all = Give.dir(app).listFiles();
         for (File f : all == null ? new File[0] : all) {
             Matcher m = NAME.matcher(f.getName().replaceFirst("\\.part$", ""));
             if (!m.matches()) continue;
             boolean mine = m.group(1).equals("com.car.talk".equals(app.getPackageName()) ? "car" : "phone");
-            if (!m.group(2).equals(r.optString("ver")) || mine && !newer(m.group(2), now)) Log.i(TAG, "清掉 " + f.getName() + (f.delete() ? "" : "，没删掉"));
+            if (!m.group(2).equals(want) || mine && !newer(m.group(2), now)) Log.i(TAG, "清掉 " + f.getName() + (f.delete() ? "" : "，没删掉"));
         }
     }
 }

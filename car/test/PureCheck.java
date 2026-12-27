@@ -2,13 +2,14 @@ package com.car.talk;
 
 import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
+import com.car.talk.link.Runs;
 import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
 
 import java.util.*;
 
 /**
- * 纯计算部分的检查：人声对齐、转采样、场景判断、锁车和安全带信号识别、运行记录、叠歌时的人声处理、WAV 读取、发到车外的命令。
+ * 纯计算部分的检查：人声对齐、转采样、场景判断、锁车和安全带信号识别、运行记录、换版本和退回、叠歌时的人声处理、WAV 读取、发到车外的命令。
  * 用法: java -cp <classes> com.car.talk.PureCheck
  */
 public class PureCheck {
@@ -31,8 +32,150 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("cmd")) cmd();
         if (only.isEmpty() || only.equals("link")) link();
         if (only.isEmpty() || only.equals("log")) log();
+        if (only.isEmpty() || only.equals("runs")) runs();
+        if (only.isEmpty() || only.equals("long")) tooLong();
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
+    }
+
+    // ---------------------------------------------------------------- 连着响太久
+
+    /** 按真的节奏每 250 毫秒问一次。@param plan 一段响、一段停，单位毫秒 @return 每次提醒是在第几毫秒 */
+    static java.util.List<Integer> warned(int... plan) {
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        TooLong t = new TooLong();
+        int at = 0, end = 0;
+        for (int i = 0; i < plan.length; i++) for (end += plan[i]; at < end; at += 250) if (t.tick(i % 2 == 0, 5000000L + at)) out.add(at);
+        return out;
+    }
+
+    static void tooLong() {
+        System.out.println("---- 连着响太久 ----");
+        check(warned(9900, 3000).isEmpty(), "不到 10 秒不提醒");
+        check(warned(60000).equals(java.util.Arrays.asList(10000)), "响到 10 秒提醒，只提醒一次");
+        check(warned(6000, 800, 6000, 800, 6000).equals(java.util.Arrays.asList(10000)), "一遍接一遍地循环，算连着");
+        check(warned(8000, 2000, 8000, 2000, 8000).isEmpty(), "中间歇过就重新数");
+        check(warned(12000, 3000, 12000).equals(java.util.Arrays.asList(10000, 25000)), "歇完又响太久，再提醒一次");
+    }
+
+    // ---------------------------------------------------------------- 换版本：跑哪一份，起不来怎么退
+
+    static java.io.File box() throws Exception { return java.nio.file.Files.createTempDirectory("runs").toFile(); }
+
+    static java.io.File apk(java.io.File d, int len) throws Exception {
+        java.io.File f = java.io.File.createTempFile("get", ".apk", d);
+        java.nio.file.Files.write(f.toPath(), new byte[len]);
+        return f;
+    }
+
+    /** 每次都重新从文件里读，和真的一样：每一步都可能在另一次启动里 */
+    static Runs at(java.io.File d) { return new Runs(new java.io.File(d, "run")); }
+
+    static void runs() throws Exception {
+        System.out.println("---- 换版本和退回 ----");
+        final int A = 10600, B = 10700, C = 10800;
+        String home = "/data/app/x-1/base.apk";
+
+        java.io.File d = box();
+        check(at(d).pick(A, home) == 0 && !new java.io.File(d, "run").exists(), "没换过：跑装着的，也不留文件");
+        at(d).put(B, apk(d, 100), A);
+        java.io.File b = at(d).apk(B);
+        check(at(d).pick(A, home) == B && b.length() == 100 && !b.canWrite(), "放好新版，下次启动就跑它，文件改成只读");
+        at(d).opened(B); at(d).shown(B); at(d).steady(B);
+        for (int i = 0; i < 9; i++) at(d).opened(B);
+        check(at(d).pick(A, home) == B, "站稳以后，打开多少次都算它好");
+        at(d).crashed(B, "闪退", 90000, 1000000); at(d).crashed(B, "闪退", 90000, 1001000); at(d).crashed(B, "闪退", 90000, 1002000);
+        check(at(d).pick(A, home) == B, "站稳以后用到一半闪退，不退");
+        at(d).crashed(B, "闪退", 900, 2000000); at(d).crashed(B, "闪退", 900, 9000000); at(d).crashed(B, "闪退", 900, 9005000);
+        check(at(d).pick(A, home) == B, "一启动就闪退，但不是连着三次，不退");
+        at(d).crashed(B, "闪退", 900, 9010000);
+        check(at(d).pick(A, home) == 0 && at(d).bad() == B && at(d).why().contains("闪退"), "连着三次一启动就闪退，退回装着的，记下是谁");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A); at(d).pick(A, home); at(d).opened(B); at(d).shown(B); at(d).steady(B);
+        at(d).put(C, apk(d, 200), B); at(d).tidy(A);
+        check(at(d).pick(A, home) == C && at(d).apk(B).isFile(), "再换一版：前一份先留着");
+        boolean back = at(d).crashed(C, "闪退", 300, 5000000);
+        check(back && at(d).pick(A, home) == B && at(d).bad() == C, "刚换上就闪退，马上退回前一份，不是退到装着的");
+        check(!at(d).crashed(B, "闪退", 300, 5001000) && at(d).pick(A, home) == B, "退回来以后偶尔闪退一次，不再退");
+        at(d).tidy(A);
+        check(!at(d).apk(C).exists() && at(d).apk(B).isFile(), "起不来的那份清掉");
+        at(d).put(C, apk(d, 200), B);
+        check(at(d).pick(A, home) == C && at(d).bad() == 0, "再试一次同一版，可以");
+        at(d).opened(C); at(d).shown(C); at(d).steady(C); at(d).tidy(A);
+        check(at(d).pick(A, home) == C && !at(d).apk(B).exists(), "站稳以后，前一份清掉");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A);
+        for (int i = 0; i < 3; i++) { check(at(d).pick(A, home) == B, "界面没出来，第 " + (i + 1) + " 次打开还给机会"); at(d).opened(B); }
+        check(at(d).pick(A, home) == 0 && at(d).bad() == B, "打开三次界面都没出来，退回去");
+        at(d).put(C, apk(d, 200), A);
+        check(at(d).pick(A, home) == C && at(d).bad() == 0, "又换上更新的一版，以前那版没起来的事就不提了");
+        at(d).crashed(C, "闪退", 300, 1000000); at(d).put(B, apk(d, 100), A); at(d).pick(A, home); at(d).crashed(B, "闪退", 300, 9000000);
+        check(at(d).pick(A, home) == 0 && at(d).bad() == B, "新的撤掉、换回旧一点的，也没起来：记的是这一次的");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A); at(d).pick(A, home);
+        check(!at(d).crashed(B, "闪退", 3600000, 1000000) && at(d).pick(A, home) == B, "换上以后在后台好好跑了一个小时才闪退，不退");
+        boolean idle = at(d).waiting(B);
+        at(d).opened(B);
+        boolean open = at(d).waiting(B);
+        at(d).shown(B);
+        check(!idle && open && !at(d).waiting(B), "知道界面是还没画出来，还是已经好了");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A);
+        for (int i = 0; i < 6; i++) { at(d).pick(A, home); at(d).opened(B); at(d).shown(B); }
+        check(at(d).pick(A, home) == B, "界面每次都出来了，只是没待够 20 秒，不退");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A);
+        java.nio.file.Files.write(d.toPath().resolve("half"), new byte[60]);
+        at(d).apk(B).setWritable(true);
+        java.nio.file.Files.write(at(d).apk(B).toPath(), new byte[60]);
+        check(at(d).pick(A, home) == 0 && at(d).bad() == B, "新版的文件短了一截，不跑");
+        at(d).put(B, apk(d, 100), A); at(d).apk(B).setWritable(true); at(d).apk(B).delete();
+        check(at(d).pick(A, home) == 0, "新版的文件没了，不跑");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A); at(d).pick(A, home); at(d).opened(B); at(d).shown(B); at(d).steady(B);
+        check(at(d).pick(A, "/data/app/x-2/base.apk") == 0 && at(d).now() == 0, "又装了一次同一个安装包：以装的为准");
+        at(d).tidy(A);
+        check(!at(d).apk(B).exists(), "装过以后，换来的那份清掉");
+        at(d).put(B, apk(d, 100), A);
+        check(at(d).pick(A, "/data/app/x-2/base.apk") == B, "装过以后，还能再换");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A); at(d).pick(A, home); at(d).crashed(B, "闪退", 1, 1);
+        at(d).pick(A, "/data/app/x-2/base.apk");
+        at(d).put(C, apk(d, 100), A);
+        check(at(d).pick(A, "/data/app/x-2/base.apk") == C, "退回来以后又装过，再换新版，不会被当成「又装了一次」");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A); at(d).pick(A, home);
+        check(at(d).pick(C, home) == 0, "装着的已经更新：跑装着的");
+        at(d).tidy(C);
+        check(!at(d).apk(B).exists() && at(d).now() == 0, "旧的清掉");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A); at(d).put(C, apk(d, 200), A);
+        at(d).pick(A, home); at(d).crashed(C, "闪退", 1, 1);
+        check(at(d).pick(A, home) == 0, "放好了还没重启，又来了更新的：不行时退回真正跑过的那份");
+        at(d).crashed(B, "闪退", 1, 1);
+        check(at(d).bad() == C, "旧的那份闪退，不记到别人头上");
+
+        d = box();
+        at(d).put(B, apk(d, 100), A);
+        java.nio.file.Files.write(d.toPath().resolve("run/state"), new byte[]{'n', 'o', 'w', '=', '\\', 'u', '1'});
+        check(at(d).pick(A, home) == 0, "记录写坏了：跑装着的");
+        at(d).put(B, apk(d, 100), A);
+        check(at(d).pick(A, home) == B, "写坏以后还能再换");
+
+        java.io.File o = new java.io.File(d, "run/oat/arm64");
+        o.mkdirs();
+        for (String n : new String[]{"10700.vdex", "10700.odex", "10650.vdex"}) new java.io.File(o, n).createNewFile();
+        at(d).put(C, apk(d, 100), A); at(d).tidy(A);
+        check(o.list().length == 1, "系统给它编译好的那几份也跟着清掉");
     }
 
     // ---------------------------------------------------------------- 手机和车机之间的连接
