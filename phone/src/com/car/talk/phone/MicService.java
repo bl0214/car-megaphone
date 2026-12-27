@@ -12,7 +12,8 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 /** 话筒一直开着、或者正在传文件时，锁屏和切到别的软件都不停。通知栏上能直接关 */
 public class MicService extends Service {

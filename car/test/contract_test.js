@@ -7,6 +7,7 @@ const ROOT = path.join(__dirname, '..'), SRC = path.join(ROOT, 'src/com/car/talk
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
+java.Update = read('../shared/src/com/car/talk/link/Update.java');
 const ui = read('assets/ui/ui.js'), css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
@@ -34,7 +35,7 @@ mock['music/play']({id: 'm1'});
 mock.play({ref: 'lib:s1'});
 const data = {
   S: [mock.state(), ['TalkHost', 'RecShout', 'PhoneLink']],
-  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink']],
+  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink', 'Update']],
   M: [mock.music({}).play, ['MusicEngine', 'MusicLib', 'TalkHost']],
   C: [mock.scene().scene, ['Scenes', 'SignalLearn']]
 };

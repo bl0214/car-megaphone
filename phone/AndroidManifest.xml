@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.car.talk.phone"
-    android:versionCode="1"
-    android:versionName="1.0.0">
+    android:versionCode="10500"
+    android:versionName="1.5.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- 只在局域网里和车机连，不上外网 -->
+    <!-- 声音、文件只在局域网里和车机传。上外网只有一件事：去 GitHub 查新版、下载新版 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 下好的新版交给系统安装器 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 安卓 9 及以前，把车机里的文件存进手机要用 -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
@@ -26,6 +28,7 @@
     </queries>
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -50,6 +53,12 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <!-- 把下好的安装包递给系统安装器、把日志包递给微信之类。只有点名允许的那一个文件能读 -->
+        <provider
+            android:name="com.car.talk.link.Give"
+            android:authorities="com.car.talk.phone.give"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".MicService"
             android:exported="false"

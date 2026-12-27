@@ -6,7 +6,8 @@ import android.content.pm.PackageManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

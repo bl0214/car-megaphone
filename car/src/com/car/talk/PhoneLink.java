@@ -4,8 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
 import android.os.Build;
-import android.util.Log;
 
+import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
 import com.car.talk.link.Wire;
 
@@ -178,6 +178,12 @@ final class PhoneLink {
     void pause() {
         Session s = main;
         if (s != null) s.event("{\"t\":\"stop\"}");
+    }
+
+    /** 车机上点了「发到手机」：手机自己来取日志 */
+    void logs() {
+        Session s = main;
+        if (s != null) s.event("{\"t\":\"logs\"}");
     }
 
     /** 车机上的提示，手机也看得到 */

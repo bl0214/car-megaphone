@@ -1,7 +1,8 @@
 package com.car.talk;
 
 import android.content.Context;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 /**
  * 方向盘语音键「松开」监视器（2026-12-05 实车定稿）。

@@ -3,7 +3,8 @@ package com.car.talk;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 /**
  * 让「USB 调试」在车机重启后自动恢复（2026-12-08）。

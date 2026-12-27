@@ -2,10 +2,10 @@ package com.car.talk;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
-import android.util.Log;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
@@ -17,6 +17,9 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import com.car.talk.link.Log;
+import com.car.talk.link.Update;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -142,6 +145,7 @@ public class BoardActivity extends Activity {
                 Manifest.permission.WRITE_EXTERNAL_STORAGE}) {
             if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) ask.add(p);
         }
+        if (Scenes.get(this).wantsEnergy()) ask.add(VehicleMonitor.ENERGY);
         if (!ask.isEmpty()) requestPermissions(ask.toArray(new String[0]), REQ_PERM);
     }
 
@@ -152,6 +156,7 @@ public class BoardActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] grants) {
         super.onRequestPermissionsResult(code, perms, grants);
+        VehicleMonitor.retry();
         evalJs("window.refresh && refresh()");
         checkStore();
         /* 选过「不再询问」后系统不再弹窗，点了没反应；带去应用信息页，在那里打开 */
@@ -161,6 +166,22 @@ public class BoardActivity extends Activity {
         }
         if (tapped && shut) host.openAppInfo(getPackageName());
         tapped = false;
+    }
+
+    /** 交给系统安装器。back = 刚从「允许安装未知应用」那一页回来 */
+    void install(final boolean back) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                String why = host.update().install(BoardActivity.this, back);
+                if (why != null) host.notice(why);
+            }
+        });
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        /* 这时界面还没算回到前台，排到后面再装：没成的原因才会显示在界面里，而不是系统那种小字 */
+        if (code == Update.ASK) getWindow().getDecorView().post(new Runnable() { @Override public void run() { install(true); } });
     }
 
     /** 存储权限可能在弹窗里给，也可能在系统设置里给。刚拿到时，存储卡上的音效和歌才看得到 */
@@ -180,6 +201,7 @@ public class BoardActivity extends Activity {
         checkStore();
         /* 从系统的悬浮窗授权页回来时，球在这里补上 */
         host.applyBall();
+        host.update().check(true);
         FloatBallService.setBallVisible(false);
         evalJs("window.refresh && refresh()");
     }

@@ -52,6 +52,9 @@ var ICON = {
   lock: 'M6.500 10V7.500a5.500 5.500 0 0 1 11 0V10H20v12H4V10zM9 10h6V7.500a3 3 0 0 0-6 0z',
   unlock: 'M6.500 10V6.500a5.500 5.500 0 0 1 10.800-1.400l-2.400.600A3 3 0 0 0 9 6.500V10h11v12H4V10z',
   charge: 'M13.500 1.500L4.500 14h6l-1 8.500 10-13h-6.500z',
+  belt: 'M12 1.500a3.300 3.300 0 1 0 0 6.600 3.300 3.300 0 0 0 0-6.600zM5 22.500V15a5.500 5.500 0 0 1 5.500-5.500h3A5.500 5.500 0 0 1 19 15v7.500zM14.700 10.400L6.800 20.500v2h2L17.100 12z',
+  low: 'M1.500 6.500h18v11h-18zM3.700 8.700v6.600h13.600V8.700zM21 9.800h1.800v4.400H21zM5 10h2.800v4H5z',
+  down: 'M10.700 2h2.600v9.200l3.500-3.500 1.800 1.800L12 16.100 5.400 9.500l1.800-1.800 3.500 3.500zM3 18.500h18V21H3z',
   door: 'M5 2h14v20H5zM7.500 4.500v7h9v-7zM14 13.700h2.500V16H14z',
   left: 'M10.500 4v5H21v6H10.500v5L2.500 12z',
   right: 'M13.500 4v5H3v6h10.500v5L21.500 12z',
@@ -81,6 +84,7 @@ function sw(act, on) { return '<button class="sw ' + (on ? 'on' : '') + '" data-
 function lvl(key, label, v) {
   return '<div class="lvl" data-lvl="' + key + '"><i style="width:' + v * 10 + '%"></i><span>' + label + '</span><b>' + v + '</b></div>';
 }
+function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
 function line(t, d, ctl) {
   return '<div class="line"><div><div class="t">' + t + '</div>' + (d ? '<div class="d">' + d + '</div>' : '') + '</div>' + (ctl || '') + '</div>';
 }
@@ -381,9 +385,9 @@ V.song = {
 /* ---------- 场景 ---------- */
 
 var C = null, chimes = [], pick = 'lock';
-var GLYPH = {lock: svg('lock'), unlock: svg('unlock'), reverse: 'R', drive: 'D', park: 'P', charge: svg('charge'), door: svg('door'), left: svg('left'), right: svg('right'), hazard: svg('hazard'), start: svg('start'), off: svg('off'), neutral: 'N'};
+var GLYPH = {lock: svg('lock'), unlock: svg('unlock'), belt: svg('belt'), low: svg('low'), reverse: 'R', drive: 'D', park: 'P', charge: svg('charge'), door: svg('door'), left: svg('left'), right: svg('right'), hazard: svg('hazard'), start: svg('start'), off: svg('off'), neutral: 'N'};
 /** 每个场景最配的行车语，排在最前面 */
-var SUIT = {reverse: 'reverse', left: 'left', right: 'right', drive: 'go', lock: 'locked', unlock: 'welcome', door: 'step', start: 'belt', park: 'rest'};
+var SUIT = {reverse: 'reverse', left: 'left', right: 'right', drive: 'go', lock: 'locked', unlock: 'welcome', door: 'step', belt: 'belt', start: 'belt', park: 'rest'};
 
 function gotScene(d) {
   if (!d.scene) return;
@@ -409,18 +413,22 @@ V.scene = {
         + '</div><div class="d cut">' + (s.on ? esc(s.sound_name) : '关着') + '</div></div>' + sw('sceneOn.' + s.key, s.on) + '</div>';
     }).join(''));
     var last = C.last_key === x.key && C.last_note ? '上次：' + C.last_note + '（' + ago(C.last_at) + '）' : '';
+    var topic = x.key === 'belt' ? 'belt' : x.key === 'lock' || x.key === 'unlock' ? 'lock' : '', here = x.out === false;
     put($('.detail .top'), '<div><h1>' + x.name + '</h1><p>' + x.when + '。' + esc(x.sig_text) + '</p><p>' + esc(last) + '</p></div>'
-      + (x.key === 'lock' || x.key === 'unlock' ? btn('learn', C.learned ? '重新识别锁车信号' : '识别锁车信号', x.sig === 'ok' ? '' : 'hi') : ''));
+      + (topic ? btn('learn:' + topic, (C.learned[topic] ? '重新识别' : '识别') + LEARN[topic].name + '信号', x.sig === 'ok' ? '' : 'hi') : x.sig === 'ask' ? btn('perm', '去允许', 'hi') : ''));
     function grid(title, list) {
       return '<div class="sub">' + title + '</div><div class="pick">' + list.map(function (o) {
         return '<button class="cut ' + (o[0] === x.sound ? 'cur' : '') + '" data-do="sceneSound:' + esc(o[0]) + '">' + esc(o[1]) + '</button>';
       }).join('') + '</div>';
     }
     var says = SAY.list.filter(function (s) { return s.group; }).sort(function (a, b) { return (b.id === SUIT[x.key]) - (a.id === SUIT[x.key]); });
-    put($('.detail .scroll'), grid('提示音，点一下选中并在车里放一遍', [['default', '默认提示音']].concat(chimes.map(function (c) { return ['chime:' + c.file, c.name]; })))
+    put($('.detail .scroll'), (x.at === null ? '' : '<div class="sub">剩多少时提醒</div><div class="pick">' + [10, 15, 20, 30].map(function (n) {
+      return '<button class="n ' + (n === x.at ? 'cur' : '') + '" data-do="sceneAt:' + n + '">' + n + '%</button>';
+    }).join('') + '</div>') + grid('提示音，点一下选中并在车里放一遍', [['default', '默认提示音']].concat(chimes.map(function (c) { return ['chime:' + c.file, c.name]; })))
       + grid('行车语', says.map(function (s) { return ['say:' + s.id, s.name]; }))
       + (S.sounds.length ? grid('我的声音', S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })) : ''));
-    if (!drag) put($('.detail .foot'), btn('sceneTest:' + x.key, '车外试一下', 'go', 'horn')
+    if (!drag) put($('.detail .foot'), btn('sceneTest:' + x.key, here ? '车里试一下' : '车外试一下', here ? 'hi' : 'go', here ? 'play' : 'horn')
+      + (x.out === null ? '' : btn('sceneOut:' + (here ? 1 : 0), here ? '在车里响' : '在车外响'))
       + (x.loop === null ? '' : btn('sceneLoop:' + (x.loop ? 0 : 1), x.loop ? '一直响' : '只响一次')) + lvl('scene', '场景音量', C.level));
     if (V.scene.shown !== x.key) {   /* 换了场景：把正在用的那个声音滚到看得见的地方 */
       V.scene.shown = x.key;
@@ -431,32 +439,38 @@ V.scene = {
 };
 function ago(t) { var m = Math.round((Date.now() - t) / 60000); return m < 1 ? '刚刚' : m < 60 ? m + ' 分钟前' : m < 1440 ? Math.round(m / 60) + ' 小时前' : Math.round(m / 1440) + ' 天前'; }
 
-/** 让人锁一次车，把锁车信号找出来 */
-function learnSheet() {
-  sheet('识别锁车信号', function () {
-    var L = C.learn;
-    if (L.state === 'run') {
-      return '<ol class="steps"><li>下车，关好所有车门</li><li>锁车，等十秒</li><li>解锁上车，点「完成」</li></ol>'
-        + '<p class="para">正在记录，已经 ' + clock(L.ms) + '，看到 ' + L.count + ' 次变化。中控熄屏也会继续记。</p>'
+/** 让人做一遍动作，把真正的信号找出来 */
+var LEARN = {
+  lock: {name: '锁车', what: '车门锁', steps: ['点「开始」，下车关好车门', '锁车，等十秒', '解锁上车，回到这里点「完成」'], doing: ['下车，关好所有车门', '锁车，等十秒', '解锁上车，点「完成」'],
+    none: '场景音会继续按“停车断电后中控熄屏”来判断', again: '再锁一次车试试'},
+  belt: {name: '安全带', what: '安全带', steps: ['在主驾坐好，先别系，点「开始」', '系上安全带，等十秒', '解开，点「完成」'], doing: ['系上安全带', '等十秒', '解开，点「完成」'],
+    none: '会继续在每次开车头一回挂挡时提醒', again: '不系安全带，踩住刹车挂一下 D 挡试试'}
+};
+function learnSheet(topic) {
+  sheet('识别' + LEARN[topic].name + '信号', function () {
+    var L = C.learn, T = LEARN[topic], mine = L.topic === topic;
+    function steps(a) { return '<ol class="steps">' + a.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>'; }
+    if (mine && L.state === 'run') {
+      return steps(T.doing) + '<p class="para">正在记录，已经 ' + clock(L.ms) + '，看到 ' + L.count + ' 次变化。' + (topic === 'lock' ? '中控熄屏也会继续记。' : '') + '</p>'
         + '<div class="foot">' + btn('learnOp:cancel', '取消') + btn('learnOp:finish', '完成', 'hi') + '</div>';
     }
-    if (L.state === 'done') {
-      return (L.items.length ? '<p class="para">下面这些在锁车和解锁时都变了，排在前面的可能性最大。选一个，再锁一次车试试；不对就回来换下一个。</p>'
+    if (mine && L.state === 'done') {
+      return (L.items.length ? '<p class="para">下面这些在前后两个动作时都变了，排在前面的可能性最大。选一个，' + T.again + '；不对就回来换下一个。</p>'
         + L.items.map(function (i, n) { return line(esc(i.label), esc(i.detail), btn('learnUse:' + n, '用这个', n ? '' : 'hi')); }).join('')
-        : '<p class="para">这次没看到会随锁车变化的信号，场景音会继续按“停车断电后中控熄屏”来判断。</p>')
-        + (L.file ? '<p class="para">完整记录存在 ' + esc(L.file) + '，都不对的话可以把它拷出来再分析。</p>' : '')
+        : '<p class="para">这次没看到会跟着变化的信号，' + T.none + '。</p>')
+        + (L.file ? '<p class="para">完整记录存下来了，都不对的话，在「设置 → 车外喇叭 → 诊断」里把日志发到手机，再拿给人分析。</p>' : '')
         + '<div class="foot">' + btn('learnOp:start', '再录一次') + '</div>';
     }
-    return '<p class="para">车机不一定把车门锁的状态告诉第三方软件。这里会把锁车前后所有读得到的变化记下来，从里面找出真正的锁车信号，以后就按它触发。只读取，不改车上任何设置。</p>'
-      + '<ol class="steps"><li>点「开始」，下车关好车门</li><li>锁车，等十秒</li><li>解锁上车，回到这里点「完成」</li></ol>'
-      + '<div class="foot">' + (C.learned ? btn('learnOp:clear', '不用已识别的信号') : '') + btn('learnOp:start', '开始', 'hi') + '</div>';
+    return '<p class="para">车机不一定把' + T.what + '的状态告诉第三方软件。这里会把前后所有读得到的变化记下来，从里面找出真正的信号，以后就按它判断。只读取，不改车上任何设置。</p>'
+      + steps(T.steps) + '<div class="foot">' + (C.learned[topic] ? btn('learnOp:clear', '不用已识别的信号') : '') + btn('learnOp:start', '开始', 'hi') + '</div>';
   }, 1000);
+  sheetKind = topic;
   sheetTick = function () { api('scene').then(gotScene); };
 }
 
 /* ---------- 设置 ---------- */
 
-var U = null, page = 'ball';
+var U = null, page = 'ball', NEW = '<em class="new">新</em>';
 var PAGES = [['ball', '悬浮球', 'ball'], ['voice', '响度和音质', 'mic'], ['phone', '手机', 'phone'], ['horn', '车外喇叭', 'horn'], ['key', '方向盘按键', 'wheel'], ['look', '通用', 'sun'], ['about', '致谢', 'heart']];
 
 function pullSetup() {
@@ -477,7 +491,7 @@ V.setup = {
   paint: function () {
     if (!U || !$('.detail')) return;
     put($('.list'), PAGES.map(function (p) {
-      return '<button class="item ' + (p[0] === page ? 'cur' : '') + '" data-do="page:' + p[0] + '"><div class="ic">' + svg(p[2]) + '</div><div class="t">' + p[1] + '</div></button>';
+      return '<button class="item ' + (p[0] === page ? 'cur' : '') + '" data-do="page:' + p[0] + '"><div class="ic">' + svg(p[2]) + '</div><div class="t">' + p[1] + '</div>' + (p[0] === 'look' && U.up.ver ? NEW : '') + '</button>';
     }).join(''));
     put($('.detail .top'), '<div><h1>' + PAGES.filter(function (p) { return p[0] === page; })[0][1] + '</h1></div>');
     if (!drag) put($('.detail .scroll'), P[page]());
@@ -529,7 +543,7 @@ var P = {
     return line(ok ? '已接通' : S.link ? '接不通' : '还没连过', ok ? '车外喇叭可以用' : S.link ? esc(S.link) : '点右边试一声', btn('horn', '车外响一声', 'hi', 'horn'))
       + line('演练模式', '所有声音只在车里响，适合在小区里试功能', sw('mode', S.sandbox))
       + line('原车锁车提示音', '觉得和这里的锁车音重叠，可以在车机「系统设置 → 声音 → 车外音效」里关掉原车的')
-      + line('诊断', '有哪里不对时，把检查结果存下来给人看。只读取，不改车上任何东西', btn('diag', '开始检查'))
+      + line('诊断', '有哪里不对时检查一遍，再把日志发到手机上给人看。只读取，不改车上任何东西', btn('diag', '开始检查'))
       + line('连接参数', '坦克 400 不用改。换了车型才需要', btn('link', '查看'))
       + (U.factory ? line('换回原厂锁车音文件', U.factory.msg || '旧版本换过车里的锁车音文件，这里换回原来的，下次启动车辆后生效', U.factory.busy ? '' : btn('restore', '换回')) : '');
   },
@@ -542,15 +556,18 @@ var P = {
       + line('怎么播', '和首页选的方式一样。首页选了录音试听时，方向盘键松手就直接播出去');
   },
   look: function () {
-    return line('外观', '自动会跟着车机的白天和夜间模式切换', seg('set.theme', S.theme, [['auto', '自动'], ['dark', '深色'], ['light', '浅色']]))
-      + line('允许别的软件触发', '自动化软件发广播 com.car.talk.PLAY，带上 name（声音的名字）就会播到车外', sw('set.ext_play', U.ext_play))
+    var u = U.up;
+    return line('版本 ' + esc(U.version), u.ver ? '有新版 ' + esc(u.ver) + (u.state === 'ready' ? '，已经下好，点开安装' : '') : u.at ? '已经是最新，' + ago(u.at) + '查过' : '新版发布在 GitHub，车机连着网就能查',
+      btn('update', u.ver ? '更新' : '检查更新', u.ver ? 'hi' : ''))
+      + line('外观', '自动会跟着车机的白天和夜间模式切换', seg('set.theme', S.theme, [['auto', '自动'], ['dark', '深色'], ['light', '浅色']]))
+      + line('允许别的软件触发', '自动化软件发广播 com.car.talk.PLAY，带上 name（声音的名字）就播到车外，带上 scene（belt 安全带、low 低电量）就响那个场景音', sw('set.ext_play', U.ext_play))
       + line('读到的车辆状态', !U.car.gear && U.car.kmh < 0 ? '挡位和车速都读不到' : '挡位 ' + (U.car.gear || '读不到') + '，车速' + (U.car.kmh < 0 ? '读不到' : ' ' + U.car.kmh + ' km/h'))
       + line('恢复默认设置', '录音、音效、配对过的手机都会留着', btn('reset', '恢复'));
   },
   about: function () {
     return line('车外喊话 ' + esc(U.version), '坦克 400 Hi4-T 自用版，不收费，也没有打赏入口')
       + '<div class="sub" style="margin-top:.3rem">这个版本站在这些项目上</div>'
-      + line('car-outward-speaker（CarTalk 原版）', '作者 yonah0704，MIT 许可。车外喇叭怎么接通、怎么放出声音，都是从它学来的，本项目就是在它的代码上改的<br>github.com/yonah0704/car-outward-speaker')
+      + line('car-outward-speaker（CarTalk 原版）', '作者 yonah0704，MIT 许可。车外喇叭怎么接通、怎么放出声音，车机上怎么在线更新，都是从它学来的，本项目就是在它的代码上改的<br>github.com/yonah0704/car-outward-speaker')
       + line('车外喊话 Pro', '行车语、悬浮卡片、手势和高清播放的思路参考了它的功能。代码、图片和声音都是另外做的，没有用它的')
       + line('Kokoro-82M v1.1 中文版、sherpa-onnx', '行车语的男声女声用它们合成，均为 Apache 2.0 许可，中文音色数据来自 LongMaoData')
       + line('QNX Neutrino 官方文档', '车外那套系统的播放、取文件命令怎么用，以它为准')
@@ -593,15 +610,38 @@ function hdSheet() {
 function diagSheet() {
   var d = null;
   sheet('诊断', function () {
-    return d ? '<pre class="diag">' + esc(d.text) + '</pre><p class="para" style="margin-top:.2rem">' + (d.file ? '已存到 ' + esc(d.file) + '，手机端的「文件」里也能取走。' : '没能存成文件，可能还没允许读写存储。') + '</p>'
+    var p = S.phone.peer;
+    return d ? '<div class="foot" style="margin:0 0 .3rem;align-items:center"><p class="para" style="flex:3">' + (p ? '把这份结果和最近几天的运行记录一起发到「' + esc(p) + '」。里面没有录音和密钥。' : '连上手机端以后，在这里点一下，或者在手机的「设置」里，就能把日志取到手机上。')
+      + (d.file ? '这份结果也存在 ' + esc(d.file) : '') + '</p>' + (p ? btn('logs', '发到手机', 'hi', 'phone') : '') + '</div><pre class="diag">' + esc(d.text) + '</pre>'
       : '<p class="para">正在检查，大约要十秒。只读取，不改车上任何东西。</p>';
   });
   api('diag').then(function (r) { d = r; if (sheetPaint) sheetPaint(); });
 }
 
+/** 在线更新：查、下、装都在这一页 */
+function updateSheet() {
+  function got(d) { if (U) U.up = d.up; if (sheetPaint) sheetPaint(); if (tab === 'setup') V.setup.paint(); }
+  sheet('软件更新', function () {
+    var u = U.up, st = u.state, notes = u.notes ? '<div class="notes">' + esc(u.notes) + '</div>' : '';
+    if (st === 'check') return '<p class="para">正在问 GitHub 有没有新版</p>';
+    if (st === 'get') return '<h1 class="ver">正在下载 ' + esc(u.ver) + '</h1><div class="prog"><i style="width:' + (u.done / u.size * 100).toFixed(1) + '%"></i></div><p class="para">' + mb(u.done) + ' / ' + mb(u.size) + '。断了会接着下，也可以关掉这一页让它自己下。</p>'
+      + '<div class="foot">' + btn('up:cancel', '不下了') + '</div>';
+    if (st === 'bad') return '<p class="para">' + esc(u.why) + '。</p><p class="para">车机上不了 GitHub 的话，可以用手机端下好再传过来：手机的「设置 → 软件更新」。</p><div class="foot">' + btn(u.ver ? 'up:get' : 'up:check', '再试一次', 'hi') + '</div>';
+    if (st === 'ready') return '<h1 class="ver">' + esc(u.ver) + ' 已经下好</h1>' + notes + '<p class="para">点「安装」后，按车机弹出来的画面走。装的时候软件会关一下，声音和设置都留着。车机不让装的话，就存到 Download，再用沙发管家装。</p>'
+      + '<div class="foot">' + btn('up:keep', '存到 Download') + btn('up:install', '安装', 'hi') + '</div>';
+    if (u.ver) return '<h1 class="ver">有新版 ' + esc(u.ver) + '</h1>' + notes + '<div class="foot">' + btn('up:get', '下载，' + mb(u.size), 'hi', 'down') + '</div>';
+    return '<h1 class="ver">' + esc(u.now) + ' 已经是最新</h1><p class="para">' + (u.at ? ago(u.at) + '查过。' : '') + '打开软件时会自己查，半天最多一次。只向 GitHub 问版本号，不上传任何东西。</p><div class="foot">' + btn('up:check', '再查一次') + '</div>';
+  }, 600);
+  sheetTick = function () { api('update').then(got); };
+  sheetKind = 'update';
+  if (!U.up.ver && U.up.state === '') Do.up('check');
+}
+/** 手机把新版传过来了 */
+window.showUpdate = function () { pullSetup().then(updateSheet); };
+
 function resetSheet() {
   sheet('恢复默认设置', function () {
-    return '<p class="para">音量、响度、悬浮球、场景音的开关和选的声音、首页的句子都回到刚装好的样子。录音、音效、传进来的歌、识别好的锁车信号和配对过的手机都留着。</p>'
+    return '<p class="para">音量、响度、悬浮球、场景音的开关和选的声音、首页的句子都回到刚装好的样子。录音、音效、传进来的歌、识别好的锁车、安全带信号和配对过的手机都留着。</p>'
       + '<div class="foot">' + btn('close', '不恢复') + btn('resetGo', '恢复默认', 'hi') + '</div>';
   });
 }
@@ -774,17 +814,27 @@ var Do = {
     api('listen', {ref: ref === 'default' ? 'default:' + k : ref});
   },
   sceneTest: function (k) { api('scene/test', {key: k}); },
+  sceneOut: function (v) { api('scene/set', {key: pick, out: v === '1'}).then(gotScene); },
+  sceneAt: function (v) { api('scene/set', {key: 'low', at: +v}).then(gotScene); },
   sceneLoop: function (v) { api('scene/set', {key: pick, loop: v === '1'}).then(gotScene); },
   learn: learnSheet,
-  learnOp: function (op) { api('scene/learn', {op: op}).then(gotScene); },
-  learnUse: function (i) { api('scene/learn', {op: 'use', index: +i}).then(function (d) { closeSheet(); gotScene(d); toast('好了，再锁一次车试试'); }); },
+  learnOp: function (op) { api('scene/learn', {op: op, topic: sheetKind}).then(gotScene); },
+  learnUse: function (i) { var again = LEARN[sheetKind].again; api('scene/learn', {op: 'use', index: +i}).then(function (d) { closeSheet(); gotScene(d); toast('好了，' + again); }); },
 
   page: function (p) { page = p; V.setup.paint(); $('.detail .scroll').scrollTop = 0; },
   overlay: function () { api('overlay/grant'); },
   dbl: dblSheet,
   setDbl: function (id) { api('settings', {ball_dbl: id}).then(function () { closeSheet(); pullSetup(); }); },
   horn: function () { api('channel/test').then(refresh); },
-  hd: hdSheet, diag: diagSheet, reset: resetSheet, ballPic: picSheet,
+  hd: hdSheet, diag: diagSheet, reset: resetSheet, ballPic: picSheet, update: updateSheet,
+  up: function (op) {
+    api('update', {op: op}).then(function (d) {
+      if (op === 'keep' && d.ok) toast('已存到 ' + d.file);
+      if (d.up) U.up = d.up;
+      if (sheetPaint) sheetPaint();
+    });
+  },
+  logs: function () { api('logs').then(function () { closeSheet(); toast('手机正在取，大约要二十秒'); }); },
   hdOp: function (op) {
     if (op === 'plain') return api('hd', {way: 0});
     if (op === 'again') return api('hd', {way: U.hd.way});
@@ -932,11 +982,11 @@ function paint() {
   Object.keys(names).forEach(function (k) {
     var b = $('[data-tab=' + k + ']');
     b.className = k === tab ? 'cur' : '';
-    put(b, svg(names[k][1]) + names[k][0]);
+    put(b, svg(names[k][1]) + names[k][0] + (k === 'setup' && S.news ? NEW : ''));
   });
   /* 只要车外有声音，左下角这一块就是橙色的「停止」，在哪一页都一样 */
-  var t = S.talk, what = t.on ? t.deferred ? '正在录' : t.kind === 'sing' ? '正在唱歌' : t.src === 'phone' ? '手机在说话' : '正在喊话' : S.now ? S.now.label : S.song ? '正在放歌' : '', st = $('#stop');
-  st.className = !what ? '' : S.sandbox || t.deferred ? 'live dry' : 'live';
+  var t = S.talk, what = t.on ? t.deferred ? '正在录' : t.kind === 'sing' ? '正在唱歌' : t.src === 'phone' ? '手机在说话' : '正在喊话' : S.now ? S.now.label : S.song ? '正在放歌' : S.inside, st = $('#stop');
+  st.className = !what ? '' : S.sandbox || t.deferred || !(t.on || S.now || S.song) ? 'live dry' : 'live';
   put(st, what ? svg('stop') + '<div class="b">' + (t.deferred ? '不播了' : '停止') + '</div><div class="cut">' + esc(what) + '</div>'
     : S.sandbox ? '演练模式<br>车外不会响' : S.link === 'ok' ? '车外喇叭<br>已接通' : S.link ? '车外喇叭<br>接不通' : '');
   V[tab].paint();

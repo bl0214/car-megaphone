@@ -1,7 +1,8 @@
 package com.car.talk;
 
 import android.content.Context;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

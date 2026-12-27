@@ -2,35 +2,45 @@ package com.car.talk;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.util.Log;
+import android.content.pm.PackageManager;
+import android.content.pm.PermissionInfo;
+import android.os.SystemClock;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * 场景音：锁车、解锁、倒车等时刻，车外自动响一段自选的声音。
+ * 场景音：锁车、解锁、倒车等时刻，车外自动响一段自选的声音。安全带、低电量是提醒开车的人，默认在车里响。
  *
- * 声音提前传到车外备好，触发时只发一条播放命令，锁车那一刻不用再传数据。
+ * 车外的声音提前传过去备好，触发时只发一条播放命令，锁车那一刻不用再传数据。
  * 正在喊话时不响；正在放音效时只有倒车提醒会插进来。
  */
 final class Scenes implements VehicleMonitor.SignalListener {
     private static final String TAG = "Scenes";
-    static final String[] KEYS = {"lock", "unlock", "reverse", "left", "right", "drive", "park", "start", "off", "neutral", "hazard", "door", "charge"};
-    private static final String[] NAMES = {"锁车", "解锁", "倒车", "左转", "右转", "起步", "停车", "启动", "熄火", "空挡", "双闪", "开门", "充电"};
+    static final String[] KEYS = {"lock", "unlock", "reverse", "belt", "low", "left", "right", "drive", "park", "start", "off", "neutral", "hazard", "door", "charge"};
+    private static final String[] NAMES = {"锁车", "解锁", "倒车", "安全带", "低电量", "左转", "右转", "起步", "停车", "启动", "熄火", "空挡", "双闪", "开门", "充电"};
     private static final String[] WHEN = {
-            "锁车时响一次", "解锁时响一次", "挂进 R 挡就响，退出立刻停",
+            "锁车时响一次", "解锁时响一次", "挂进 R 挡就响，退出立刻停", "挂上 D 或 R 挡，主驾还没系安全带时响", "电量掉到下面这个数时响，一趟只响一次",
             "30 km/h 以下打左转向灯时响，关灯就停", "30 km/h 以下打右转向灯时响，关灯就停",
             "从 P 挡挂到 D 挡时响一次", "挂回 P 挡时响一次", "车通电时响一次", "车断电时响一次",
             "挂进 N 挡时响一次", "打开双闪时响，关掉就停", "停着车开门时响一次，提醒后面来的人", "插上充电枪时响一次"
     };
-    /** 条件一直在就可以一直响的 */
-    private static final List<String> LASTING = Arrays.asList("reverse", "left", "right", "hazard");
+    /** 条件一直在就可以一直响的；倒车和转向默认一直响，双闪和安全带默认只响一次 */
+    private static final List<String> LASTING = Arrays.asList("reverse", "left", "right", "hazard", "belt"), LOOPED = LASTING.subList(0, 3);
+    /** 提醒开车的人，可以选在车里还是车外响 */
+    private static final List<String> INSIDE = Arrays.asList("belt", "low");
 
     private static volatile Scenes I;
     static Scenes get(Context c) {
@@ -45,9 +55,11 @@ final class Scenes implements VehicleMonitor.SignalListener {
     private final SceneLogic logic = new SceneLogic();
     final SignalLearn learn;
     private final Map<String, Clip> chimes = new HashMap<String, Clip>();
-    private SignalWatch lockWatch;
-    private volatile String lockVal = "", unlockVal = "", lockLast = null;
+    private SignalWatch watch;
+    private volatile Sig lockSig, beltSig;
     private volatile boolean started;
+    private volatile long darkAt;
+    private String seen = "";
     private volatile String lastKey = "", lastNote = "";
     private volatile long lastAt = 0;
 
@@ -70,6 +82,8 @@ final class Scenes implements VehicleMonitor.SignalListener {
             }
             e.apply();
         }
+        if (!sp.getBoolean("scene_v4", false)) sp.edit().putBoolean("scene_v4", true).putBoolean("scene_on_belt", true).putBoolean("scene_on_low", true).apply();
+        logic.low = lowAt();
     }
 
     boolean on(String key) { return sp.getBoolean("scene_on_" + key, false); }
@@ -86,13 +100,13 @@ final class Scenes implements VehicleMonitor.SignalListener {
         VehicleMonitor.setSignalListener(this);
         VehicleMonitor.getShared(app).start();
         look();                 // 先记下现在的样子；不然读不到车辆信号时，第一次熄屏会被当成「初始状态」漏掉
-        bindLock();
+        bind();
     }
 
-    /** 把开着的场景音提前传到车外备好 */
+    /** 在车外响的、开着的场景音，提前传过去备好 */
     void prepareAll() {
         for (String k : KEYS) {
-            if (!on(k)) continue;
+            if (!on(k) || inside(k)) continue;
             try { ExtPlayer.get().prepare(source(k)); }
             catch (IOException e) { Log.w(TAG, "预备 " + k + " 失败: " + e.getMessage()); return; }
         }
@@ -100,31 +114,63 @@ final class Scenes implements VehicleMonitor.SignalListener {
 
     // ---------------------------------------------------------------- 触发
 
-    private void bindLock() {
-        if (lockWatch != null) { lockWatch.stop(); lockWatch = null; }
-        lockLast = null;
-        String key = sp.getString("scene_sig_key", "");
-        logic.explicitLock = key.length() > 0;
-        if (key.length() == 0) return;
-        lockVal = sp.getString("scene_sig_lock", "");
-        unlockVal = sp.getString("scene_sig_unlock", "");
-        final boolean steady = sp.getBoolean("scene_sig_steady", false);
-        lockWatch = new SignalWatch(app, key, new SignalWatch.Sink() {
+    /** 让用户做一遍动作认出来的信号：锁车 / 解锁，或者安全带系上 / 解开 */
+    private static final class Sig {
+        final String key, lock, unlock;
+        final boolean steady;
+        volatile String last;
+
+        private Sig(SharedPreferences sp, String pre) {
+            key = sp.getString(pre + "_key", "");
+            lock = sp.getString(pre + "_lock", "");
+            unlock = sp.getString(pre + "_unlock", "");
+            steady = sp.getBoolean(pre + "_steady", false);
+        }
+        static Sig load(SharedPreferences sp, String pre) { return sp.getString(pre + "_key", "").length() == 0 ? null : new Sig(sp, pre); }
+    }
+
+    private static String pre(String topic) { return SignalMatch.BELT.equals(topic) ? "belt_sig" : "scene_sig"; }
+
+    private synchronized void bind() {
+        if (watch != null) { watch.stop(); watch = null; }
+        lockSig = Sig.load(sp, "scene_sig");
+        beltSig = Sig.load(sp, "belt_sig");
+        logic.explicitLock = lockSig != null;
+        List<String> keys = new ArrayList<String>();
+        for (Sig x : new Sig[]{lockSig, beltSig}) if (x != null && !keys.contains(x.key)) keys.add(x.key);
+        if (keys.isEmpty()) return;
+        watch = new SignalWatch(app, keys.toArray(new String[0]), "", new SignalWatch.Sink() {
             @Override public void on(String k, String v) {
-                boolean first = lockLast == null;
-                boolean changed = !v.equals(lockLast);
-                lockLast = v;
+                Sig x = beltSig, l = lockSig;
+                if (x != null && x.key.equals(k) && !v.equals(x.last)) { x.last = v; look(); }
+                if (l == null || !l.key.equals(k)) return;
+                boolean first = l.last == null, changed = !v.equals(l.last);
+                l.last = v;
                 /* 只在发生时才打的日志，第一条就算；属性和反复打印的日志，第一个读数是原来的状态，不算 */
-                if (!changed || (first && (steady || k.startsWith("prop:") || "screen".equals(k)))) return;
-                if (v.equals(lockVal)) fire(logic.lock(true, System.currentTimeMillis()));
-                else if (v.equals(unlockVal)) fire(logic.lock(false, System.currentTimeMillis()));
+                if (!changed || first && (l.steady || k.startsWith("prop:") || "screen".equals(k))) return;
+                if (v.equals(l.lock) || v.equals(l.unlock)) fire(Collections.singletonList(logic.lock(v.equals(l.lock), System.currentTimeMillis())));
             }
         });
-        lockWatch.start();
+        watch.start();
     }
 
     @Override public void onVehicleSignalUpdated() { look(); }
-    @Override public void onScreenInteractiveChanged(boolean on) { look(); }
+
+    @Override public void onScreenInteractiveChanged(boolean on) {
+        long now = System.currentTimeMillis();
+        Sig x = beltSig;
+        if (!on) darkAt = now;
+        /* 车睡着时听不到车外的日志，醒来就当不知道系没系，等下一条 */
+        else if (now - darkAt > 60000 && x != null && x.key.startsWith("log:")) x.last = null;
+        look();
+    }
+
+    /** 主驾安全带：true 系着，false 没系，null 不知道 */
+    private Boolean belted() {
+        Sig x = beltSig;
+        if (x == null) return VehicleMonitor.belted();
+        return x.last == null ? null : x.last.equals(x.lock) ? Boolean.TRUE : x.last.equals(x.unlock) ? Boolean.FALSE : null;
+    }
 
     private void look() {
         SceneLogic.Snap s = new SceneLogic.Snap();
@@ -135,30 +181,63 @@ final class Scenes implements VehicleMonitor.SignalListener {
         s.door = VehicleMonitor.doorOpen();
         s.turn = VehicleMonitor.turnState();
         s.hazard = VehicleMonitor.hazard();
-        s.fresh = android.os.SystemClock.elapsedRealtime() < 180000;
+        s.belted = belted();
+        s.battery = VehicleMonitor.battery();
+        s.fresh = SystemClock.elapsedRealtime() < 180000;
         s.charge = VehicleMonitor.chargeConnected();
         s.screen = VehicleMonitor.isScreenInteractive();
         s.now = System.currentTimeMillis();
+        record(s);
         /* 车开走过，上一次锁车就翻篇了。锁车时车外日志可能断过，不清掉的话下次锁车会被当成重复的 */
-        if (s.kmh > 5 && sp.getString("scene_sig_key", "").startsWith("log:")) lockLast = null;
+        Sig l = lockSig;
+        if (s.kmh > 5 && l != null && l.key.startsWith("log:")) l.last = null;
         fire(logic.step(s));
     }
 
-    private void fire(final String key) {
-        if (key == null || !on(key)) return;
+    /** 车辆状态一变就记一行，事后才查得出「那一下为什么没响」。车速只记停着、慢、快 */
+    private synchronized void record(SceneLogic.Snap s) {
+        String now = "挡位 " + (s.gear.length() == 0 ? "?" : s.gear) + (s.kmh < 1 ? "" : s.kmh <= SceneLogic.TURN_KMH ? " 慢" : " 快") + "，电源 " + s.ignition + "，屏幕 " + (s.screen ? "亮" : "黑")
+                + "，锁 " + tell(s.locked) + "，门 " + tell(s.door) + "，转向 " + s.turn + "，双闪 " + tell(s.hazard) + "，充电枪 " + tell(s.charge) + "，安全带 " + tell(s.belted) + "，电量 " + s.battery;
+        if (now.equals(seen)) return;
+        seen = now;
+        Log.i(TAG, now);
+    }
+    private static String tell(Boolean b) { return b == null ? "?" : b ? "1" : "0"; }
+
+    /** 同一刻可能有好几个：车里的都响，车外喇叭一次只能响一个 */
+    private void fire(List<String> hits) {
+        boolean used = false;
+        for (String key : hits) {
+            if (key == null || !on(key)) continue;
+            if (inside(key)) speak(key, null);
+            else if (!used) { used = true; shout(key); }
+        }
+    }
+
+    /** 别的软件发广播来触发：场景开着就响一遍 */
+    void poke(String key) { if (Arrays.asList(KEYS).contains(key) && on(key)) once(key, "别的软件让它响的"); }
+    void test(String key) { once(key, "试听完成"); }
+    private void once(String key, String why) { if (inside(key)) speak(key, why); else play(key, why); }
+
+    private void shout(final String key) {
         String skip = null;
         ExtPlayer.Job cur = ExtPlayer.get().current();
         if (BallTalk.isLive()) skip = "正在喊话，没有响";
-        else if (level() == 0) skip = "场景音量是 0，没有响";
+        else if (level() == 0) skip = MUTE;
         else if (cur != null && cur.kind != ExtPlayer.SCENE && !"reverse".equals(key)) skip = "正在放别的声音，没有响";
         if (skip != null) { note(key, skip); return; }
         if ("lock".equals(key)) VehicleMonitor.getShared(app).acquireShortWakeLock(8000);
-        play(key, false);
+        play(key, null);
     }
 
-    /** @param manual 手动试听：不受档位限制，只响一遍 */
-    private void play(final String key, final boolean manual) {
-        final boolean hold = !manual && LASTING.contains(key);
+    private static final String MUTE = "场景音量是 0，没有响";
+
+    /** 安全带读不到时不知道什么时候系上，只响一次 */
+    private boolean holding(String key) { return LASTING.contains(key) && !("belt".equals(key) && belted() == null); }
+
+    /** @param why 空 = 车的状态触发的；试听之类写明原因，不看车的状态，只响一遍 */
+    private void play(final String key, final String why) {
+        final boolean hold = why == null && holding(key);
         final ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.SCENE, key, name(key));
         j.busyWaitMs = 2500;          // 原厂的锁车提示可能正在响，等它响完
         if (hold) {
@@ -169,12 +248,50 @@ final class Scenes implements VehicleMonitor.SignalListener {
             @Override public void run() {
                 try {
                     ExtPlayer.get().play(j, source(key));
-                    note(key, manual ? "试听完成" : "响过了");
+                    note(key, why == null ? "响过了" : why);
                 } catch (IOException e) {
                     note(key, e.getMessage());
                 }
             }
         }, "scene-" + key).start();
+    }
+
+    // ---------------------------------------------------------------- 在车里响
+
+    private final ExecutorService cabin = Executors.newSingleThreadExecutor();
+    private volatile int quiet = 0;
+    private volatile String speaking = "";
+
+    boolean inside(String key) { return INSIDE.contains(key) && !sp.getBoolean("scene_out_" + key, false); }
+    /** 车里正在响的是哪个场景，没有就是空 */
+    String speaking() { return speaking; }
+    /** 车里的提醒马上停 */
+    void hush() { quiet++; }
+
+    private void speak(final String key, final String why) {
+        final int turn = quiet;
+        final boolean hold = why == null && holding(key), again = hold && loops(key);
+        final LocalSpeaker.CancelCheck over = new LocalSpeaker.CancelCheck() {
+            @Override public boolean isCancelled() { return turn != quiet || hold && !logic.holds(key); }
+        };
+        if (level() == 0) { note(key, MUTE); return; }
+        cabin.execute(new Runnable() {
+            @Override public void run() {
+                /* 有人正对着车里的麦克风说话，等他说完，不然提醒会被一起播到车外 */
+                for (int i = 0; i < 150 && TalkHost.get(app).micBusy() && !over.isCancelled(); i++) SystemClock.sleep(200);
+                if (over.isCancelled()) return;
+                Clip c = clip(key);
+                byte[] pcm = Render.cabin(c, Render.gain(level()));
+                speaking = key;
+                try {
+                    do {
+                        LocalSpeaker.remind(app, pcm, c.rate, over);
+                        for (int i = 0; again && i < 30 && !over.isCancelled(); i++) SystemClock.sleep(100);
+                    } while (again && !over.isCancelled());
+                } finally { speaking = ""; }
+                note(key, why == null ? "在车里响过了" : why);
+            }
+        });
     }
 
     private void note(String key, String text) {
@@ -187,7 +304,8 @@ final class Scenes implements VehicleMonitor.SignalListener {
     // ---------------------------------------------------------------- 声音
 
     private int level() { return sp.getInt("scene_level", 7); }
-    private boolean loops(String key) { return sp.getBoolean("scene_loop_" + key, true); }
+    private int lowAt() { return sp.getInt("scene_low_at", 20); }
+    private boolean loops(String key) { return sp.getBoolean("scene_loop_" + key, LOOPED.contains(key)); }
 
     static String name(String key) {
         for (int i = 0; i < KEYS.length; i++) if (KEYS[i].equals(key)) return NAMES[i];
@@ -196,10 +314,28 @@ final class Scenes implements VehicleMonitor.SignalListener {
 
     private static final int GAP_MS = 350;
 
-    /** 这个场景要放的声音。一直响的把几遍接成一段，少启动几次播放 */
-    private ExtPlayer.Pcm source(String key) {
+    private Clip clip(String key) {
         Clip p = TalkHost.get(app).clipOf(sp.getString("scene_snd_" + key, "default"));
-        final Clip c = p != null && p.ms() > 0 ? p : BuiltinSounds.scene(key);
+        return p != null && p.ms() > 0 ? p : standard(key);
+    }
+
+    /** 默认提示音。安全带、低电量光叮一声听不出是什么事，后面跟一句话 */
+    Clip standard(String key) {
+        Clip a = BuiltinSounds.scene(key), b = INSIDE.contains(key) ? Phrases.clip(app, key) : null;
+        if (b == null) return a;
+        synchronized (chimes) {
+            Clip c = chimes.get(key + Phrases.who);
+            if (c != null) return c;
+            byte[] say = Rates.convert(b.pcm, b.rate, a.rate), all = Arrays.copyOf(a.pcm, a.pcm.length + say.length);
+            System.arraycopy(say, 0, all, a.pcm.length, say.length);
+            chimes.put(key + Phrases.who, c = new Clip(all, a.rate, true));
+            return c;
+        }
+    }
+
+    /** 这个场景要在车外放的声音。一直响的把几遍接成一段，少启动几次播放 */
+    private ExtPlayer.Pcm source(String key) {
+        final Clip c = clip(key);
         final int n = LASTING.contains(key) && loops(key) && c.ms() < 4000
                 ? Math.max(1, 4000 / (c.ms() + GAP_MS)) : 0;
         return new ExtPlayer.Pcm() {
@@ -244,7 +380,11 @@ final class Scenes implements VehicleMonitor.SignalListener {
         if (b.has("on")) e.putBoolean("scene_on_" + k, b.optBoolean("on"));
         if (b.has("loop")) e.putBoolean("scene_loop_" + k, b.optBoolean("loop"));
         if (b.has("sound")) e.putString("scene_snd_" + k, b.optString("sound", "default"));
+        if (b.has("out")) e.putBoolean("scene_out_" + k, b.optBoolean("out"));
+        if (b.has("at")) e.putInt("scene_low_at", Math.max(5, Math.min(50, b.optInt("at", 20))));
         e.apply();
+        logic.low = lowAt();
+        if (k.equals(speaking) && (b.has("out") || b.has("on") && !b.optBoolean("on"))) hush();
         if (b.has("on") && !b.optBoolean("on")) {
             ExtPlayer.Job j = ExtPlayer.get().current();
             if (j != null && j.kind == ExtPlayer.SCENE && j.id.equals(k)) j.stop = true;
@@ -264,9 +404,12 @@ final class Scenes implements VehicleMonitor.SignalListener {
         }
     }
 
-    /** 恢复默认设置之后：锁车、解锁、倒车开着，其余关着 */
+    /** 恢复默认设置之后：锁车、解锁、倒车、安全带、低电量开着，其余关着 */
     void defaults() {
-        sp.edit().putBoolean("scene_on_lock", true).putBoolean("scene_on_unlock", true).putBoolean("scene_on_reverse", true).apply();
+        SharedPreferences.Editor e = sp.edit();
+        for (String k : new String[]{"lock", "unlock", "reverse", "belt", "low"}) e.putBoolean("scene_on_" + k, true);
+        e.apply();
+        logic.low = lowAt();
         start();
         VehicleMonitor.setFastPollRequested(true);
     }
@@ -274,24 +417,25 @@ final class Scenes implements VehicleMonitor.SignalListener {
     /** 最近一次场景音，诊断用 */
     String lastNote() { return lastKey.length() == 0 ? "还没响过" : lastKey + " " + lastNote + " " + new java.util.Date(lastAt); }
 
-    void test(String key) { play(key, true); }
-
     JSONObject learn(JSONObject b) {
         String op = b.optString("op", "");
-        if ("start".equals(op)) learn.start();
+        String topic = SignalMatch.BELT.equals(b.optString("topic")) ? SignalMatch.BELT : SignalMatch.LOCK;
+        if ("start".equals(op)) learn.start(topic);
         else if ("finish".equals(op)) learn.finish();
         else if ("cancel".equals(op)) learn.cancel();
         else if ("use".equals(op)) {
             SignalMatch.Hit h = learn.hit(b.optInt("index", 0));
             if (h != null) {
-                sp.edit().putString("scene_sig_key", h.key).putString("scene_sig_lock", h.lock)
-                        .putString("scene_sig_unlock", h.unlock).putBoolean("scene_sig_steady", h.seen > 5).apply();
-                bindLock();
+                String p = pre(learn.topic());
+                Log.i(TAG, "按 " + h.key + " 判断" + (SignalMatch.BELT.equals(learn.topic()) ? "安全带" : "锁车"));
+                sp.edit().putString(p + "_key", h.key).putString(p + "_lock", h.lock).putString(p + "_unlock", h.unlock).putBoolean(p + "_steady", h.seen > 5).apply();
+                bind();
                 learn.cancel();
             }
         } else if ("clear".equals(op)) {
-            sp.edit().remove("scene_sig_key").remove("scene_sig_lock").remove("scene_sig_unlock").remove("scene_sig_steady").apply();
-            bindLock();
+            String p = pre(topic);
+            sp.edit().remove(p + "_key").remove(p + "_lock").remove(p + "_unlock").remove(p + "_steady").apply();
+            bind();
         }
         return json();
     }
@@ -304,17 +448,18 @@ final class Scenes implements VehicleMonitor.SignalListener {
             o.put("last_note", lastNote);
             o.put("last_at", lastAt);
             o.put("learn", learn.json());
-            o.put("learned", sp.getString("scene_sig_key", "").length() > 0);
+            o.put("learned", new JSONObject().put("lock", lockSig != null).put("belt", beltSig != null));
             JSONArray a = new JSONArray();
             for (int i = 0; i < KEYS.length; i++) {
                 String k = KEYS[i];
                 String[] sig = signal(k);
-                /* 读不到信号、也没开过的场景不列出来。挡位可能只是还没读到，照列 */
-                if (sig[0].equals("no") && !sig[1].startsWith("还没") && !on(k)) continue;
+                /* 读不到信号、也没开过的场景不列出来。挡位可能只是还没读到，照列；安全带和低电量总是列着，写明读不读得到 */
+                if (sig[0].equals("no") && !sig[1].startsWith("还没") && !on(k) && !INSIDE.contains(k)) continue;
                 a.put(new JSONObject().put("key", k).put("name", NAMES[i]).put("when", WHEN[i])
                         .put("on", on(k)).put("sound", sp.getString("scene_snd_" + k, "default"))
                         .put("sound_name", sourceName(k))
                         .put("loop", LASTING.contains(k) ? loops(k) : JSONObject.NULL)
+                        .put("out", INSIDE.contains(k) ? !inside(k) : JSONObject.NULL).put("at", "low".equals(k) ? lowAt() : JSONObject.NULL)
                         .put("sig", sig[0]).put("sig_text", sig[1]));
             }
             o.put("list", a);
@@ -324,11 +469,29 @@ final class Scenes implements VehicleMonitor.SignalListener {
         return o;
     }
 
-    /** {ok / guess / no, 说明} */
+    /** 读电量要用户点一下允许，而且还没允许。系统里没有这项权限、或者不给第三方软件的，问了也没用 */
+    boolean wantsEnergy() {
+        if (!on("low") || VehicleMonitor.battery() >= 0 || app.checkSelfPermission(VehicleMonitor.ENERGY) == PackageManager.PERMISSION_GRANTED) return false;
+        try {
+            return (app.getPackageManager().getPermissionInfo(VehicleMonitor.ENERGY, 0).protectionLevel & PermissionInfo.PROTECTION_MASK_BASE) == PermissionInfo.PROTECTION_DANGEROUS;
+        } catch (PackageManager.NameNotFoundException e) { return false; }
+    }
+
+    /** {ok 读得到 / guess 换别的办法判断 / ask 要去允许 / no 读不到, 说明} */
     private String[] signal(String k) {
+        if ("belt".equals(k)) {
+            Boolean b = belted();
+            String now = b == null ? "" : b ? "，现在系着" : "，现在没系";
+            if (beltSig != null) return new String[]{"ok", "按识别到的信号判断：" + SignalWatch.label(beltSig.key) + (b == null ? "，还没收到过" : now)};
+            return b != null ? new String[]{"ok", "能读到主驾的安全带" + now}
+                    : new String[]{"guess", "读不到安全带，先改成每次开车头一回挂挡时提醒一次"};
+        }
+        if ("low".equals(k)) {
+            int n = VehicleMonitor.battery();
+            return n >= 0 ? new String[]{"ok", "能读到电量，现在 " + n + "%"} : wantsEnergy() ? new String[]{"ask", "车机还没允许读电量"} : new String[]{"no", "这台车读不到电量，暂时不会响"};
+        }
         if ("lock".equals(k) || "unlock".equals(k)) {
-            String key = sp.getString("scene_sig_key", "");
-            if (key.length() > 0) return new String[]{"ok", "按识别到的信号触发：" + SignalWatch.label(key)};
+            if (lockSig != null) return new String[]{"ok", "按识别到的信号触发：" + SignalWatch.label(lockSig.key)};
             if (VehicleMonitor.doorLocked() != null) return new String[]{"ok", "能读到车门锁"};
             return new String[]{"guess", "读不到车门锁，暂时按“停车断电后中控熄屏”判断"};
         }

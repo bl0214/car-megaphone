@@ -10,7 +10,8 @@ import android.media.MediaTimestamp;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONObject;
 

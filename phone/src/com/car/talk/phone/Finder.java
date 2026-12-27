@@ -7,8 +7,8 @@ import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.RouteInfo;
-import android.util.Log;
 
+import com.car.talk.link.Log;
 import com.car.talk.link.Wire;
 
 import org.json.JSONObject;

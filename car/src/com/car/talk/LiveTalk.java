@@ -1,6 +1,6 @@
 package com.car.talk;
 
-import android.util.Log;
+import com.car.talk.link.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

@@ -33,9 +33,10 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 
 /* ---------------------------------------------------------------- 底部标签 */
 #tabs{flex:none;height:.62rem;display:flex;background:var(--bg)}
-#tabs button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--t3);font-size:.11rem}
+#tabs button{position:relative;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--t3);font-size:.11rem}
 #tabs svg{width:.25rem;height:.25rem;margin-bottom:.03rem}
 #tabs .cur{color:var(--t1);font-family:H,sans-serif;font-weight:700}
+#tabs .new{position:absolute;left:50%;top:.04rem;margin-left:.09rem;width:.18rem;height:.18rem;border-radius:50%;background:var(--on);color:var(--onT);font:700 .11rem/.18rem H,sans-serif;text-align:center}
 
 /* ---------------------------------------------------------------- 喊话 */
 #stage{flex:1;min-height:0;position:relative;overflow:hidden;background-color:var(--s1);border-radius:0 0 .28rem .28rem;touch-action:none}
@@ -162,6 +163,14 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .set .d{font-size:.13rem;color:var(--t2);margin-bottom:.1rem}
 .set .seg,.set .lvl{margin-top:.08rem}
 .big{width:100%;margin:.04rem 0 .1rem}
+.row+.big,.set+.big{margin-top:.14rem}
+
+/* 更新：进度、改了什么 */
+.prog{height:.08rem;margin-top:.1rem;border-radius:.04rem;background:var(--s3);overflow:hidden}
+.prog i{display:block;height:100%;background:var(--on)}
+.set>.btn{width:100%;margin:.1rem 0 .04rem}
+.notes{white-space:pre-line;font-size:.15rem;line-height:1.65}
+.scroll>.foot{padding-top:.14rem}
 
 /* 正在传的 */
 .job{position:relative;overflow:hidden;display:flex;align-items:center;min-height:.6rem;border-radius:.12rem;background:var(--s1);margin-bottom:.08rem;padding-left:.14rem}
@@ -221,7 +230,6 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 .recbox .wv{position:absolute;left:0;top:.14rem;width:100%;height:1rem}
 .recbox.on{background:var(--on);color:var(--onT)}
 .recbox p{position:absolute;left:0;right:0;bottom:.1rem;text-align:center;font-size:.14rem;pointer-events:none}
-pre.diag{max-height:56vh;overflow-y:auto;white-space:pre-wrap;word-break:break-all;font:400 .13rem/1.6 monospace;-webkit-user-select:text;user-select:text}
 
 #toast{position:fixed;z-index:6;left:.2rem;right:.2rem;bottom:1.5rem;padding:.14rem .18rem;border-radius:.14rem;background:var(--on);color:var(--onT);font-size:.16rem;opacity:0;transform:translateY(.1rem);transition:opacity .16s,transform .16s;pointer-events:none}
 #toast.show{opacity:1;transform:none}

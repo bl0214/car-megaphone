@@ -28,5 +28,6 @@
   {"id": "step", "name": "下车当心", "text": "下车请注意后面的车。", "group": "上下车"},
   {"id": "locked", "name": "车已锁好", "text": "车已经锁好了。", "group": "上下车"},
   {"id": "welcome", "name": "欢迎上车", "text": "欢迎上车。", "group": "上下车"},
+  {"id": "low", "name": "", "text": "电量不多了，请记得充电。", "group": ""},
   {"id": "demo", "name": "", "text": "这是车外喇叭的声音，您听得清楚吗？", "group": ""}
 ]

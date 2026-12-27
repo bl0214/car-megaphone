@@ -17,7 +17,7 @@ logic() {
 ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T/shots}"
-  for g in join,hold open,sound file,setup size; do
+  for g in join,hold open,sound file,setup more size; do
     twice "手机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
   done
 }

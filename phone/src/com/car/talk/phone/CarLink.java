@@ -8,8 +8,8 @@ import android.net.NetworkCapabilities;
 import android.net.NetworkRequest;
 import android.os.Build;
 import android.provider.Settings;
-import android.util.Log;
 
+import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
 import com.car.talk.link.Wire;
 
@@ -41,6 +41,8 @@ final class CarLink {
         void talkOver(int n, String why);
         /** 车机上点了停止 */
         void stopAll();
+        /** 车机上点了「发到手机」，要这边来取日志 */
+        void logs();
     }
     interface Reply { void on(JSONObject data); }
 
@@ -52,7 +54,9 @@ final class CarLink {
     private final Ear ear;
     private final String myId;
 
-    volatile String phase = OFF, why = "", code = "", carName = "", version = "";
+    volatile String phase = OFF, why = "", code = "", carName = "";
+    /** 车机端是哪一版。没连着时是上次连着时的 */
+    volatile String version;
     /** 正在连、连着的那台 */
     volatile Finder.Car car;
     volatile List<Finder.Car> found = new ArrayList<Finder.Car>();
@@ -76,6 +80,7 @@ final class CarLink {
         String id = sp.getString("my_id", "");
         if (id.length() == 0) sp.edit().putString("my_id", id = Pair.hex(Pair.random(8))).apply();
         myId = id;
+        version = sp.getString("car_version", "");
         watchWifi();
     }
 
@@ -127,6 +132,7 @@ final class CarLink {
     private synchronized boolean live(int my) { return want && my == gen; }
 
     private void phase(String p, String reason) {
+        if (!p.equals(phase)) Log.i(TAG, "连接：" + phase + " → " + p + (reason == null || reason.length() == 0 ? "" : "，" + reason));
         phase = p;
         if (reason != null) why = reason;
         ear.changed();
@@ -381,6 +387,8 @@ final class CarLink {
                     if (r != null) r.on(o.optJSONObject("data"));
                 } else if ("hi".equals(t)) {
                     version = o.optString("version");
+                    sp.edit().putString("car_version", version).apply();
+                    Log.i(TAG, "连上了 " + carName + "，车机端 " + version);
                     phase(ON, "");
                 } else if ("sig".equals(t)) {
                     long now = System.currentTimeMillis();
@@ -396,6 +404,8 @@ final class CarLink {
                     if (!o.optBoolean("on")) ear.talkOver(o.optInt("n"), o.optString("why"));
                 } else if ("stop".equals(t)) {
                     ear.stopAll();
+                } else if ("logs".equals(t)) {
+                    ear.logs();
                 } else if ("note".equals(t)) {
                     ear.toast(o.optString("text"));
                 } else if ("bye".equals(t)) {

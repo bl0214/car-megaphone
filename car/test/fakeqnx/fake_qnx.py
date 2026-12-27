@@ -62,6 +62,10 @@ hang() { echo "$*" >> "$FAKE_SHARE/.stalls"; sleep 25; }
 slog2info() {
   echo "slog2info $*" >> "$FAKE_SHARE/slog_calls.txt"; : >> "$FAKE_SHARE/slog.txt"
   case "$*" in
+    *-W*) ;;
+    *) cat "$FAKE_SHARE/slog.txt"; return;;          # 不带 -W 的把现有的放完就退出
+  esac
+  case "$*" in
     *"-b "*) s="$*"; s=${s##*-b }; tail -n 0 -s 0.1 -f --pid=$$ "$FAKE_SHARE/slog.txt" | grep --line-buffered -E " (${s//,/|})[.][0-9]+ ";;
     *) tail -n 0 -s 0.1 -f --pid=$$ "$FAKE_SHARE/slog.txt";;
   esac

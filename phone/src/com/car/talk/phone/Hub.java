@@ -3,11 +3,13 @@ package com.car.talk.phone;
 import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.widget.Toast;
 
+import com.car.talk.link.Log;
+import com.car.talk.link.Update;
+
 /** 整个手机端的中枢，进程里只有一个。界面关了它还在：话筒一直开着时靠它和 {@link MicService} 撑着 */
-final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
+final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Update.Ear {
     private static Hub I;
     static synchronized Hub get(Context c) {
         if (I == null) I = new Hub(c.getApplicationContext());
@@ -19,6 +21,8 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     final Talker talker;
     final Files files;
     final Voice voice;
+    /** 手机端自己的更新；替车机下的更新，下好再传过去 */
+    final Update mine, cars;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile MainActivity ui;
 
@@ -28,6 +32,9 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
         talker = new Talker(c, link, this);
         files = new Files(c, link, this);
         voice = new Voice(c);
+        mine = new Update(c, "phone", this);
+        cars = new Update(c, "car", this);
+        mine.clean();
     }
 
     // ---------------------------------------------------------------- 界面来了、走了
@@ -36,6 +43,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
         ui = a;
         main.removeCallbacks(rest);
         link.open();
+        mine.check(true);
     }
 
     /** 离开界面一会儿、又没有话筒开着、没有文件在传、不是在等车机点允许，就断开，不占着车机 */
@@ -91,6 +99,12 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear {
     }
 
     @Override public void talkOver(int n, String why) { talker.over(n, why); }
+
+    @Override public void logs() {
+        files.logs();
+        MainActivity a = ui;
+        if (a != null) a.js("window.__logs&&__logs()"); else toast("正在取车机的日志，好了在手机的「下载」里");
+    }
 
     @Override public void stopAll() {
         if (talker.on()) toast("车机上点了停止");

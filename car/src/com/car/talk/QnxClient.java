@@ -1,8 +1,8 @@
 package com.car.talk;
 
-import android.util.Log;
 
 import com.car.talk.link.Guard;
+import com.car.talk.link.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -68,7 +68,8 @@ public class QnxClient {
                 return;
             } catch (IOException e) {
                 last = e;
-                Log.w(TAG, "连接第 " + attempt + " 次失败: " + e.getMessage());
+                /* 系统写的原因里有每次都变的本机端口，去掉它，运行记录里一样的才能合并 */
+                Log.w(TAG, "连接第 " + attempt + " 次失败: " + String.valueOf(e.getMessage()).replaceFirst(" from /\\S+ \\(port \\d+\\)", ""));
                 if (tail().contains("in use")) { close(); throw new Full(); }
                 if (!reached()) tries = 2;      // 地址根本不通，多试没用
                 if (attempt < tries) {

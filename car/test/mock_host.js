@@ -27,6 +27,8 @@
   var KEYS = [['lock', '锁车', '锁车时响一次', true, 'chime:b18.pcm', '蜡笔小新·车门锁了', null, 'guess', '读不到车门锁，暂时按“停车断电后中控熄屏”判断'],
     ['unlock', '解锁', '解锁时响一次', true, 'default', '默认提示音', null, 'guess', '读不到车门锁，暂时按“停车断电后中控熄屏”判断'],
     ['reverse', '倒车', '挂进 R 挡就响，退出立刻停', true, 'default', '默认提示音', true, 'ok', '能读到挡位，现在是 P 挡'],
+    ['belt', '安全带', '挂上 D 或 R 挡，主驾还没系安全带时响', true, 'default', '默认提示音', false, 'guess', '读不到安全带，先改成每次开车头一回挂挡时提醒一次'],
+    ['low', '低电量', '电量掉到下面这个数时响，一趟只响一次', true, 'default', '默认提示音', null, 'ask', '车机还没允许读电量'],
     ['drive', '起步', '从 P 挡挂到 D 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡'],
     ['park', '停车', '挂回 P 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡'],
     ['left', '左转', '打左转灯时响', false, 'say:left', '左转', false, 'ok', '能读到转向灯'],
@@ -35,9 +37,12 @@
     ['off', '熄火', '车辆断电时响一次', false, 'default', '默认提示音', null, 'ok', '能读到电源状态'],
     ['hazard', '双闪', '打开双闪时响', false, 'default', '默认提示音', true, 'ok', '能读到双闪'],
     ['door', '开门', '打开车门时响一次', false, 'say:step', '下车当心', null, 'ok', '能读到车门']];
-  var scene = {level: 7, last_key: 'lock', last_note: '响过了', last_at: now() - 42 * 60000, learned: false,
-    learn: {state: 'idle', ms: 0, count: 0, file: '', items: []},
-    list: KEYS.map(function (k) { return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8]}; })};
+  var scene = {level: 7, last_key: 'lock', last_note: '响过了', last_at: now() - 42 * 60000, learned: {lock: false, belt: false},
+    learn: {state: 'idle', topic: 'lock', ms: 0, count: 0, file: '', items: []},
+    list: KEYS.map(function (k) { return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8],
+      out: k[0] === 'belt' || k[0] === 'low' ? false : null, at: k[0] === 'low' ? 20 : null}; })};
+  /* 在线更新：查一次就发现新版，两秒下完 */
+  var NOTES = '- 安全带、低电量提醒\n- 日志一键发到手机\n- 以后能在这里直接更新', up = {now: '1.5.0', ver: '', notes: '', at: now() - 5 * 3600000, state: '', why: '', size: 0, done: 0};
   var chimes = ['完成锁车音', '呱', '狗叫', '哈啰单车锁车', '倒车请注意', '智能语音电动车', '小飞棍来喽', '我要验牌', '你干嘛', '曼波', '雷军 Are-U-OK', '风驰天下大运摩托', '长城炮', '友商是xx', '支付宝到账500万', '斗地主赢了', '反转进行曲', 'GTA', '蜡笔小新·车门锁了']
     .map(function (n, i) { return {name: n, file: 'b' + ('0' + (i || 19)).slice(-2) + '.pcm', dur: 2.1, truncated: false}; });
 
@@ -70,7 +75,7 @@
       shout_mode: d.mode, fx: d.fx,
       rec: {state: r.state, ms: r.state === 'rec' ? now() - r.at : 0, max: 60000, dur: r.dur, take: r.take, error: r.error, preview: !!r.preview, preview_ms: r.preview ? now() - r.preview : 0, outline: r.outline},
       now: j && {kind: j.kind, id: j.id, label: j.label, sounding: now() > j.at, loop: j.loop, round: j.round, dur: j.dur, ms: Math.max(0, now() - j.at), outline: j.kind === 'take' ? envelope(120, 3) : undefined},
-      cabin: d.cabin, song: d.music.playing, vol: d.vol, sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox, link: d.link, theme: d.theme,
+      cabin: d.cabin, inside: d.inside || '', news: up.ver, song: d.music.playing, vol: d.vol, sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox, link: d.link, theme: d.theme,
       quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
       phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask},
       dark: d.theme !== 'light'};
@@ -116,7 +121,7 @@
       if (b.op === 'kick') p.peer = '';
       if (b.op === 'forget') p.list = p.list.filter(function (x) { return x.id !== b.id; });
     },
-    diag: function () { return {text: '车外喊话 1.4.0\n车机 Android 9，2880×1080\n车外系统 193.18.1.200:23 已接通\nQNX qnx 7.0.0 aarch64le', file: '/sdcard/CarTalk/诊断_1226_211500.txt'}; },
+    diag: function () { return {text: '车外喊话 1.5.0\n车机 Android 9，2880×1080\n车外系统 193.18.1.200:23 已接通\nQNX qnx 7.0.0 aarch64le', file: '/sdcard/CarTalk/诊断_1226_211500.txt'}; },
     reset: function () { d.set.loud = 2; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
     hd: function (b) { if (b.set) d.set.hd = b.way; else sound('clip', 'hd' + b.way, b.way ? '高清音质' : '普通音质', 2600); },
     files: function (b) { if (b.pic) return {pics: [{path: '/sdcard/Download/猫.jpg', name: '猫.jpg', dir: 'Download'}]}; return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}]}; },
@@ -141,29 +146,45 @@
         if (x.key !== b.key) return;
         if ('on' in b) x.on = b.on;
         if ('loop' in b) x.loop = b.loop;
+        if ('out' in b) x.out = b.out;
+        if ('at' in b) x.at = b.at;
         if ('sound' in b) { x.sound = b.sound; x.sound_name = b.sound === 'default' ? '默认提示音' : find(b.sound).name; }
       });
       return api.scene();
     },
-    'scene/test': function (b) { sound('scene', b.key, scene.list.filter(function (x) { return x.key === b.key; })[0].name, 2000); },
+    'scene/test': function (b) {
+      var x = scene.list.filter(function (s) { return s.key === b.key; })[0];
+      if (x.out !== false) return sound('scene', b.key, x.name, 2000);
+      d.inside = x.name;
+      setTimeout(function () { d.inside = ''; }, 2000);
+    },
+    update: function (b) {
+      if (b.op === 'check') { up.state = 'check'; setTimeout(function () { up.state = q.get('net') === '0' ? 'bad' : ''; up.why = q.get('net') === '0' ? '连不上 GitHub，换个网络再试' : ''; if (!up.why) { up.ver = '1.6.0'; up.notes = NOTES; up.size = 7987654; up.at = now(); } }, 700); }
+      if (b.op === 'get') { up.state = 'get'; up.done = 0; up.t = setInterval(function () { up.done = Math.min(up.size, up.done + up.size / 20); if (up.done === up.size) { clearInterval(up.t); up.state = 'ready'; } }, 100); }
+      if (b.op === 'cancel') { clearInterval(up.t); up.state = ''; }
+      if (b.op === 'install') d.installed = true;
+      if (b.op === 'keep') return {file: '/storage/emulated/0/Download/车外喊话_CarTalk-car-1.6.0.apk'};
+      return {up: up};
+    },
+    logs: function () { d.logs = (d.logs || 0) + 1; },
     'scene/learn': function (b) {
       var L = scene.learn;
-      if (b.op === 'start') { L.state = 'run'; L.at = now(); L.count = 14; }
+      if (b.op === 'start') { L.state = 'run'; L.topic = b.topic; L.at = now(); L.count = 14; }
       else if (b.op === 'finish') { L.state = 'done'; L.file = '/sdcard/CarTalk/signal_log_1226_181500.txt'; L.items = [{label: '车辆信号 21400a1b:0', detail: '锁车时变成 1，11 秒后解锁时变成 0'}, {label: '中控屏亮灭', detail: '锁车时变成 off，9 秒后解锁时变成 on'}]; }
-      else { L.state = 'idle'; if (b.op === 'use') scene.learned = true; }
+      else { L.state = 'idle'; if (b.op === 'use') scene.learned[L.topic] = true; if (b.op === 'clear') scene.learned[b.topic] = false; }
       L.ms = L.state === 'run' ? now() - L.at : 0;
       return api.scene();
     },
     settings: function (b) { Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else if (k === 'quick') d.quick = b.quick; else if (k === 'phone') d.phone.on = b.phone; else d.set[k] = b[k]; }); },
     setup: function () {
       var s = d.set;
-      return {version: '1.4.0', ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
+      return {version: '1.5.0', up: up, ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
         loud: s.loud, hd: {way: s.hd, can: true}, ext_play: s.ext_play, phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, list: d.phone.list}, autostart: s.autostart, nr: s.nr, vb: s.vb,
         vrkey: s.vrkey, vrkey_link: 'direct', iccoa: true,
         channel: {host: '193.18.1.200', port: 23, user: 'root', has_pass: false, device: '0:4', hw_vol: 100, frag: 768, share_dir: '/usr/nfs_share/common/', car: '坦克 400', wave_args: '', hint: '', is_default: true},
         upload: api.upload({on: d.up.on}), car: {gear: 'P', kmh: 0}};
     },
-    permission: function () { d.store = true; }, 'overlay/grant': function () { }, 'iccoa/open': function () { },
+    permission: function () { d.store = true; scene.list.forEach(function (x) { if (x.sig === 'ask') { x.sig = 'ok'; x.sig_text = '能读到电量，现在 63%'; } }); }, 'overlay/grant': function () { }, 'iccoa/open': function () { },
     'channel/probe': function () { return {results: [{host: '193.18.1.200', port: 23, state: 'root', hint: ''}]}; },
     'channel/set': function () { }, 'channel/reset': function () { },
     'channel/test': function () { sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
@@ -182,7 +203,7 @@
     live: function (since) {
       var from = Math.max(Math.max(0, d.seq - 200), Math.min(d.seq, since)), j = d.now;
       var bits = (d.talk.on ? 1 : 0) | (d.talk.on && now() - d.talk.at > 900 ? 2 : 0) | {idle: 0, rec: 1, ready: 2}[d.rec.state] << 2
-        | (j ? now() > j.at ? 32 : 16 : 0) | (d.music.playing ? 64 : 0) | (d.cabin ? 128 : 0) | (d.rec.preview ? 256 : 0);
+        | (j ? now() > j.at ? 32 : 16 : 0) | (d.music.playing ? 64 : 0) | (d.cabin ? 128 : 0) | (d.rec.preview ? 256 : 0) | (d.inside ? 512 : 0);
       return d.seq + '|' + d.wave.slice(d.wave.length - (d.seq - from)).join(',') + '|' + bits + '.' + (j ? j.at : 0) + '.' + d.notice.seq;
     }
   };

@@ -7,7 +7,8 @@ import android.media.AudioTrack;
 import android.os.Bundle;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;

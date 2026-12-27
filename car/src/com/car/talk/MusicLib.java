@@ -5,7 +5,8 @@ import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
 import android.os.Environment;
 import android.provider.MediaStore;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;

@@ -744,7 +744,7 @@ public class StreamDsp {
         /* 每片一行（原来每 4 片一行）：真人会话只有十几片，实车要能直接看出
            g 有没有学起来、sup 有没有从 0dB 升上去，不必等凑够 4 片。 */
         {
-            android.util.Log.w("CarTalkDsp", ecState()
+            com.car.talk.link.Log.w("CarTalkDsp", ecState()
                     + String.format(java.util.Locale.US, " sup=%.1fdB gate=%.2f pe=%d",
                             ecSuppress, gateGain, (int) peakEnv));
         }

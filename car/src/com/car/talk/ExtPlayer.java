@@ -1,6 +1,6 @@
 package com.car.talk;
 
-import android.util.Log;
+import com.car.talk.link.Log;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -314,19 +314,21 @@ final class ExtPlayer {
     }
 
     /** 发一条短命令；连接断了就重连一次再发 */
-    private String command(String cmd) throws IOException {
+    private String command(String cmd) throws IOException { return command(cmd, 3000); }
+
+    private String command(String cmd, int ms) throws IOException {
         synchronized (linkLock) {
-            try { return link().run(cmd, 3000); }
+            try { return link().run(cmd, ms); }
             catch (IOException e) {
                 Log.w(TAG, "命令失败，重连后重发: " + e.getMessage());
                 dropLink();
-                return link().run(cmd, 3000);
+                return link().run(cmd, ms);
             }
         }
     }
 
     /** 诊断用：发一条只读的命令，返回它输出的内容 */
-    String ask(String cmd) throws IOException { return command(cmd); }
+    String ask(String cmd, int ms) throws IOException { return command(cmd, ms); }
 
     /** 车外连接的状况，界面据此提示：空 = 还没试过，ok = 通，其余是连不上的原因 */
     static volatile String linkState = "";

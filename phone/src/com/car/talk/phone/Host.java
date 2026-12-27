@@ -5,13 +5,18 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.webkit.JavascriptInterface;
 
+import com.car.talk.link.Log;
+import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -33,6 +38,9 @@ final class Host {
         sp = a.getSharedPreferences("phone", Context.MODE_PRIVATE);
     }
 
+    /** 定时来拉的不记，别的都记一笔，排查时好对时间。打的字不记 */
+    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "car/state", "car/setup", "car/scene", "car/music", "car/say");
+
     @JavascriptInterface public String call(String s) {
         try {
             JSONObject r = new JSONObject(s);
@@ -40,6 +48,7 @@ final class Host {
             final String path = r.optString("path");
             JSONObject b0 = r.optJSONObject("body");
             final JSONObject b = b0 == null ? new JSONObject() : b0;
+            if (!POLL.contains(path)) Log.i("点了", path + (path.equals("me/tts") ? "" : " " + b));
             if (path.startsWith("car/")) {
                 hub.link.call(path.substring(4), b, new CarLink.Reply() { @Override public void on(JSONObject d) { back(id, d); } });
                 return "{\"sync\":false}";
@@ -122,6 +131,13 @@ final class Host {
                 if ("drop".equals(op)) { hub.talker.phraseStop(); hub.voice.hush(); return ok(); }
                 return null;
             }
+            case "me/up": return up(b.optString("op"), "car".equals(b.optString("who")) ? hub.cars : hub.mine);
+            case "me/logs": {
+                ui.canSave();                // 老手机要问一次。不允许也照样导，只是存不进「下载」
+                hub.files.logs();
+                return ok();
+            }
+            case "me/share": return done(ui.view(hub.files.share()));
             case "me/buzz": ui.buzz(); return ok();
             case "me/bar": ui.bar(b.optString("top"), b.optString("bottom"), b.optBoolean("dark")); return ok();
             default: return null;
@@ -143,6 +159,21 @@ final class Host {
         }
     }
 
+    /** 软件更新：check 查一次 / get 下载 / cancel 不下了 / install 装手机端 / push 把车机端传给车机 */
+    private JSONObject up(String op, Update u) throws JSONException {
+        if ("check".equals(op)) hub.mine.check(false);
+        else if ("get".equals(op)) u.get();
+        else if ("cancel".equals(op)) u.cancel();
+        else if ("install".equals(op)) ui.install(false);
+        else if ("push".equals(op)) {
+            File f = hub.cars.ready();
+            if (f == null) return CarLink.err("安装包不在了，重新下载一次");
+            if (!hub.link.on()) return CarLink.err("先连上车机，再传");
+            hub.files.push(f);
+        }
+        return ok();
+    }
+
     private static String name(JSONObject b, String def) {
         String n = b.optString("name").trim();
         return n.length() == 0 ? def : n;
@@ -159,7 +190,8 @@ final class Host {
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
                 .put("mode", sp.getString("mode", "hold")).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
-                .put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", ui.version())
+                .put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", Update.version(ui))
+                .put("up", new JSONObject().put("phone", hub.mine.json(Update.version(ui))).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }
 }

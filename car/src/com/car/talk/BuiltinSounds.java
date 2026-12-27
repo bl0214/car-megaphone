@@ -45,6 +45,8 @@ public final class BuiltinSounds {
         if ("charge".equals(sceneKey)) return chargePlugChime();
         if ("drive".equals(sceneKey) || "start".equals(sceneKey)) return driveReadyChime();
         if ("park".equals(sceneKey) || "off".equals(sceneKey)) return parkChime();
+        if ("belt".equals(sceneKey)) return bells(0.95, new double[]{880, 880}, new double[]{0.02, 0.42});
+        if ("low".equals(sceneKey)) return bells(1.0, new double[]{783.99, 659.25, 523.25}, new double[]{0.02, 0.22, 0.42});
         return dingDong();
     }
 
@@ -198,13 +200,15 @@ public final class BuiltinSounds {
     }
 
     /** 停车音：两个往下走的柔和音（0.9s） */
-    private static byte[] parkChime() {
-        int n = (int) (RATE * 0.9);
+    private static byte[] parkChime() { return bells(0.9, new double[]{783.99, 587.33}, new double[]{0.02, 0.22}); }
+
+    /** 几下柔和的钟声：各是什么音高、第几秒敲 */
+    private static byte[] bells(double secs, double[] f, double[] st) {
+        int n = (int) (RATE * secs);
         byte[] out = new byte[n * 2];
         for (int i = 0; i < n; i++) {
             double t = i / (double) RATE, v = 0;
-            double[] f = {783.99, 587.33}, st = {0.02, 0.22};
-            for (int k = 0; k < 2; k++) {
+            for (int k = 0; k < f.length; k++) {
                 double u = t - st[k];
                 if (u < 0) continue;
                 double e = Math.min(1.0, u / 0.012) * Math.exp(-u * 5.0);

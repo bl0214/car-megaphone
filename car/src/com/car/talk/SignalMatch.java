@@ -10,18 +10,22 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 从一段记录里认出「锁车」信号。
+ * 从一段记录里认出「锁车」或「安全带」信号。
  *
- * 做法：让人锁车、等十秒、再解锁。真正的锁车信号会在这两个时刻各变一次，
+ * 做法：让人锁车、等十秒、再解锁（安全带是系上、等十秒、再解开）。真正的信号会在这两个时刻各变一次，
  * 变过去又变回来；其它信号要么不变，要么一直在变，要么只变一次。
  * 纯计算，可以单独测试。
  */
 final class SignalMatch {
+    /** 找哪一种信号 */
+    static final String LOCK = "lock", BELT = "belt";
+
     static final class Ev {
         final long t; final String key, val;
         Ev(long t, String key, String val) { this.t = t; this.key = key; this.val = val; }
     }
 
+    /** lock、unlock 是前后两个动作时的值；找安全带时就是系上、解开 */
     static final class Hit {
         String key, lock, unlock;
         long lockAt, gapMs;
@@ -33,7 +37,7 @@ final class SignalMatch {
 
     private SignalMatch() { }
 
-    static List<Hit> rank(List<Ev> evs) {
+    static List<Hit> rank(List<Ev> evs, String topic) {
         Map<String, List<Ev>> by = new HashMap<String, List<Ev>>();
         Map<String, List<Ev>> logs = new HashMap<String, List<Ev>>();
         for (Ev e : evs) {
@@ -43,7 +47,7 @@ final class SignalMatch {
             String[] n = e.val.split(",");
             for (int i = 0; i < n.length && i < 8; i++) put(by, new Ev(Math.max(1, e.t), e.key + "@" + i, n[i]), true);
         }
-        List<Hit> out = pairs(logs);
+        List<Hit> out = pairs(logs, topic);
         for (Map.Entry<String, List<Ev>> en : by.entrySet()) {
             Hit best = null;
             List<Ev> l = en.getValue();
@@ -59,7 +63,7 @@ final class SignalMatch {
                     if (gap < 3000 || gap > 90000 || a.val.equals(b.val)) continue;
                     boolean back = i > 0 && l.get(i - 1).val.equals(b.val);
                     double s = 60 - 7.0 * Math.max(0, moves - 2) - Math.abs(gap - 10000) / 1500.0
-                            + (back ? 25 : 0) + hint(en.getKey()) - (counts(a.val, b.val) ? 60 : 0);
+                            + (back ? 25 : 0) + hint(en.getKey(), topic) - (counts(a.val, b.val) ? 60 : 0);
                     if (best == null || s > best.score) {
                         best = new Hit();
                         best.key = en.getKey();
@@ -97,8 +101,8 @@ final class SignalMatch {
         catch (NumberFormatException e) { return false; }
     }
 
-    /** 锁车和解锁各打一句不同的日志（「locked」/「unlocked」）：两句配成一对 */
-    private static List<Hit> pairs(Map<String, List<Ev>> logs) {
+    /** 前后两个动作各打一句不同的日志（「locked」/「unlocked」）：两句配成一对，值记作「锁车」「解锁」 */
+    private static List<Hit> pairs(Map<String, List<Ev>> logs, String topic) {
         List<Ev> once = new ArrayList<Ev>();
         for (List<Ev> l : logs.values()) {
             Ev a = l.get(0), z = l.get(l.size() - 1);
@@ -109,7 +113,8 @@ final class SignalMatch {
             long gap = b.t - a.t;
             if (gap < 3000 || gap > 90000) continue;
             String x = a.key.toLowerCase(), y = b.key.toLowerCase();
-            boolean twin = !x.contains("unlock") && x.contains("lock") && y.contains("unlock");
+            boolean twin = false;
+            for (String w : BELT.equals(topic) ? new String[]{"buckle", "fasten"} : new String[]{"lock"}) twin |= !x.contains("un" + w) && x.contains(w) && y.contains("un" + w);
             Hit h = new Hit();
             h.key = a.key + "||" + b.key.substring(4);
             h.lock = "锁车";
@@ -117,7 +122,7 @@ final class SignalMatch {
             h.lockAt = a.t;
             h.gapMs = gap;
             h.changes = 2;
-            h.score = 25 - Math.abs(gap - 10000) / 1500.0 + (twin ? 60 : 0) + hint(a.key) / 2;
+            h.score = 25 - Math.abs(gap - 10000) / 1500.0 + (twin ? 60 : 0) + hint(a.key, topic) / 2;
             if (h.score > 20) out.add(h);
         }
         Collections.sort(out, BEST);
@@ -144,26 +149,29 @@ final class SignalMatch {
     };
 
     /** clock、block 里也有 lock，不算 */
-    private static final Pattern LOCK = Pattern.compile("(?<![cb])lock");
+    private static final Pattern LOCKS = Pattern.compile("(?<![cb])lock");
 
-    private static double hint(String key) {
+    private static double hint(String key, String topic) {
         String k = key.toLowerCase();
-        if (k.startsWith("prop:16200b02")) return 60;                       // 标准车门锁属性
+        boolean belt = BELT.equals(topic);
+        if (k.startsWith(belt ? "prop:15200b82" : "prop:16200b02")) return 60;      // 标准的安全带、车门锁属性
         double s = k.startsWith("prop:") ? 15 : k.startsWith("set:") ? 8 : 0;
-        if (LOCK.matcher(k).find()) s += 30;
-        else if (k.contains("door")) s += 12;
-        return s;
+        if (belt) return s + (k.contains("belt") || k.contains("buckle") ? 30 : k.contains("seat") || k.contains("sbr") ? 12 : 0);
+        return s + (LOCKS.matcher(k).find() ? 30 : k.contains("door") ? 12 : 0);
     }
 
-    private static final Pattern ABOUT = Pattern.compile(
-            "(?<![cb])lock|door|shut|chime|avas|welcome|remote|key|sleep|wake|peps|fob|bcm|theft|alarm|(?<![a-z])rke",
-            Pattern.CASE_INSENSITIVE);
+    private static final String LOCK_WORDS = "(?<![cb])lock|door|shut|chime|avas|welcome|remote|key|sleep|wake|peps|fob|bcm|theft|alarm|(?<![a-z])rke";
+    private static final String BELT_WORDS = "belt|buckle|fasten|seat|sbr|srs|airbag|restraint|telltale|tell_tale|chime|bcm";
+    private static final Pattern ABOUT_LOCK = Pattern.compile(LOCK_WORDS, Pattern.CASE_INSENSITIVE), ABOUT_BELT = Pattern.compile(BELT_WORDS, Pattern.CASE_INSENSITIVE),
+            ABOUT_ANY = Pattern.compile(LOCK_WORDS + "|" + BELT_WORDS, Pattern.CASE_INSENSITIVE);
     /** 时间 来源.进程号 缓冲区 内容（QNX slog2info 的格式；星号只表示这条最旧，不能算进内容） */
     private static final Pattern LOG = Pattern.compile("^\\s*\\S+\\s+\\d+\\s+[\\d:.]+\\s+(\\S+)\\.\\d+\\s+(\\S+?)\\*?\\s+(.*)$");
     private static final Pattern NUM = Pattern.compile("0x[0-9a-fA-F]+|\\d+");
 
-    /** 这行日志像不像和车门、锁车有关 */
-    static boolean about(String line) { return ABOUT.matcher(line).find(); }
+    /** 这行日志像不像和要找的有关。topic 空 = 两种都算 */
+    static boolean about(String line, String topic) {
+        return (LOCK.equals(topic) ? ABOUT_LOCK : BELT.equals(topic) ? ABOUT_BELT : ABOUT_ANY).matcher(line).find();
+    }
 
     /**
      * 日志行拆成「去掉数字的样子」和「其中的数字」，数字变了才算信号变了。
@@ -182,10 +190,10 @@ final class SignalMatch {
         return new String[]{k.length() > 120 ? k.substring(0, 120) : k, num.toString()};
     }
 
-    /** 这个日志信号来自哪个程序（可能两个，逗号隔开）；名字不规矩就返回空，表示全听 */
-    static String logSource(String key) {
+    /** 这些日志信号来自哪几个程序，逗号隔开；有一个名字不规矩就返回空，表示全听 */
+    static String logSource(String... keys) {
         StringBuilder sb = new StringBuilder();
-        for (String one : key.substring(4).split("\\|\\|")) {
+        for (String key : keys) if (key.startsWith("log:")) for (String one : key.substring(4).split("\\|\\|")) {
             String s = one.substring(0, Math.max(0, one.indexOf(' ')));
             if (!s.matches("[A-Za-z0-9_.-]{2,64}")) return "";
             if (("," + sb + ",").contains("," + s + ",")) continue;

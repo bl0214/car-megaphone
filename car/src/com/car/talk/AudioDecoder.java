@@ -4,7 +4,8 @@ import android.content.Context;
 import android.media.MediaCodec;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;

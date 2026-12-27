@@ -10,7 +10,8 @@ import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
 import android.provider.Settings;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import java.io.IOException;
 import java.util.HashMap;
@@ -38,17 +39,22 @@ final class SignalWatch {
     };
 
     private final Context app;
-    private final String only;
+    private final String[] only;
+    private final String topic;
     private final Sink sink;
     private volatile boolean on;
     private HandlerThread ht;
     private ContentObserver obs;
     private BroadcastReceiver rx;
 
-    /** @param only null = 全都盯（识别时用）；否则只盯这一个 */
-    SignalWatch(Context c, String only, Sink sink) {
+    /**
+     * @param only  null = 全都盯（识别时用）；否则只盯这几个
+     * @param topic 识别的是哪一种，车外的日志按它筛一遍
+     */
+    SignalWatch(Context c, String[] only, String topic, Sink sink) {
         this.app = c.getApplicationContext();
         this.only = only;
+        this.topic = topic;
         this.sink = sink;
     }
 
@@ -72,7 +78,11 @@ final class SignalWatch {
         ht = null;
     }
 
-    private boolean wants(String kind) { return only == null || only.startsWith(kind); }
+    private boolean wants(String kind) {
+        if (only == null) return true;
+        for (String k : only) if (k.startsWith(kind)) return true;
+        return false;
+    }
 
     private void pollProps() {
         Map<String, String> last = new HashMap<String, String>();
@@ -83,9 +93,10 @@ final class SignalWatch {
                 now.put("screen", VehicleMonitor.isScreenInteractive() ? "on" : "off");
             } else {
                 now = new HashMap<String, String>();
-                String v = only.startsWith("prop:") ? VehicleMonitor.read(only)
-                        : VehicleMonitor.isScreenInteractive() ? "on" : "off";
-                if (v != null) now.put(only, v);
+                for (String k : only) {
+                    String v = k.startsWith("prop:") ? VehicleMonitor.read(k) : !"screen".equals(k) ? null : VehicleMonitor.isScreenInteractive() ? "on" : "off";
+                    if (v != null) now.put(k, v);
+                }
             }
             for (Map.Entry<String, String> e : now.entrySet()) {
                 String old = last.put(e.getKey(), e.getValue());
@@ -115,14 +126,13 @@ final class SignalWatch {
             Uri[] all = {Settings.System.CONTENT_URI, Settings.Global.CONTENT_URI, Settings.Secure.CONTENT_URI};
             for (Uri u : all) app.getContentResolver().registerContentObserver(u, true, obs);
         } else {
-            app.getContentResolver().registerContentObserver(
-                    Uri.parse("content://settings/" + only.substring(4)), false, obs);
+            for (String k : only) if (k.startsWith("set:")) app.getContentResolver().registerContentObserver(Uri.parse("content://settings/" + k.substring(4)), false, obs);
         }
     }
 
     private void watchActions() {
         IntentFilter f = new IntentFilter();
-        for (String a : ACTIONS) if (only == null || only.equals("act:" + a)) f.addAction(a);
+        for (String a : ACTIONS) if (only == null || java.util.Arrays.asList(only).contains("act:" + a)) f.addAction(a);
         if (f.countActions() == 0) return;
         final int[] n = {0};
         rx = new BroadcastReceiver() {
@@ -154,11 +164,13 @@ final class SignalWatch {
                 q.connect();
                 q.tail(LOG_CMD + (from.length() > 0 ? " -b " + from : "") + " 2>/dev/null", new QnxClient.LineSink() {
                     @Override public void line(String s) {
-                        if (s.contains(LOG_CMD) || !SignalMatch.about(s)) return;
+                        if (s.contains(LOG_CMD) || !SignalMatch.about(s, topic)) return;
                         String[] kv = SignalMatch.splitLog(s);
                         if (only == null) { sink.on("log:" + kv[0], kv[1]); return; }
-                        String v = SignalMatch.logValue(only, kv);
-                        if (v != null) sink.on(only, v);
+                        for (String k : only) {
+                            String v = k.startsWith("log:") ? SignalMatch.logValue(k, kv) : null;
+                            if (v != null) sink.on(k, v);
+                        }
                     }
                 }, new QnxClient.Keep() {
                     @Override public boolean on() {
@@ -185,6 +197,7 @@ final class SignalWatch {
         if (key.startsWith("prop:16200b02")) return "车门锁";
         if (key.startsWith("prop:16400b0")) return "车门开合";
         if (key.startsWith("prop:11400409")) return "电源状态";
+        if (key.startsWith("prop:15200b82")) return "安全带";
         if (key.startsWith("prop:1140040")) return "档位";
         return "车辆信号 " + key.substring(5);
     }

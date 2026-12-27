@@ -1,12 +1,14 @@
 package com.car.talk;
 
+import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
+import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
 
 import java.util.*;
 
 /**
- * 纯计算部分的检查：人声对齐、转采样、场景判断、锁车信号识别、叠歌时的人声处理、WAV 读取、发到车外的命令。
+ * 纯计算部分的检查：人声对齐、转采样、场景判断、锁车和安全带信号识别、运行记录、叠歌时的人声处理、WAV 读取、发到车外的命令。
  * 用法: java -cp <classes> com.car.talk.PureCheck
  */
 public class PureCheck {
@@ -28,6 +30,7 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("wav")) wav();
         if (only.isEmpty() || only.equals("cmd")) cmd();
         if (only.isEmpty() || only.equals("link")) link();
+        if (only.isEmpty() || only.equals("log")) log();
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
     }
@@ -643,12 +646,19 @@ public class PureCheck {
     static SceneLogic.Snap snap(long t, String gear, double kmh, int ign, boolean screen) {
         SceneLogic.Snap s = new SceneLogic.Snap();
         s.now = t * 1000; s.gear = gear; s.kmh = (float) kmh; s.ignition = ign; s.screen = screen;
+        s.belted = true;
+        return s;
+    }
+    /** 同上，再给出主驾安全带（null = 读不到）和电量 */
+    static SceneLogic.Snap snap(long t, String gear, int ign, boolean screen, Boolean belted, int battery) {
+        SceneLogic.Snap s = snap(t, gear, 0, ign, screen);
+        s.belted = belted; s.battery = battery;
         return s;
     }
 
     static String play(SceneLogic l, SceneLogic.Snap... all) {
         StringBuilder b = new StringBuilder();
-        for (SceneLogic.Snap s : all) { String k = l.step(s); if (k != null) b.append(b.length() > 0 ? " " : "").append(k).append('@').append(s.now / 1000); }
+        for (SceneLogic.Snap s : all) for (String k : l.step(s)) b.append(b.length() > 0 ? " " : "").append(k).append('@').append(s.now / 1000);
         return b.toString();
     }
 
@@ -664,14 +674,14 @@ public class PureCheck {
         r = play(new SceneLogic(), snap(0, "D", 60, 4, true), snap(10, "D", 60, 4, false), snap(40, "D", 60, 4, true));
         check(r.isEmpty(), "行驶中关屏，不当成锁车" + r);
         r = play(new SceneLogic(), snap(0, "P", 0, 4, true), snap(10, "P", 0, 4, false), snap(14, "P", 0, 1, false));
-        check(r.equals("lock@14"), "先熄屏、几秒后才断电也认：" + r);
+        check(r.equals("lock@14 off@14"), "先熄屏、几秒后才断电也认，锁车排在熄火前面：" + r);
         r = play(new SceneLogic(), snap(0, "P", 0, -1, true), snap(10, "P", 0, -1, false), snap(12, "P", 0, -1, true));
         check(r.equals("lock@10"), "读不到电源状态时按熄屏算，两秒内又亮不报解锁：" + r);
 
         SceneLogic.Snap a = snap(0, "P", 0, 4, true), b = snap(10, "P", 0, 1, true), c = snap(12, "P", 0, 1, false), d = snap(60, "P", 0, 1, true);
         a.locked = false; b.locked = true; c.locked = true; d.locked = false;
         r = play(new SceneLogic(), a, b, c, d);
-        check(r.equals("lock@10 unlock@60"), "读得到车门锁时只看车门锁：" + r);
+        check(r.equals("lock@10 off@10 unlock@60"), "读得到车门锁时只看车门锁：" + r);
 
         SceneLogic l = new SceneLogic();
         l.explicitLock = true;
@@ -707,6 +717,77 @@ public class PureCheck {
         check(r.equals("start@0 neutral@200 hazard@210"), "刚开机就通着电算启动，空挡、双闪也认：" + r);
         r = play(new SceneLogic(), snap(0, "P", 0, 4, true), snap(9, "P", 0, 4, true));
         check(r.isEmpty(), "开着车时重开软件，不当成启动" + r);
+        belt();
+        low();
+    }
+
+    /** 每秒看一次，从 from 看到 to */
+    static SceneLogic.Snap[] hold(int from, int to, String gear, int ign, boolean screen, Boolean belted, int battery) {
+        SceneLogic.Snap[] a = new SceneLogic.Snap[to - from + 1];
+        for (int i = 0; i < a.length; i++) a[i] = snap(from + i, gear, ign, screen, belted, battery);
+        return a;
+    }
+    static String only(String key, String r) {
+        StringBuilder b = new StringBuilder();
+        for (String x : r.split(" ")) if (x.startsWith(key + "@")) b.append(b.length() > 0 ? " " : "").append(x);
+        return b.toString();
+    }
+
+    static void belt() {
+        Boolean no = false, yes = true, dunno = null;
+        SceneLogic l = new SceneLogic();
+        String r = play(l, hold(0, 9, "P", 4, true, no, -1)) + " " + play(l, hold(10, 30, "D", 4, true, no, -1));
+        boolean ring = l.holds("belt");
+        r += " " + play(l, hold(31, 60, "D", 4, true, yes, -1));
+        check(only("belt", r).equals("belt@14") && ring && !l.holds("belt"), "没系安全带就挂 D 挡：过 4 秒提醒，只提醒一次，系上就停：" + only("belt", r));
+        r = play(l, hold(61, 80, "D", 4, true, no, -1));
+        check(only("belt", r).equals("belt@65"), "路上解开了再提醒：" + only("belt", r));
+        r = play(l, hold(81, 90, "P", 4, true, no, -1)) + " " + play(l, hold(91, 100, "R", 4, true, no, -1));
+        check(only("belt", r).equals("belt@95"), "停下来又走，还没系，再提醒：" + only("belt", r));
+        l = new SceneLogic();
+        r = play(l, hold(0, 9, "P", 4, true, no, -1)) + " " + play(l, hold(10, 12, "D", 4, true, no, -1)) + " " + play(l, hold(13, 30, "D", 4, true, yes, -1));
+        check(only("belt", r).isEmpty(), "挂上挡马上就系，不出声" + only("belt", r));
+
+        l = new SceneLogic();
+        r = play(l, hold(0, 9, "P", 4, true, dunno, -1)) + " " + play(l, hold(10, 20, "R", 4, true, dunno, -1)) + " " + play(l, hold(21, 40, "D", 4, true, dunno, -1))
+                + " " + play(l, hold(41, 50, "P", 4, true, dunno, -1)) + " " + play(l, hold(51, 60, "D", 4, true, dunno, -1));
+        check(only("belt", r).equals("belt@11") && !l.holds("belt"), "读不到安全带：一趟只在头一回挂挡时提醒一次：" + only("belt", r));
+        r = play(l, hold(61, 70, "P", 4, true, dunno, -1)) + " " + play(l, hold(71, 80, "P", 1, true, dunno, -1)) + " " + play(l, hold(81, 90, "P", 4, true, dunno, -1)) + " " + play(l, hold(91, 99, "D", 4, true, dunno, -1));
+        check(only("belt", r).equals("belt@92"), "熄火再开，算新的一趟：" + only("belt", r));
+        l = new SceneLogic();
+        r = play(l, hold(0, 9, "P", -1, true, dunno, -1)) + " " + play(l, hold(10, 20, "D", -1, true, dunno, -1)) + " " + play(l, hold(21, 25, "P", -1, true, dunno, -1))
+                + " " + play(l, hold(26, 50, "P", -1, false, dunno, -1)) + " " + play(l, hold(51, 60, "P", -1, true, dunno, -1)) + " " + play(l, hold(61, 70, "D", -1, true, dunno, -1))
+                + " " + play(l, hold(71, 80, "P", -1, true, dunno, -1)) + " " + play(l, hold(81, 160, "P", -1, false, dunno, -1)) + " " + play(l, hold(161, 170, "P", -1, true, dunno, -1)) + " " + play(l, hold(171, 180, "D", -1, true, dunno, -1));
+        check(only("belt", r).equals("belt@11 belt@172"), "电源也读不到：停着时中控黑过一分钟才算新的一趟：" + only("belt", r));
+        r = play(new SceneLogic(), hold(0, 30, "D", 4, true, dunno, 12));
+        check(r.isEmpty(), "开着车时软件重启，不补提醒" + r);
+        SceneLogic.Snap[] boot = hold(10, 15, "D", 4, true, dunno, -1);
+        for (SceneLogic.Snap s : boot) s.fresh = true;
+        check(only("belt", play(new SceneLogic(), boot)).equals("belt@11"), "车机刚开机、一上来就已经挂了挡，照样提醒");
+    }
+
+    static void low() {
+        SceneLogic l = new SceneLogic();
+        StringBuilder b = new StringBuilder();
+        int[] at = {30, 25, 21, 20, 19, 12, 18, 23, 24, 20, 25, 22, 20, 15};
+        for (int i = 0; i < at.length; i++) b.append(play(l, snap(i * 10, i < 1 ? "P" : "D", 4, true, true, at[i]))).append(' ');
+        String r = b.toString();
+        check(only("low", r).equals("low@30 low@120"), "电量掉到 20% 提醒一次；在边上来回跳不重复，充上来 5% 再掉才重新提醒：" + only("low", r));
+        l = new SceneLogic();
+        r = play(l, hold(0, 9, "P", 4, true, true, 15)) + " " + play(l, hold(10, 90, "D", 4, true, true, 14)) + " " + play(l, hold(91, 95, "P", 1, true, true, 14)) + " " + play(l, hold(96, 99, "P", 4, true, true, 14));
+        check(only("low", r).equals("low@0 low@96"), "上车时就低：一上车提醒一次，下一趟再提醒：" + only("low", r));
+        l = new SceneLogic();
+        SceneLogic.Snap c = snap(0, "P", 4, true, true, 10);
+        c.charge = true;
+        r = play(l, c, snap(1, "P", 4, false, true, 10), snap(2, "P", 4, true, true, -1));
+        check(only("low", r).isEmpty(), "正在充电、中控黑着、读不到电量时不提醒" + r);
+        l = new SceneLogic();
+        l.low = 30;
+        check(only("low", play(l, snap(0, "P", 4, true, true, 31), snap(1, "P", 4, true, true, 30))).equals("low@1"), "提醒的门槛能改");
+        float[][] v = {{18550, 37100, 50}, {50, 0, 50}, {50, 37100, 50}, {18.55f, 37.1f, 50}, {50, 100, 50}, {37500, 37100, 100}, {0, 37100, -1}, {-1, 0, -1}, {18550, 0, -1}, {60000, 37100, -1}};
+        StringBuilder bad = new StringBuilder();
+        for (float[] x : v) if (SceneLogic.percent(x[0], x[1]) != (int) x[2]) bad.append(x[0]).append('/').append(x[1]).append(" → ").append(SceneLogic.percent(x[0], x[1])).append(' ');
+        check(bad.length() == 0, "电量读数：Wh、kWh、直接给百分数都认，对不上的当读不到 " + bad);
     }
 
     // ---------------------------------------------------------------- 锁车信号
@@ -724,7 +805,7 @@ public class PureCheck {
         e.add(new SignalMatch.Ev(13500, "screen", "0"));
         e.add(new SignalMatch.Ev(19400, "prop:21400abc:0", "0"));     // 解锁
         e.add(new SignalMatch.Ev(20100, "screen", "1"));
-        List<SignalMatch.Hit> h = SignalMatch.rank(e);
+        List<SignalMatch.Hit> h = SignalMatch.rank(e, SignalMatch.LOCK);
         check(!h.isEmpty() && h.get(0).key.equals("prop:21400abc:0") && h.get(0).lock.equals("1") && h.get(0).unlock.equals("0"),
                 "从一堆读数里认出锁车信号，锁 = " + (h.isEmpty() ? "?" : h.get(0).lock));
         boolean speed = false;
@@ -740,9 +821,9 @@ public class PureCheck {
         check("".equals(SignalMatch.logSource("log:$(reboot) x lock@0")) && "".equals(SignalMatch.logSource("log:a;b x lock@0")) && "".equals(SignalMatch.logSource("log:- x lock@0")), "来源名不规矩就不拼进命令");
         String[] odd = SignalMatch.splitLog("2026-12-26 10:11:12.345 door lock 1");
         check("- door lock #".equals(odd[0]) && "1".equals(odd[1]), "不认识的日志格式也能拆：" + odd[0] + " → " + odd[1]);
-        check(SignalMatch.about(lines[0]) && SignalMatch.about("x PEPS_UNLOCK") && SignalMatch.about("RKE cmd") && !SignalMatch.about("io-blk block 3 clock 5") && !SignalMatch.about("worker 3 ready"), "只留和车门、锁车有关的日志");
+        check(SignalMatch.about(lines[0], SignalMatch.LOCK) && SignalMatch.about("x PEPS_UNLOCK", SignalMatch.LOCK) && SignalMatch.about("RKE cmd", SignalMatch.LOCK) && !SignalMatch.about("io-blk block 3 clock 5", SignalMatch.LOCK) && !SignalMatch.about("worker 3 ready", SignalMatch.LOCK), "只留和车门、锁车有关的日志");
         System.out.println("     显示成：" + SignalMatch.logText("log:" + a[0] + "@1") + " | " + SignalMatch.logText("log:central x # all doors locked||central x # doors unlocked by remote"));
-        check(SignalMatch.rank(new ArrayList<SignalMatch.Ev>()).isEmpty(), "什么都没录到时不硬凑答案");
+        check(SignalMatch.rank(new ArrayList<SignalMatch.Ev>(), SignalMatch.LOCK).isEmpty(), "什么都没录到时不硬凑答案");
 
         /* 日志里带流水号：每行都不一样，要认出其中 0/1 的那个数，而不是流水号 */
         String[] log = {"3000|BCM heartbeat door ok seq 4", "8000|BCM door lock status 1 seq 17", "13000|BCM heartbeat door ok seq 5", "18600|BCM door lock status 0 seq 18", "23000|BCM heartbeat door ok seq 6"};
@@ -750,7 +831,7 @@ public class PureCheck {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 bcm.4104 slog 0 " + l.substring(l.indexOf('|') + 1));
             e.add(new SignalMatch.Ev(Long.parseLong(l.substring(0, l.indexOf('|'))), "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e);
+        h = SignalMatch.rank(e, SignalMatch.LOCK);
         String next = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 02 09:10:01.250 bcm.7 slog* 0 BCM door lock status 1 seq 9031"));
         check(!h.isEmpty() && h.get(0).lock.equals(next), "日志带流水号也能认，第二天再锁车还对得上（" + (h.isEmpty() ? "没认出" : h.get(0).key + " = " + h.get(0).lock) + "）");
         check(SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 02 09:10:01.250 bcm.7 slog* 0 BCM heartbeat door ok seq 7")) == null, "别的日志行不会误触发");
@@ -760,7 +841,7 @@ public class PureCheck {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 bcm.4104 slog 0 " + l.substring(l.indexOf('|') + 1));
             e.add(new SignalMatch.Ev(Long.parseLong(l.substring(0, l.indexOf('|'))), "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e);
+        h = SignalMatch.rank(e, SignalMatch.LOCK);
         String x = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:00.000 bcm.88 slog 0 central locking: all doors locked"));
         String y = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:09.000 bcm.88 slog 0 central locking: doors unlocked by remote"));
         check(!h.isEmpty() && h.get(0).lock.equals(x) && h.get(0).unlock.equals(y), "锁车、解锁各打一句不同的日志时，能配成一对");
@@ -770,8 +851,74 @@ public class PureCheck {
             String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 bcm.4104 slog 0 door state lock=" + (i >= 8 && i < 19 ? 1 : 0) + " cnt=" + (100 + i));
             e.add(new SignalMatch.Ev(i * 1000, "log:" + kv[0], kv[1]));
         }
-        h = SignalMatch.rank(e);
+        h = SignalMatch.rank(e, SignalMatch.LOCK);
         check(!h.isEmpty() && h.get(0).lock.equals("1") && h.get(0).seen == 29, "每秒重复的状态日志也能认，并且知道它是重复打印的（" + (h.isEmpty() ? 0 : h.get(0).seen) + " 次）");
+
+        System.out.println("== 安全带信号识别");
+        String belt = SignalMatch.BELT;
+        e.clear();
+        e.add(new SignalMatch.Ev(0, "prop:15200b82:1", "0"));
+        e.add(new SignalMatch.Ev(0, "prop:21400abc:0", "0"));
+        e.add(new SignalMatch.Ev(4000, "prop:15200b82:1", "1"));
+        e.add(new SignalMatch.Ev(4100, "prop:21400abc:0", "1"));       // 同时变的别的东西
+        e.add(new SignalMatch.Ev(14000, "prop:15200b82:1", "0"));
+        e.add(new SignalMatch.Ev(14100, "prop:21400abc:0", "0"));
+        h = SignalMatch.rank(e, belt);
+        check(!h.isEmpty() && h.get(0).key.equals("prop:15200b82:1") && h.get(0).lock.equals("1") && h.get(0).unlock.equals("0"), "有标准的安全带属性就用它，系上 = " + (h.isEmpty() ? "?" : h.get(0).lock));
+        e.clear();
+        for (int i = 1; i < 30; i++) for (String l : new String[]{"SRS telltale drv_belt=" + (i >= 8 && i < 19 ? 0 : 1) + " cnt=" + (100 + i), "BCM door lock status 0 seq " + i}) {
+            String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 cluster.4104 slog 0 " + l);
+            e.add(new SignalMatch.Ev(i * 1000, "log:" + kv[0], kv[1]));
+        }
+        h = SignalMatch.rank(e, belt);
+        check(!h.isEmpty() && h.get(0).key.contains("belt") && h.get(0).lock.equals("0") && h.get(0).unlock.equals("1"), "从仪表的日志里认出安全带灯，0 是系上也分得清（" + (h.isEmpty() ? "没认出" : h.get(0).key) + "）");
+        e.clear();
+        String[] pair = {"3000|cabin: driver buckled", "3100|chime: stop", "13000|cabin: driver unbuckled"};
+        for (String l : pair) {
+            String[] kv = SignalMatch.splitLog("Jan 01 00:00:01.100 body.4104 slog 0 " + l.substring(l.indexOf('|') + 1));
+            e.add(new SignalMatch.Ev(Long.parseLong(l.substring(0, l.indexOf('|'))), "log:" + kv[0], kv[1]));
+        }
+        h = SignalMatch.rank(e, belt);
+        x = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:00.000 body.88 slog 0 cabin: driver buckled"));
+        y = h.isEmpty() ? "" : SignalMatch.logValue(h.get(0).key, SignalMatch.splitLog("Jan 05 10:00:09.000 body.88 slog 0 cabin: driver unbuckled"));
+        check(!h.isEmpty() && h.get(0).lock.equals(x) && h.get(0).unlock.equals(y), "系上、解开各打一句不同的日志，也能配成一对");
+        check(SignalMatch.about("a SBR lamp on", belt) && SignalMatch.about("driver buckle 1", belt) && !SignalMatch.about("nav route 3", belt)
+                && !SignalMatch.about("a SBR lamp on", SignalMatch.LOCK) && SignalMatch.about("a SBR lamp on", "") && SignalMatch.about("PEPS_UNLOCK", ""), "找安全带时只留和安全带有关的日志，两样都在等时两种都留");
+        check("bcm,cluster".equals(SignalMatch.logSource("log:bcm x lock@0", "prop:15200b82:1", "log:cluster y belt@0")) && "".equals(SignalMatch.logSource("log:bcm x lock@0", "log:;rm y belt@0")), "锁车和安全带来自两个程序时两个都听");
+    }
+
+    // ---------------------------------------------------------------- 运行记录、版本号
+
+    static String copy() throws Exception {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        Log.copy(o);
+        return o.toString("UTF-8");
+    }
+
+    static void log() throws Exception {
+        System.out.println("== 运行记录、版本号");
+        java.io.File dir = java.nio.file.Files.createTempDirectory("ctlog").toFile();
+        Log.start(dir, 4000);
+        for (int i = 0; i < 40; i++) Log.i("t", "第一段 " + i);
+        for (int i = 0; i < 500; i++) Log.w("t", "一直重复的一句");
+        Log.e("t", "重复完了");
+        String s = copy();
+        check(s.contains("第一段 0\n") && s.contains("第一段 39\n") && s.contains("上一句又出现了 499 次") && s.contains("重复完了") && s.split("一直重复的一句").length == 2, "写进文件、取得出来，反复出现的只记次数");
+        for (int i = 0; i < 1500; i++) { Log.i("t", "第二段 " + i); if (i % 300 == 0) Log.flush(2000); }
+        s = copy();
+        java.io.File[] all = dir.listFiles();
+        long sum = 0;
+        for (java.io.File f : all) sum += f.length();
+        int first = s.indexOf("第二段 "), from = Integer.parseInt(s.substring(first + 4, s.indexOf('\n', first)));
+        boolean whole = !s.contains("第一段");
+        for (int i = from; i < 1500; i++) whole &= s.contains("第二段 " + i + "\n");
+        check(all.length == 4 && sum < 4 * 4200 && from > 0 && whole && s.trim().endsWith("第二段 1499"), "最多四个文件，写满了丢最旧的，留下的一行不缺、顺序不乱（" + all.length + " 个，共 " + sum + " 字节，从第 " + from + " 行起）");
+
+        String[][] v = {{"1.5.1", "1.5.0"}, {"1.10.0", "1.9.9"}, {"2.0", "1.99.99"}, {"1.5.0.1", "1.5.0"}, {"1.5.0", ""}}, w = {{"1.5.0", "1.5.0"}, {"1.5", "1.5.0"}, {"1.4.9", "1.5.0"}, {"", "1.0"}, {"1.9.9", "1.10.0"}};
+        boolean ok = true;
+        for (String[] x : v) ok &= Update.newer(x[0], x[1]);
+        for (String[] x : w) ok &= !Update.newer(x[0], x[1]);
+        check(ok, "版本号一段段按数字比，1.10.0 比 1.9.9 新");
     }
 
     // ---------------------------------------------------------------- 叠歌时的人声

@@ -1,5 +1,6 @@
 package com.car.talk;
 
+import android.content.Context;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -64,6 +65,14 @@ final class LocalSpeaker {
         } finally {
             s.stop();
         }
+    }
+
+    /** 车里的提醒：放的时候让正在放的音乐小声一点 */
+    static void remind(Context c, byte[] pcm, int rate, CancelCheck cancel) {
+        AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+        AudioManager.OnAudioFocusChangeListener l = new AudioManager.OnAudioFocusChangeListener() { @Override public void onAudioFocusChange(int f) { } };
+        am.requestAudioFocus(l, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+        try { playOnce(pcm, rate, cancel); } finally { am.abandonAudioFocus(l); }
     }
 
     void stop() {

@@ -2,7 +2,8 @@ package com.car.talk;
 
 import android.content.Context;
 import android.os.Environment;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -19,7 +20,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * 识别锁车信号：开始 → 锁车 → 等十秒 → 解锁 → 完成。
+ * 识别锁车信号：开始 → 锁车 → 等十秒 → 解锁 → 完成。安全带一样，换成系上、解开。
  * 期间记下所有能读到的变化，完成后挑出「锁车时变过去、解锁时变回来」的那一个。
  * 记录同时存成文本文件，认不出来时可以发给别人分析。
  */
@@ -34,20 +35,27 @@ final class SignalLearn implements SignalWatch.Sink {
     private final Map<String, Integer> each = new HashMap<String, Integer>();
     private List<SignalMatch.Hit> hits = new ArrayList<SignalMatch.Hit>();
     private SignalWatch watch;
-    private volatile String state = "idle";
+    private volatile String state = "idle", topic = SignalMatch.LOCK;
     private volatile long t0;
     private volatile String file = "";
 
     SignalLearn(Context c) { app = c; }
 
-    synchronized void start() {
-        if ("run".equals(state)) return;
+    /** 正在找、或者刚找完的是哪一种 */
+    String topic() { return topic; }
+
+    synchronized void start(String what) {
+        if ("run".equals(state)) {
+            if (topic.equals(what)) return;
+            cancel();
+        }
+        topic = what;
         synchronized (evs) { evs.clear(); each.clear(); }
         hits = new ArrayList<SignalMatch.Hit>();
         file = "";
         t0 = System.currentTimeMillis();
         state = "run";
-        watch = new SignalWatch(app, null, this);
+        watch = new SignalWatch(app, null, what, this);
         watch.start();
         VehicleMonitor.getShared(app).acquireShortWakeLock(LIMIT_MS);
         new Thread(new Runnable() {
@@ -76,7 +84,7 @@ final class SignalLearn implements SignalWatch.Sink {
         watch.stop();
         List<SignalMatch.Ev> copy;
         synchronized (evs) { copy = new ArrayList<SignalMatch.Ev>(evs); }
-        hits = SignalMatch.rank(copy);
+        hits = SignalMatch.rank(copy, topic);
         state = "done";
         save(copy);
     }
@@ -91,10 +99,10 @@ final class SignalLearn implements SignalWatch.Sink {
 
     private void save(final List<SignalMatch.Ev> all) {
         final StringBuilder sb = new StringBuilder("CarTalk ").append(AppVersion.NAME)
-                .append(" 信号记录 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(t0)))
+                .append(belt() ? " 安全带" : " 锁车").append("信号记录 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date(t0)))
                 .append("\n系统 ").append(android.os.Build.DISPLAY).append("\n\n候选：\n");
         for (SignalMatch.Hit h : hits) {
-            sb.append(String.format(Locale.US, "  %.0f 分  %s  锁=%s 解=%s  间隔 %.1fs 变化 %d 次%n",
+            sb.append(String.format(Locale.US, "  %.0f 分  %s  前=%s 后=%s  间隔 %.1fs 变化 %d 次%n",
                     h.score, h.key, h.lock, h.unlock, h.gapMs / 1000.0, h.changes));
         }
         sb.append("\n时间(秒)  信号 = 值\n");
@@ -113,18 +121,20 @@ final class SignalLearn implements SignalWatch.Sink {
         }
     }
 
+    private boolean belt() { return SignalMatch.BELT.equals(topic); }
+
     synchronized JSONObject json() {
         JSONObject o = new JSONObject();
         try {
-            o.put("state", state);
+            o.put("state", state).put("topic", topic);
             o.put("ms", "run".equals(state) ? System.currentTimeMillis() - t0 : 0);
             o.put("count", evs.size());
             o.put("file", file);
             JSONArray a = new JSONArray();
             for (SignalMatch.Hit h : hits) {
-                a.put(new JSONObject().put("label", SignalWatch.label(h.key))
-                        .put("detail", "锁车时变成 " + show(h.lock) + "，" + Math.round(h.gapMs / 1000.0)
-                                + " 秒后解锁时变成 " + show(h.unlock)));
+                String one = belt() ? "系上" : "锁车", two = belt() ? "解开" : "解锁";
+                a.put(new JSONObject().put("label", SignalWatch.label(h.key)).put("detail", h.key.contains("||") ? one + "和" + two + "时各出现一句"
+                        : one + "时变成 " + show(h.lock) + "，" + Math.round(h.gapMs / 1000.0) + " 秒后" + two + "时变成 " + show(h.unlock)));
             }
             o.put("items", a);
         } catch (Exception ignore) { }

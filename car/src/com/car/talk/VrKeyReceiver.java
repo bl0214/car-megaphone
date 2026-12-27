@@ -6,8 +6,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.Log;
 import android.widget.Toast;
+
+import com.car.talk.link.Log;
 
 /**
  * 方向盘语音键 → 长按 PTT 车外喊话。

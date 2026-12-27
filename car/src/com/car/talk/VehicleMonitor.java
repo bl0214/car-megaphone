@@ -11,7 +11,8 @@ import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
 import android.os.PowerManager;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
@@ -48,6 +49,11 @@ public final class VehicleMonitor {
     public static final int PROP_DOOR_LOCK = 0x16200B02;     // DOOR_LOCK (zoned bool: true=locked)
     public static final int PROP_DOOR_POS = 0x16400B00;      // DOOR_POS (zoned int: >0=open)
     public static final int PROP_DOOR_MOVE = 0x16400B01;     // DOOR_MOVE
+    public static final int PROP_BELT = 0x15200B82;          // SEAT_BELT_BUCKLED (按座位分的 bool)
+    public static final int PROP_BATTERY = 0x11600309;       // EV_BATTERY_LEVEL (float Wh)
+    public static final int PROP_CAPACITY = 0x11600106;      // INFO_EV_BATTERY_CAPACITY (float Wh)
+    /** 读电量要用户点头的权限。车机系统里没有这一项时不用问 */
+    static final String ENERGY = "android.car.permission.CAR_ENERGY";
 
     private static final int[] DEFAULT_DOOR_AREAS = {0x1, 0x4, 0x10, 0x40, 0x20000000, 0};
 
@@ -67,6 +73,10 @@ public final class VehicleMonitor {
     /** null = 读不到 */
     private static volatile Boolean hazard = null;
     private static volatile Boolean chargeConnected = null;
+    private static volatile Boolean belted = null;
+    /** 动力电池还剩百分之几；-1 = 读不到 */
+    private static volatile int battery = -1;
+    private long batteryAt;
     private static volatile boolean screenInteractive = true;
     private static volatile long lastEventMs = 0L;
     private static volatile boolean bound = false;
@@ -120,6 +130,9 @@ public final class VehicleMonitor {
     /** -1 读不到，0 没打，1 右转，2 左转。双闪不算转向 */
     public static int turnState() { return Boolean.TRUE.equals(hazard) && turnState > 0 ? 0 : turnState; }
     public static Boolean chargeConnected() { return chargeConnected; }
+    /** 主驾的安全带系上没有 */
+    public static Boolean belted() { return belted; }
+    public static int battery() { return battery; }
     public static boolean isScreenInteractive() { return screenInteractive; }
     public static boolean isAvailable() { return bound && (speedMps >= 0 || gear >= 0); }
     /** 车机 GWM 档位：4=P（实车静止读数），2=R，1=N，8/3=D；仅 4 认作驻车 */
@@ -316,7 +329,7 @@ public final class VehicleMonitor {
                     int.class, float.class, lcls, boolean.class);
             int[] watchProps = {
                 PROP_SPEED, PROP_GEAR, PROP_GEAR_SEL, PROP_IGNITION,
-                PROP_TURN, PROP_HAZARD, PROP_CHARGE_CONN, PROP_DOOR_LOCK, PROP_DOOR_POS
+                PROP_TURN, PROP_HAZARD, PROP_CHARGE_CONN, PROP_DOOR_LOCK, PROP_DOOR_POS, PROP_BELT
             };
             for (int pid : watchProps) {
                 try { reg.invoke(propIface, pid, 0f, listenerProxy, true); }
@@ -412,11 +425,75 @@ public final class VehicleMonitor {
             readDoorLockState(get, p);
             readDoorOpenState(get, p);
 
+            // 6. 主驾安全带；电量变得慢，几秒读一次
+            Boolean bl = yes(safeGetVal(get, p, PROP_BELT, driver()));
+            if (bl != null) belted = bl;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (batteryAt == 0 || now - batteryAt > 5000) {
+                batteryAt = now;
+                Object lv = safeGetVal(get, p, PROP_BATTERY, 0), cap = safeGetVal(get, p, PROP_CAPACITY, 0);
+                int left = SceneLogic.percent(lv instanceof Number ? ((Number) lv).floatValue() : -1, cap instanceof Number ? ((Number) cap).floatValue() : 0);
+                if (left >= 0) battery = left;
+            }
+
             SignalListener l = signalListener;
             if (l != null) l.onVehicleSignalUpdated();
         } catch (Throwable t) {
             Log.w(TAG, "pollOnce 异常 " + t);
         }
+    }
+
+    /** 主驾的座位号：标准是 1（第一排左边）；车机没按标准编号时用它列出来的头一个 */
+    private int driver() {
+        synchronized (propAreas) {
+            int[] a = propAreas.get(PROP_BELT);
+            if (a != null) for (int x : a) if (x == 1) return 1;
+            return a == null || a.length == 0 ? 1 : a[0];
+        }
+    }
+
+    private static Boolean yes(Object v) {
+        return v instanceof Boolean ? (Boolean) v : v instanceof Number ? (Boolean) (((Number) v).intValue() != 0) : null;
+    }
+
+    /** 刚得到新的权限：之前读不到的都再问一遍 */
+    static void retry() {
+        SKIP.clear();
+        VehicleMonitor m = sharedInstance;
+        if (m == null) return;
+        m.batteryAt = 0;
+        m.pollOnceAsync();
+    }
+
+    /** 常见的标准属性，一项一项问，看这台车给不给。只读。车架号（0x11100100）不问 */
+    private static final Object[][] KNOWN = {
+            {"车速", PROP_SPEED, 0}, {"挡位", PROP_GEAR, 0}, {"挡位选择", PROP_GEAR_SEL, 0}, {"电源状态", PROP_IGNITION, 0},
+            {"转向灯", PROP_TURN, 0}, {"双闪", PROP_HAZARD, 0}, {"双闪开关", PROP_HAZARD_SW, 0}, {"大灯", 0x11400E00, 0}, {"远光", 0x11400E01, 0},
+            {"驻车制动", 0x11200402, 0}, {"夜间", 0x11200407, 0},
+            {"安全带 主驾", PROP_BELT, 0x1}, {"安全带 副驾", PROP_BELT, 0x4}, {"主驾有人", 0x15400BB0, 0x1},
+            {"车门锁 左前", PROP_DOOR_LOCK, 0x1}, {"车门锁 右前", PROP_DOOR_LOCK, 0x4}, {"车门 左前", PROP_DOOR_POS, 0x1}, {"尾门", PROP_DOOR_POS, 0x20000000},
+            {"电量", PROP_BATTERY, 0}, {"电池容量", PROP_CAPACITY, 0}, {"充电枪", PROP_CHARGE_CONN, 0}, {"充电功率", 0x1160030C, 0},
+            {"油量", 0x11600307, 0}, {"油量低", 0x11200405, 0}, {"续航", 0x11600308, 0}, {"车外温度", 0x11600703, 0},
+    };
+
+    static String table() {
+        VehicleMonitor m = sharedInstance;
+        Object p = m == null ? null : m.propIface;
+        if (p == null) return "没连上车辆服务\n";
+        StringBuilder s = new StringBuilder("车辆服务开放了 ").append(discoveredCount).append(" 项\n");
+        for (Object[] k : KNOWN) {
+            s.append(k[0]).append('（').append(Integer.toHexString((Integer) k[1])).append("） ");
+            try {
+                Object v = p.getClass().getMethod("getProperty", int.class, int.class).invoke(p, k[1], k[2]);
+                if (v == null) s.append("没有");
+                else s.append(v.getClass().getMethod("getValue").invoke(v)).append("，状态 ").append(v.getClass().getMethod("getStatus").invoke(v));
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                Throwable t = e.getCause();
+                s.append(t instanceof SecurityException ? "没权限" : "读不出来 " + t);
+            } catch (Throwable t) { s.append("读不出来 ").append(t); }
+            s.append('\n');
+        }
+        return s.toString();
     }
 
     private void readDoorLockState(Method get, Object p) {

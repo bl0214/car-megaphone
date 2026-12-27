@@ -1,6 +1,6 @@
 package com.car.talk;
 
-import android.util.Log;
+import com.car.talk.link.Log;
 
 /**
  * 车外回声检测与门控。

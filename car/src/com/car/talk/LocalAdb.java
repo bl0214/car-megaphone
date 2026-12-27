@@ -3,7 +3,8 @@ package com.car.talk;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.util.Base64;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import java.io.IOException;
 import java.io.InputStream;

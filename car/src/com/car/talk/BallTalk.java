@@ -4,7 +4,8 @@ import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import java.io.ByteArrayOutputStream;
 import java.util.Arrays;

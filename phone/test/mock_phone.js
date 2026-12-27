@@ -4,10 +4,17 @@
  */
 (function () {
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
-  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: '1.4.0',
+  var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') ? '1.4.0' : '1.5.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.0.0', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.5.0', dark: q.get('theme') !== 'light'};
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
+  /* 在线更新：查一次就发现新版，两秒下完 */
+  function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0}; }
+  d.up = {phone: app('1.5.0'), car: app(q.get('first') ? '' : d.version)};
+  function found() {
+    [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now) return; u.ver = '1.6.0'; u.notes = '- 安全带、低电量提醒\n- 日志一键发到手机\n- 以后能在这里直接更新'; u.size = x[1]; });
+  }
+  if (q.get('news')) found();
   var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '车外喊话诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
   var hold = false, gone = false, speaking = false, rec = false, wave = [], seq = 0, no = 0, sent = [];
   function me() { if (window.__me) window.__me(); }
@@ -45,6 +52,16 @@
     'me/pick': function (b) { setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
     'me/send': function (b) { run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', open: false}); },
     'me/get': function (b) { run({id: ++no, up: false, kind: b.kind, name: b.name, size: 482133, done: 0, state: 'run', why: '', open: true}); },
+    'me/up': function (b) {
+      var u = d.up[b.who];
+      if (b.op === 'check') { u.state = 'check'; setTimeout(function () { u.state = q.get('net') === '0' ? 'bad' : ''; u.why = u.state ? '连不上 GitHub，换个网络再试' : ''; if (!u.state) found(); me(); }, 700); }
+      if (b.op === 'get') { u.state = 'get'; u.done = 0; u.t = setInterval(function () { u.done = Math.min(u.size, u.done + u.size / 20); if (u.done === u.size) { clearInterval(u.t); u.state = 'ready'; me(); } }, 100); }
+      if (b.op === 'cancel') { clearInterval(u.t); u.state = ''; }
+      if (b.op === 'install') window.__phone.installed = true;
+      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'CarTalk-car-1.6.0.apk', size: d.up.car.size, done: 0, state: 'run', why: '', open: false});
+    },
+    'me/logs': function () { d.jobs = d.jobs.filter(function (j) { return j.kind !== 'log'; }); run({id: ++no, up: false, kind: 'log', name: '车外喊话日志_1227_083000.zip', size: 88213, done: 0, state: 'run', why: d.phase === 'on' ? '' : '没连上车机', kept: !/nokeep/.test(location.search), open: false}); },
+    'me/share': function () { window.__phone.shared = true; },
     'me/drop': function (b) { d.jobs = d.jobs.filter(function (j) { return j.id !== b.id; }); }, 'me/open': function () { },
     'me/rec': function (b) {
       if (b.op === 'start') { rec = true; t0 = now(); }

@@ -9,15 +9,20 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Base64;
-import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.widget.Toast;
+
+import com.car.talk.link.Log;
+import com.car.talk.link.Update;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 
 /**
  * 界面、悬浮球、方向盘键、场景音共用的中枢，整个进程只有一个。
@@ -55,6 +60,7 @@ public class TalkHost {
     private final UploadServer uploader;
     private final RecShout rec;
     private final MusicEngine music;
+    private final Update update;
     private volatile BoardActivity ui;
     private volatile String mode = QNX;
 
@@ -84,6 +90,8 @@ public class TalkHost {
         rec = RecShout.get(app);
         music = MusicEngine.get(app);
         uploader = new UploadServer(app, lib);
+        update = new Update(app, "car", new Update.Ear() { @Override public void changed() { repaint(); } });
+        update.clean();
         StreamDsp.PRIOR_DELAY = sp.getInt("aec_delay", 0);
         ExtPlayer.route = new ExtPlayer.Route() {
             @Override public boolean play(final ExtPlayer.Job j, ExtPlayer.Pcm src) {
@@ -117,10 +125,15 @@ public class TalkHost {
                     try { if (lib.all().isEmpty()) addBuiltins(); }
                     catch (Exception e) { Log.w(TAG, "放自带音效失败: " + e); }
                 }
-                BoardActivity a = ui;
-                if (a != null) a.evalJs("window.refresh && refresh()");
+                repaint();
             }
         }, "find-sounds").start();
+    }
+
+    /** 界面开着就让它马上重拉一次状态 */
+    private void repaint() {
+        BoardActivity a = ui;
+        if (a != null) a.evalJs("window.refresh && refresh()");
     }
 
     // ---------------------------------------------------------------- 进程内其它部分用
@@ -282,7 +295,7 @@ public class TalkHost {
         if (ref.startsWith("say:")) return Phrases.clip(app, ref.substring(4));
         if (ref.startsWith("lib:")) return lib.clip(lib.byId(ref.substring(4)));
         if (ref.startsWith("chime:")) return Scenes.get(app).chime(ref.substring(6));
-        if (ref.startsWith("default:")) return BuiltinSounds.scene(ref.substring(8));
+        if (ref.startsWith("default:")) return Scenes.get(app).standard(ref.substring(8));
         return null;
     }
 
@@ -359,6 +372,7 @@ public class TalkHost {
         music.pause();
         rec.stopPreview();
         stopCabin();
+        Scenes.get(app).hush();
     }
 
     /** 悬浮球双击：放指定的那一段 */
@@ -424,7 +438,7 @@ public class TalkHost {
         BallTalk t = BallTalk.CURRENT;
         int sig = (BallTalk.isLive() ? 1 : 0) | (t != null && t.isStarted() ? 2 : 0) | rec.state() << 2
                 | (j == null ? 0 : j.sounding ? 32 : 16) | (music.playing() ? 64 : 0)
-                | (cabinKey.length() > 0 ? 128 : 0) | (rec.previewing() ? 256 : 0);
+                | (cabinKey.length() > 0 ? 128 : 0) | (rec.previewing() ? 256 : 0) | (Scenes.get(app).speaking().length() > 0 ? 512 : 0);
         return sig + "." + (j == null ? 0 : System.identityHashCode(j)) + "." + PhoneLink.get(app).sig();
     }
 
@@ -449,7 +463,18 @@ public class TalkHost {
         }
     }
 
+    /** 定时来拉的不记，别的都记一笔，排查时好对时间。内容只记下面这几样：打的字、密码、文件路径都不写进去 */
+    private static final java.util.List<String> POLL = java.util.Arrays.asList("/api/state", "/api/setup", "/api/scene", "/api/music", "/api/say", "/api/files", "/api/log"),
+            TELL = java.util.Arrays.asList("/api/settings", "/api/volume", "/api/play", "/api/stop", "/api/shout_mode", "/api/fx", "/api/hd", "/api/talk/start", "/api/talk/stop",
+                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/music/level", "/api/music/align", "/api/update");
+
+    private void trace(String path, JSONObject b) {
+        if (POLL.contains(path) || "/api/update".equals(path) && b.length() == 0) return;
+        Log.i("点了", (inline.get() != null ? "手机上 " : "") + path.substring(5) + (TELL.contains(path) ? " " + b : ""));
+    }
+
     private String handle(String path, final JSONObject b, int id) throws Exception {
+        trace(path, b);
         switch (path) {
             case "/api/state": return sync(stateJson());
             case "/api/setup": return sync(setupJson());
@@ -559,6 +584,8 @@ public class TalkHost {
             case "/api/permission":
                 if (ui != null) ui.requestPermission();
                 return sync(ok());
+            case "/api/update": return b.optString("op").equals("keep") ? async(new Task() { @Override public JSONObject run() throws Exception { return keepUpdate(); } }, id) : sync(update(b.optString("op")));
+            case "/api/logs": PhoneLink.get(app).logs(); return sync(ok());
             case "/api/overlay/grant": return sync(grantOverlay());
             case "/api/iccoa/open": return sync(openAppInfo(Iccoa.PKG));
             case "/api/channel/probe": return async(new Task() { @Override public JSONObject run() { return ChannelProbe.scan(app, null); } }, id);
@@ -664,15 +691,54 @@ public class TalkHost {
         return ok().put("pics", a);
     }
 
-    /** 回到刚装好的样子。录音、音效、歌、配对过的手机、识别好的锁车信号都不动 */
+    // ---------------------------------------------------------------- 在线更新
+
+    /** @param op check 查一次 / get 下载 / cancel 不下了 / install 装 / 空 = 只看现在的情况 */
+    private JSONObject update(String op) throws Exception {
+        if ("check".equals(op)) update.check(false);
+        else if ("get".equals(op)) update.get();
+        else if ("cancel".equals(op)) update.cancel();
+        else if ("install".equals(op)) {
+            BoardActivity a = ui;
+            if (a == null) return errObj("先打开车外喊话的界面");
+            a.install(false);
+        }
+        return ok().put("up", update.json(AppVersion.NAME));
+    }
+
+    Update update() { return update; }
+
+    /** 车机锁了「未知来源」的，把安装包放进 Download，用沙发管家之类的去装 */
+    private JSONObject keepUpdate() throws Exception {
+        File f = update.ready();
+        if (f == null) return errObj("安装包还没下好");
+        File dir = PhoneFiles.downloads(), to = new File(dir, "车外喊话_" + f.getName());
+        if (!granted(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) || !dir.isDirectory() && !dir.mkdirs()) return errObj("还没允许读写存储，放不进 Download");
+        try (InputStream in = new FileInputStream(f); FileOutputStream o = new FileOutputStream(to)) {
+            byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+        }
+        return ok().put("file", to.getPath());
+    }
+
+    /** 手机传来了安装包：核对好，界面开着就直接翻到那一页 */
+    String gotUpdate(File part) throws IOException {
+        String v = update.take(part);
+        notice("新版 " + v + " 传到车机了，在车机的「设置 → 通用」里点安装");
+        BoardActivity a = ui;
+        if (a != null) a.evalJs("window.showUpdate && showUpdate()");
+        return v;
+    }
+
+    /** 回到刚装好的样子。录音、音效、歌、配对过的手机、识别好的锁车和安全带信号都不动 */
     private void reset() {
         stopAll();
-        java.util.List<String> keep = java.util.Arrays.asList("seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_sig_key",
-                "scene_sig_lock", "scene_sig_unlock", "scene_sig_steady", "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra",
-                "aec_delay", "factory_back");
+        java.util.List<String> keep = java.util.Arrays.asList("seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "scene_sig_key",
+                "scene_sig_lock", "scene_sig_unlock", "scene_sig_steady", "belt_sig_key", "belt_sig_lock", "belt_sig_unlock", "belt_sig_steady",
+                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back");
         SharedPreferences.Editor e = sp.edit();
         for (String k : sp.getAll().keySet()) if (!keep.contains(k)) e.remove(k);
-        e.putBoolean("scene_loop_hazard", false).commit();
+        e.commit();
         loadSettings();
         BallPic.clear(app);
         music.setLevel(6);
@@ -771,6 +837,9 @@ public class TalkHost {
                 .put("ms", j.sounding ? Math.max(0, System.currentTimeMillis() - j.startAt) : 0)
                 .put("outline", j.outline == null ? null : new JSONArray(j.outline)));
         o.put("cabin", cabinKey);
+        String in = Scenes.get(app).speaking();
+        o.put("inside", in.length() == 0 ? "" : Scenes.name(in));
+        o.put("news", update.json(AppVersion.NAME).optString("ver"));
         o.put("song", music.playing());
         o.put("vol", new JSONObject().put("talk", WavUtil.volumeLevel).put("sfx", WavUtil.sfxVolumeLevel));
 
@@ -821,6 +890,7 @@ public class TalkHost {
     private JSONObject setupJson() throws Exception {
         JSONObject o = ok();
         o.put("version", AppVersion.NAME);
+        o.put("up", update.json(AppVersion.NAME));
         o.put("ball", new JSONObject().put("on", sp.getBoolean("ball", true))
                 .put("showing", FloatBallService.running).put("allowed", FloatBallService.canDraw(app))
                 .put("size", sp.getString("ball_sz", "m")).put("tap", sp.getString("ball_tap", "open"))

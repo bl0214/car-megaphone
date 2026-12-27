@@ -8,7 +8,8 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.NoiseSuppressor;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -116,7 +117,11 @@ final class Talker {
 
     /** 车机说第 n 场结束了；-1 = 连接断了 */
     void over(int n, String why) {
-        if (session && (n < 0 || n == no)) { session = false; refused = n >= 0; }
+        if (session && (n < 0 || n == no)) {
+            Log.i(TAG, "车机那边第 " + no + " 场结束了" + (n < 0 ? "，连接断了" : why.length() == 0 ? "" : "：" + why));
+            session = false;
+            refused = n >= 0;
+        }
         if (why.length() > 0) ear.toast(why);
         ear.changed();
     }
@@ -179,6 +184,7 @@ final class Talker {
                 if (ns != null) ns.setEnabled(true);
             }
             r.startRecording();
+            Log.i(TAG, "麦克风开了，" + want() + "，手机降噪" + (ns != null && ns.getEnabled() ? "开着" : "没开"));
             while (true) {
                 String now = want();
                 if (!now.equals(kind)) {
@@ -274,12 +280,14 @@ final class Talker {
     private void begin(String kind, boolean defer) {
         try { session = link.send(new JSONObject().put("t", "talk").put("on", true).put("n", ++no).put("kind", kind).put("defer", defer)); }
         catch (JSONException ignore) { }
+        Log.i(TAG, "第 " + no + " 场开始，" + kind + (defer ? "，说完再播" : "") + (session ? "" : "，没发出去"));
         ear.changed();
     }
 
     private void finish(boolean drop) {
         if (!session) return;
         session = false;
+        Log.i(TAG, "第 " + no + " 场说完了" + (drop ? "，不播" : ""));
         try { link.send(new JSONObject().put("t", "talk").put("on", false).put("drop", drop)); } catch (JSONException ignore) { }
         ear.changed();
     }

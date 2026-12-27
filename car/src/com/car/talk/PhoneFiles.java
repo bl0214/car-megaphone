@@ -2,8 +2,9 @@ package com.car.talk;
 
 import android.content.Context;
 import android.os.Environment;
-import android.util.Log;
 
+import com.car.talk.link.Give;
+import com.car.talk.link.Log;
 import com.car.talk.link.Wire;
 
 import org.json.JSONArray;
@@ -21,7 +22,8 @@ import java.util.Comparator;
 /**
  * 手机传文件的那条连接，一次一件事：
  *   put  sound 音效 / voice 手机录的一句，存进行车语 / play 录好就播 / song 歌 / pic 悬浮球图片 / file 放进车机的 Download
- *   get  sound / song / file 取回手机
+ *        update 手机替车机下好的新版安装包，要在车机上点安装
+ *   get  sound / song / file 取回手机，log 日志包
  *   list song / file，del song / file
  * Download 里只看得到这一层的文件，路径走不到别处去。
  */
@@ -67,6 +69,7 @@ final class PhoneFiles {
         if (("sound".equals(kind) || "voice".equals(kind) || "play".equals(kind)) && size > 40 * MB) throw new IOException("超过 40 MB 了，长的请当歌曲传");
         if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB 了");
         if ("song".equals(kind) && size > 400 * MB) throw new IOException("超过 400 MB 了");
+        if ("update".equals(kind) && size > 100 * MB) throw new IOException("这不是「车外喊话」的安装包");
     }
 
     private static JSONObject put(Context c, String kind, String name, In in, long size) throws Exception {
@@ -96,6 +99,10 @@ final class PhoneFiles {
                 return TalkHost.ok();
             case "file":
                 return TalkHost.ok().put("name", keep(name, in, size).getName());
+            case "update": {
+                File part = new File(Give.dir(c), "phone.part");
+                try { save(in, size, part); return TalkHost.ok().put("name", h.gotUpdate(part)); } finally { part.delete(); }
+            }
             default:
                 throw new IOException("车机端太旧，收不了这个");
         }
@@ -117,21 +124,25 @@ final class PhoneFiles {
         File part = new File(dir, "." + System.nanoTime() + ".part"), f = new File(dir, base + ext);
         for (int i = 2; f.exists(); i++) f = new File(dir, base + " " + i + ext);     // 同名的不覆盖
         try {
-            FileOutputStream o = new FileOutputStream(part);
-            try {
-                byte[] b = new byte[PIECE];
-                for (long left = size; left > 0; ) {
-                    int k = in.read(b, 0, (int) Math.min(b.length, left));
-                    if (k < 0) throw new IOException("没传完，网络断了");
-                    o.write(b, 0, k);
-                    left -= k;
-                }
-            } finally { o.close(); }
+            save(in, size, part);
             if (!part.renameTo(f)) throw new IOException("保存失败");
             return f;
         } finally {
             part.delete();
         }
+    }
+
+    private static void save(In in, long size, File to) throws IOException {
+        FileOutputStream o = new FileOutputStream(to);
+        try {
+            byte[] b = new byte[PIECE];
+            for (long left = size; left > 0; ) {
+                int k = in.read(b, 0, (int) Math.min(b.length, left));
+                if (k < 0) throw new IOException("没传完，网络断了");
+                o.write(b, 0, k);
+                left -= k;
+            }
+        } finally { o.close(); }
     }
 
     /** 只认清单里真有的名字，带路径的一律找不到 */
@@ -179,6 +190,11 @@ final class PhoneFiles {
                 in = new java.io.ByteArrayInputStream(wav);
                 size = wav.length;
                 name = s.name + ".wav";
+            } else if ("log".equals(kind)) {
+                File f = LogPack.make(c);
+                in = new FileInputStream(f);
+                size = f.length();
+                name = f.getName();
             } else {
                 File f = find(c, kind, name);
                 in = new FileInputStream(f);

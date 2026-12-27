@@ -46,9 +46,12 @@ final class Render {
     }
 
     /** 车里试听：不压响度，只归一 */
-    static byte[] cabin(Clip c) {
+    static byte[] cabin(Clip c) { return cabin(c, 0.8); }
+
+    /** @param vol 0~1，车里的提醒按场景音量走 */
+    static byte[] cabin(Clip c, double vol) {
         double[] x = Rates.doubles(c.pcm);
-        scale(x, full(x) * 0.8);
+        scale(x, full(x) * vol);
         return Rates.bytes(x);
     }
 

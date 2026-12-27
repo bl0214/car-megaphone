@@ -10,7 +10,8 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.RemoteException;
-import android.util.Log;
+
+import com.car.talk.link.Log;
 
 /**
  * 方向盘语音键「吞键 + 起喊 + 松手收尾」—— Binder 直连版（2026-12-24 实车定稿）。

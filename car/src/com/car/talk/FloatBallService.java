@@ -22,13 +22,14 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
-import android.util.Log;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 
@@ -94,11 +95,13 @@ public class FloatBallService extends Service {
         registerReceiver(play, new IntentFilter("com.car.talk.PLAY"));
     }
 
-    /** 自动化软件发来的「放一段」。设置里没打开就不理 */
+    /** 自动化软件发来的「放一段」：name = 声音的名字，scene = 场景的编号。设置里没打开就不理 */
     private final BroadcastReceiver play = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            String n = i.getStringExtra("name");
-            if (sp.getBoolean("ext_play", false) && n != null && n.length() > 0 && n.length() < 60) TalkHost.get(c).playNamed(n);
+            if (!sp.getBoolean("ext_play", false)) return;
+            String n = i.getStringExtra("name"), s = i.getStringExtra("scene");
+            if (n != null && n.length() > 0 && n.length() < 60) TalkHost.get(c).playNamed(n);
+            if (s != null) Scenes.get(c).poke(s);
         }
     };
 

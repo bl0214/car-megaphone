@@ -17,11 +17,16 @@ import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
 import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import com.car.talk.link.Log;
+import com.car.talk.link.Update;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +54,9 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setMediaPlaybackRequiresUserGesture(false);
         web.addJavascriptInterface(new Host(this), "PhoneHost");
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(ConsoleMessage m) { Log.w("页面", m.message() + " @" + m.lineNumber()); return true; }
+        });
         web.setWebViewClient(new WebViewClient() {
             /* 只显示自带的界面，链接一律交给浏览器 */
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
@@ -78,8 +86,12 @@ public class MainActivity extends Activity {
         runOnUiThread(new Runnable() { @Override public void run() { if (ready) web.evaluateJavascript(s, null); else later.add(s); } });
     }
 
-    String version() {
-        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (PackageManager.NameNotFoundException e) { return ""; }
+    /** 交给系统安装器。back = 刚从「允许安装未知应用」那一页回来 */
+    void install(final boolean back) {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            String why = hub.mine.install(MainActivity.this, back);
+            if (why != null) hub.toast(why);
+        } });
     }
 
     // ---------------------------------------------------------------- 权限
@@ -126,6 +138,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int code, int result, Intent d) {
+        if (code == Update.ASK) install(true);
         if (code != PICK || result != RESULT_OK || d == null) return;
         List<Uri> u = new ArrayList<Uri>();
         ClipData c = d.getClipData();

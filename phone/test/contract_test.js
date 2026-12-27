@@ -7,7 +7,7 @@ const ROOT = path.join(__dirname, '..'), CAR = path.join(ROOT, '../car'), SRC = 
 const read = (f, r) => fs.readFileSync(path.join(r || ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
-const carJava = f => read('src/com/car/talk/' + f + '.java', CAR);
+const carJava = f => read('src/com/car/talk/' + f + '.java', CAR), update = read('../shared/src/com/car/talk/link/Update.java');
 const ui = read('assets/ui/ui.js'), css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
@@ -32,7 +32,8 @@ check(uMe.length > 15 && !lack(uMe, host).length, '用到的手机接口原生�
 check(!lack(host, uMe).length, '手机原生没有多余的接口', lack(host, uMe).join(' '));
 check(!lack(uMe, Object.keys(win.__phone.api)).length, '假接口都有', lack(uMe, Object.keys(win.__phone.api)).join(' '));
 check(uCar.length > 20 && !lack(uCar, open).length, '用到的车机接口都对手机开放', lack(uCar, open).join(' ') || uCar.length + ' 个');
-check(!lack(open, uCar).length, '车机没有对手机多开放什么', lack(open, uCar).join(' '));
+/* diag：1.0.0 的手机端还在用，现在的手机端改成导出日志了 */
+check(!lack(open, uCar.concat('diag')).length, '车机没有对手机多开放什么', lack(open, uCar.concat('diag')).join(' '));
 check(!lack(open, native).length, '开放的接口车机真的有', lack(open, native).join(' '));
 check(!open.some(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)), '开车里话筒、改连接参数、恢复出厂都不开放', open.filter(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)).join(' '));
 
@@ -42,8 +43,11 @@ const st = java.Host.slice(java.Host.indexOf('private JSONObject state()')), q =
 check(!lack(q, puts(st)).length, '假的手机状态和原生一致', lack(q, puts(st)).join(' ') || q.length + ' 个');
 const readQ = all(/\bQ\.(\w+)/g, ui);
 check(!lack(readQ, puts(st).concat('from')).length, '页面读的手机状态都有', lack(readQ, puts(st).concat('from')).join(' ') || readQ.length + ' 个');
+const upJava = puts(update.slice(update.indexOf('public JSONObject json('), update.indexOf('private JSONObject release()'))), upMock = Object.keys(win.__phone.api['me/state']().up.phone);
+const readUp = [...new Set(all(/\bu\.(\w+)/g, ui.slice(ui.indexOf('function part('), ui.indexOf('function hostSheet'))).concat(all(/\bQ\.up\.\w+\.(\w+)/g, ui)))];
+check(readUp.length > 5 && !lack(readUp.concat(upMock), upJava).length, '软件更新的字段对得上', lack(readUp.concat(upMock), upJava).join(' ') || readUp.join(' '));
 const job = Object.keys((() => { win.__phone.api['me/send']({kind: 'file'}); return win.__phone.d.jobs[0]; })()), jobJava = java.Files.slice(java.Files.indexOf('JSONArray json()'));
-check(!lack(all(/\bj\.(\w+)/g, ui.slice(ui.indexOf('function jobs()'), ui.indexOf('var forBall'))), puts(jobJava)).length && !lack(job, puts(jobJava)).length, '传文件的状态对得上', lack(job, puts(jobJava)).join(' '));
+check(!lack(all(/\bj\.(\w+)/g, ui.slice(ui.indexOf('function jobs()'), ui.indexOf('var forBall')) + ui.slice(ui.indexOf('function part('))), puts(jobJava)).length && !lack(job, puts(jobJava)).length, '传文件的状态对得上', lack(job, puts(jobJava)).join(' '));
 const mock = win.__mock.api;
 mock['music/play']({id: 'm1'});
 mock.play({ref: 'lib:s1'});
@@ -72,6 +76,14 @@ check(up.length >= 5 && !lack(up, heard(pl)).length, '手机发的车机都认�
 /* pong 不用专门认：收到任何东西都算车机还在 */
 check(down.length >= 5 && !lack(down, heard(cl).concat('pong')).length, '车机发的手机都认得', lack(down, heard(cl).concat('pong')).join(' ') || down.join(' '));
 
+/* 传文件：手机会传、会取的种类，车机都得会 */
+const pf = carJava('PhoneFiles'), puts1 = [...new Set(all(/\bsend:(\w+)'/g, ui).concat(all(/\bsend\('(\w+)'\)/g, ui), all(/\.blob\([^;]*?"(\w+)" : "\w+"/g, java.Host), all(/\.blob\([^;]*?" *: "(\w+)"/g, java.Host), all(/j\.kind = oldCar\(\) \? "\w+" : "(\w+)"/g, java.Files)))];
+check(puts1.length >= 7 && puts1.every(k => pf.includes('case "' + k + '":')), '手机会传的车机都会收', puts1.filter(k => !pf.includes('case "' + k + '":')).join(' ') || puts1.join(' '));
+check(/j\.kind = "log"/.test(java.Files) && /"log"\.equals\(kind\)/.test(pf), '车机会给日志');
+/* 车机的文字里让人去手机的某一页，那一页得真有 */
+const carUi = read('assets/ui/ui.js', CAR);
+check(/手机的「设置 → 软件更新」/.test(carUi) && ui.includes("row('软件更新'") && ui.includes("row('导出日志'"), '车机上提到的手机页面真的有');
+
 console.log('== 页面');
 const Do = ui.slice(ui.indexOf('var Do = {')), acts = all(/data-do="(\w+)[:"']/g, ui).concat(all(/\bbtn\('(\w+)/g, ui), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));
@@ -94,6 +106,11 @@ const gone = [...new Set(shown.match(/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/
 check(!gone.length, '自带的粗体字库不缺字', gone.join(''));
 
 console.log('== 打包');
+const cm = read('AndroidManifest.xml', CAR), ver = s => [s.match(/versionName="([^"]+)"/)[1], +s.match(/versionCode="(\d+)"/)[1]], [name, num] = ver(manifest), n3 = name.split('.').map(Number);
+check(String(ver(cm)) === String([name, num]), '两个 App 版本号一样，一起发布', ver(cm).join(' / ') + ' 和 ' + name + ' / ' + num);
+check(new RegExp('^## ' + name.replace(/\./g, '\\.') + '\\n+- ', 'm').test(fs.readFileSync(path.join(ROOT, '../CHANGELOG.md'), 'utf8').replace(/\r/g, '')), '更新记录里写了这一版');
+check(n3.length === 3 && num === n3[0] * 10000 + n3[1] * 100 + n3[2], '版本代号跟着版本号走，新版一定更大');
+check([manifest, cm].every(m => m.includes('android:authorities="' + m.match(/package="([^"]+)"/)[1] + '.give"') && /android:name="com\.car\.talk\.link\.Give"[\s\S]{0,120}exported="false"/.test(m) && m.includes('REQUEST_INSTALL_PACKAGES')), '安装包和日志包只递给点名的软件');
 const parts = all(/android:name="\.(\w+)"/g, manifest), perms = all(/uses-permission android:name="android\.permission\.(\w+)"/g, manifest);
 check(parts.every(p => java[p]), '清单里的组件都有代码', parts.join(' '));
 check(perms.includes('RECORD_AUDIO') && !perms.some(p => /LOCATION|CONTACTS|READ_PHONE|CALL|SMS|CAMERA|READ_EXTERNAL|MANAGE|QUERY_ALL/.test(p)), '没要用不着的权限', perms.join(' '));
