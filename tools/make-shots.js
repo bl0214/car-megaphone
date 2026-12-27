@@ -222,6 +222,9 @@ const S = {
     ws.onmessage = m => { const d = JSON.parse(m.data); if (!d.id) return; const [ok, no] = wait[d.id]; delete wait[d.id]; d.error ? no(new Error(JSON.stringify(d.error))) : ok(d.result); };
     await send('Runtime.enable'); await send('Page.enable'); await send('Emulation.setTouchEmulationEnabled', {enabled: true});
     for (const k of only ? only.split(',') : Object.keys(S)) await S[k]();
-  } finally { kids.forEach(p => p.kill()); }
+  } finally {
+    kids.forEach(p => p.kill());
+    try { fs.rmSync(prof, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}); } catch (e) { }
+  }
   process.exit(0);
 })().catch(e => { console.error(e); process.exit(1); });

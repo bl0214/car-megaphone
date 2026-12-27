@@ -640,6 +640,7 @@ const STEPS = {
   } finally {
     cr.kill();
     srv.kill();
+    try { fs.rmSync(prof, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}); } catch (e) { }
   }
   console.log(fails ? fails + ' 项失败' : '全部通过');
   process.exit(fails ? 1 : 0);

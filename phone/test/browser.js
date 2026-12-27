@@ -244,7 +244,10 @@ const STEPS = {
       try { await open(process.env.Q); await STEPS[k](); const e = await js('window.__err||""'); if (e) check(false, e); } catch (e) { check(false, e.message); }
     }
     check(!errors.length, '页面没有报错 ' + errors.slice(0, 3).join('\n'));
-  } finally { cr.kill(); srv.kill(); }
+  } finally {
+    cr.kill(); srv.kill();
+    try { fs.rmSync(prof, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}); } catch (e) { }
+  }
   console.log(fails ? fails + ' 项失败' : '全部通过');
   process.exit(fails ? 1 : 0);
 })();
