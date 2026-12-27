@@ -15,8 +15,9 @@ mkdir -p "$B/gen" "$B/obj" "$B/dex"
 find "$ROOT/src" "$ROOT/../shared/src" "$B/gen" -name '*.java' | sed 's/\\/\//g' > "$B/sources.txt"
 # -encoding 必须显式给：Windows 默认 GBK 会把源码里的中文编坏
 "$JB/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$JAR" -d "$B/obj" @"$B/sources.txt"
-"$JB/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$JAR" --output "$B/dex" \
-    $(find "$B/obj" -name '*.class' | sort)
+# 先装进一个 jar：几百个类的路径写成一行，会超过 Windows 命令行 32767 个字符的上限
+"$JB/jar" cf "$B/classes.jar" -C "$B/obj" .
+"$JB/java" -cp "$BT/lib/d8.jar" com.android.tools.r8.D8 --min-api 26 --lib "$JAR" --output "$B/dex" "$B/classes.jar"
 python -I "$ROOT/../tools/pack.py" "$B/base.apk" "$B/dex/classes.dex" "$ROOT/AndroidManifest.xml" "$B/unsigned.apk"
 "$BT/zipalign.exe" -f -p 4 "$B/unsigned.apk" "$B/aligned.apk"
 "$JB/java" -jar "$BT/lib/apksigner.jar" sign --ks "$KEYS/tank400-sign.jks" --ks-pass "file:$KEYS/password.txt" \

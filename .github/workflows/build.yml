@@ -86,7 +86,7 @@ jobs:
           # 先打手机端，它会放进车机端里，手机扫车机上的码就能装
           ( bash tools/build-phone.sh "$(pwd -W)/dist/CarTalk-phone-$(v phone)$TAIL.apk" &&
             bash tools/build-car.sh "$(pwd -W)/dist/CarTalk-car-$(v car)$TAIL.apk" ) 2>&1 | tee "$RUNNER_TEMP/log.txt" || {
-            grep -iE "error|exception|错误" "$RUNNER_TEMP/log.txt" | tail -5 | sed 's/^/::error::/'; exit 1; }
+            { grep -iE "error|exception|错误" "$RUNNER_TEMP/log.txt" | tail -5; tail -n 3 "$RUNNER_TEMP/log.txt"; } | sed 's/^/::error::/'; exit 1; }
           cd dist && sha256sum *.apk | tee SHA256.txt
       - if: always()
         name: 删掉密钥
