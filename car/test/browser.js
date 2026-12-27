@@ -37,9 +37,12 @@ async function at(sel, n) {
 /** 等 code 成立，最多等 8 秒。跟着状态走，不按固定时间等，电脑忙的时候也不会误报 */
 async function till(code) { for (const t = Date.now(); Date.now() - t < 8000; await sleep(50)) if (await js(code)) return true; return false; }
 async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(160); }
+/** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去点，会点到别处：等它重新画过两遍 */
+const settle = () => js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})');
 async function shot(name) {
   const r = await send('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(r.data, 'base64'));
+  await settle();
 }
 function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
 const doing = d => `[data-do="${d}"]`, text = sel => js(`(document.querySelector(${JSON.stringify(sel)})||{textContent:''}).textContent`);

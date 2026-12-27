@@ -35,7 +35,9 @@ async function at(sel, n) {
   return p;
 }
 async function tap(sel, n) { const [x, y] = await at(sel, n); await touch('touchStart', x, y); await sleep(40); await touch('touchEnd'); await sleep(200); }
-async function shot(name) { const r = await send('Page.captureScreenshot', {format: 'png'}); fs.writeFileSync(path.join(out, 'p-' + name + '.png'), Buffer.from(r.data, 'base64')); }
+/** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去点，会点到别处：等它重新画过两遍 */
+const settle = () => js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})');
+async function shot(name) { const r = await send('Page.captureScreenshot', {format: 'png'}); fs.writeFileSync(path.join(out, 'p-' + name + '.png'), Buffer.from(r.data, 'base64')); await settle(); }
 function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
 const doing = d => `[data-do="${d}"]`, h1 = () => js(`document.querySelector('#stage h1').textContent`), st = () => js(`document.querySelector('#stage').dataset.s`);
 const open = async q => { await go('http://127.0.0.1:' + HTTP + '/' + (q || ''), '#stage'); await sleep(500); await js('document.fonts.ready.then(function(){return 1})'); };
@@ -308,9 +310,10 @@ const STEPS = {
     await tap('[data-tab=setup]'); await sleep(200); await tap(doing('page:bg')); await sleep(200); await shot('bg-none');
     await next('露营日落.jpg', 'image/jpeg'); await tap(doing('bgPick:me')); await sleep(500); await shot('bg-edit');
     check(await js('__phone.asked') === 'image/*,video/*' && Math.abs(await ratio() - 1080 / 2340) < 0.01 && !await pic(), '图片、视频都能选，取景框和手机屏幕一个比例');
-    const [x, y] = await at('#sheet .crop');
-    await touch('touchStart', x, y); for (let i = 1; i <= 5; i++) await touch('touchMove', x - i * 8, y); await touch('touchEnd'); check(await b('cx') > 0.55, '拖动换位置');
-    await two('touchStart', [[x - 20, y], [x + 20, y]]); for (let i = 1; i <= 5; i++) await two('touchMove', [[x - 20 - i * 4, y], [x + 20 + i * 4, y]]); await two('touchEnd', []); check(Math.abs(await b('z') - 2) < 0.15, '两根手指张开放大');
+    const [x, y] = await at('#sheet .crop'); await js(`addEventListener('pointerdown',function(e){window.__at=Math.round(e.clientX)+','+Math.round(e.clientY)},true)`);
+    const moved = async (code, what) => { const ok = await till(code); check(ok, what + (ok ? '' : `：按的是 ${Math.round(x)},${Math.round(y)}，落在 ${await js('__at')}，结果 ${await b('cx')} / ${await b('z')}`)); };
+    await touch('touchStart', x, y); for (let i = 1; i <= 5; i++) await touch('touchMove', x - i * 8, y); await touch('touchEnd'); await moved('ED.b.cx>0.55', '拖动换位置');
+    await two('touchStart', [[x - 20, y], [x + 20, y]]); for (let i = 1; i <= 5; i++) await two('touchMove', [[x - 20 - i * 4, y], [x + 20 + i * 4, y]]); await two('touchEnd', []); await moved('Math.abs(ED.b.z-2)<0.15', '两根手指张开放大');
     await tap(doing('bgFit:0')); await tap(doing('bgFill:color')); await tap(doing('bgInk:#1E3A5F')); await shot('bg-color'); check(await js(`getComputedStyle(document.querySelector('#sheet .crop').children[1]).backgroundColor`) === 'rgb(30, 58, 95)', '完整显示，四边填颜色');
     check(await js(`(function(){var m=document.querySelector('#sheet .body');return m.scrollHeight<=m.clientHeight+1})()`), '取景这一页不用滑');
     await tap(doing('bgFill:soft')); await tap('[data-lvl=bg_show]'); check(await b('show') === 5, '背景亮度'); await tap(doing('bgFit:1'));

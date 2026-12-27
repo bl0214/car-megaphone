@@ -20,13 +20,15 @@ channel() {   # 第几份 一共几份
   # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来。每一份的端口错开，在同一台电脑上也不会撞
   local base=$((2291 + 40 * $1)) i=0 x a f pids=() names=() again=()
   local port=$base
+  # 跑一个场景：端口 场景 假系统的参数。ExtHarness 四分钟会自己停，这里再兜一层，免得别的程序卡住时一直等下去
+  one() { LOG=1 PORT=$1 FAKE_ARGS="$3" timeout -k 10 300 bash test/ext_test.sh "$2" > "$T/$1.txt" 2>&1 || { case $? in 124|137) sleep 2; printf '\n  失败  5 分钟还没跑完，停掉了\n' >> "$T/$1.txt";; esac; return 1; }; }
   for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
            "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2" wake "wake|--no-ftp" log; do
     [ $((i++ % $2)) = $(($1 - 1)) ] || continue
     while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n || true; done
     a=""; [[ $x == *"|"* ]] && a="${x#*|}"
-    LOG=1 PORT=$port FAKE_ARGS="$a" bash test/ext_test.sh "${x%%|*}" > "$T/$port.txt" 2>&1 & pids+=($!); names+=("$x"); port=$((port + 1))
+    one $port "${x%%|*}" "$a" & pids+=($!); names+=("$x"); port=$((port + 1))
   done
   for i in "${!pids[@]}"; do
     f="$T/$((base + i)).txt"; echo "-- ${names[$i]}"
@@ -37,7 +39,8 @@ channel() {   # 第几份 一共几份
     x=${names[$i]}; f="$T/$((base + i)).txt"; a=""; [[ $x == *"|"* ]] && a="${x#*|}"
     [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning::车外通道「$x」第一次没过，单独重跑：$(grep -E "^ +失败|Exception" "$f" | head -1)"
     echo "-- 单独重跑 $x"
-    if LOG=1 PORT=$((base + i)) FAKE_ARGS="$a" bash test/ext_test.sh "${x%%|*}" > "$f" 2>&1; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else rc=1; grep -v "Picked up" "$f"; fi
+    port=$((base + i + 1000)); f="$T/$port.txt"          # 换个端口：上一次要是卡住停掉的，假喇叭还占着
+    if one $port "${x%%|*}" "$a"; then grep -vE "Picked up|^[DIWE] [0-9]+ " "$f"; else rc=1; grep -v "Picked up" "$f"; fi
   done
 }
 
