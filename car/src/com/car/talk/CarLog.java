@@ -36,14 +36,12 @@ final class CarLog {
     /** 挡位的数字，原样；空 = 还没听到过 */
     volatile String gear = "";
     volatile float kmh = -1;
-    /** 锁着时车门锁的数字，识别过的才有；没有就按「1 是开着，2 以上是锁着」 */
-    volatile String lockIs = "";
     /** 开起来看出来的：停着时是 0、跑起来是 3，那就是 P R N D 按 0 1 2 3 排 */
     volatile boolean prnd;
     /** 听懂过哪几种 */
     final Set<String> heard = new TreeSet<String>();
 
-    /** 车门锁自己报过锁上，仪表转述的就不用听了 */
+    /** 车门锁自己报过开着，两个方向就都报得出了，仪表转述的不用再听 */
     private boolean direct;
     private boolean zeroStill;
     private final Lamp left = new Lamp(), right = new Lamp();
@@ -55,7 +53,7 @@ final class CarLog {
             m = SIGNAL.matcher(s);
             if (!m.find()) return false;
             String name = m.group(1), v = m.group(2);
-            if (name.endsWith("_DoorLockSts")) return lock(v);
+            if (name.endsWith("_DoorLockSts")) return lock(number(v));
             if (name.endsWith("_SysPowerMod")) {
                 power = Math.min(2, number(v));
                 if (power == 0) { kmh = 0; belted = null; }      // 仪表灭了，下一趟重新听
@@ -87,18 +85,24 @@ final class CarLog {
         if (!direct && s.contains("lock cur=")) {
             m = HMI_LOCK.matcher(s);
             if (!m.find()) return false;
-            locked = !m.group(1).equals("0");
+            locked = m.group(1).equals("0");            // 和一般想的相反：锁上时是 0
             return know("lock");
         }
         return false;
     }
 
-    private boolean lock(String v) {
-        boolean on = lockIs.length() > 0 ? v.equals(lockIs) : number(v) >= 2;
-        if (!on && !v.equals("1")) return false;      // 0 多半是「不知道」，别当成锁上了
-        locked = on;
-        direct |= on;
+    /** 1 是锁着，2 以上是开着；0 多半是「不知道」，不理 */
+    private boolean lock(int v) {
+        if (v == 0) return false;
+        locked = v == 1;
+        direct |= v > 1;
         return know("lock");
+    }
+
+    /** 学会的锁车信号和上面认的是同一行：TRUE 方向也一样，FALSE 正好相反，null 说不上 */
+    static Boolean agrees(String key, String on, String off) {
+        if (!key.contains("_DoorLockSts value:#@")) return null;
+        return on.equals("1") && !off.equals("0") ? Boolean.TRUE : off.equals("1") ? Boolean.FALSE : null;
     }
 
     private boolean know(String what) { heard.add(what); return true; }

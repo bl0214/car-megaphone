@@ -87,7 +87,8 @@ bash tools/release.sh
 
 | 日志里的一行 | 意思 |
 |---|---|
-| `[signalAdapter]…BCM3_DoorLockSts value:1` | 车门锁，1 是开着，2 以上当成锁着 |
+| `[signalAdapter]…BCM3_DoorLockSts value:1` | 车门锁，1 是锁着，2 以上当成开着 |
+| `HMI … lock cur=0,pre=1` | 仪表转述的车门锁，比上面那行早一点点，0 是锁着 |
 | `[signalAdapter]…PEPS2_SysPowerMod value:2` | 电源，0 断电、2 通电 |
 | `[signalAdapter]…LTurnLmpSts… value:1`、`RTurnLmpSts` | 左右转向灯，跟着灯一亮一灭 |
 | `[AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1…` | 挡位和车速。挡位的数字各是什么还没录到，所以倒挡要识别一次 |
@@ -104,11 +105,11 @@ bash tools/release.sh
 
 认准过的信号都存在 `Book` 里。车机存在自己的目录，另抄一份到存储卡的 `CarTalk/signals.json`，重装也找得回来；手机也有一份，每次连上两边合到一起，同一条以后定的为准。还没有来源的信号，记忆库里有、车上又听到了，`CarState` 就直接用上。
 
-软件自带的写在 `car/assets/signals.json`，每次启动并进去，用户改过的不覆盖。一条的样子：
+软件自带的写在 `car/assets/signals.json`，每次启动并进去，用户自己识别出来的不覆盖。`on`、`off` 改了的，以前标的「不对」一起作废。一条的样子：
 
 ```json
-{"topic": "lock", "key": "log:avasSvr slog # [signalAdapter][#]BCM#_DoorLockSts value:#@3", "on": "2", "off": "1",
- "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "1 是开着，锁上时是 2 还没在实车上见到"}
+{"topic": "lock", "key": "log:avasSvr slog # [signalAdapter][#]BCM#_DoorLockSts value:#@3", "on": "1", "off": "2",
+ "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "1 是锁着，实车确认过；开着时是 2 还没在实车日志里录到"}
 ```
 
 | 字段 | 意思 |

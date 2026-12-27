@@ -43,15 +43,15 @@ public class MindCheck {
 
     // ---------------------------------------------------------------- 信号记忆库
 
-    /** 2026-12-27 实车日志里的原话，自带的信号得认得出这些 */
+    /** 2026-12-27 实车日志里的原话，自带的信号得认得出这些。中间是读数，还有那一刻是 on 还是 off：锁车时车门锁是 1 */
     private static final String[][] REAL = {
-            {"lock", "1", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1662]BCM3_DoorLockSts value:1"},
-            {"power", "0", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1032]PEPS2_SysPowerMod value:0"},
-            {"power", "2", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1032]PEPS2_SysPowerMod value:2"},
-            {"left", "1", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][68]R_PBOX1_LTurnLmpSts_R_PBox value:1"},
-            {"right", "0", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][75]R_PBOX1_RTurnLmpSts_R_PBox value:0"},
-            {"belt", "1", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=1 m_doorWarn=1 m_seatWarn=0 value=3"},
-            {"door", "1", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=0 m_doorWarn=1 m_seatWarn=1 value=3"},
+            {"lock", "1", "on", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1662]BCM3_DoorLockSts value:1"},
+            {"power", "0", "on", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1032]PEPS2_SysPowerMod value:0"},
+            {"power", "2", "off", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1032]PEPS2_SysPowerMod value:2"},
+            {"left", "1", "on", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][68]R_PBOX1_LTurnLmpSts_R_PBox value:1"},
+            {"right", "0", "off", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][75]R_PBOX1_RTurnLmpSts_R_PBox value:0"},
+            {"belt", "1", "off", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=1 m_doorWarn=1 m_seatWarn=0 value=3"},
+            {"door", "1", "on", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=0 m_doorWarn=1 m_seatWarn=1 value=3"},
     };
 
     static void book(String car) throws Exception {
@@ -112,8 +112,8 @@ public class MindCheck {
             if (Topic.of(o.getString("topic")) == null || o.optString("on").isEmpty() || o.optString("off").isEmpty() || o.optString("car").isEmpty() || !Arrays.asList("built", "seed").contains(o.optString("from"))) bad += "缺东西 " + o + "\n";
             for (String[] r : REAL) {
                 if (!r[0].equals(o.getString("topic"))) continue;
-                String v = SignalMatch.logValue(o.getString("key"), SignalMatch.splitLog(r[2]));
-                if (!r[1].equals(v) || !v.equals(o.getString("on")) && !v.equals(o.getString("off"))) bad += r[2] + " → " + v + "\n";
+                String v = SignalMatch.logValue(o.getString("key"), SignalMatch.splitLog(r[3]));
+                if (!r[1].equals(v) || !v.equals(o.getString(r[2]))) bad += r[3] + " → " + v + "\n";
                 seen.add(r[0]);
             }
         }
@@ -125,9 +125,29 @@ public class MindCheck {
         s.hit("power", kp);
         s.seed(new JSONArray().put(new JSONObject(seeds.getJSONObject(3).toString()).put("on", "7")));
         check(s.get("power", kp).optString("on").equals("7") && s.get("power", kp).optInt("n") == 1, "自带的改了就跟着改，次数留着");
+        s.seed(seeds);
         s.mark("power", kp, "bad");
         s.seed(seeds);
         check(s.get("power", kp).optString("state").equals("bad"), "用户说过不对的，不会被自带的盖回来");
+
+        /* 自带的写反了，后来改正：1.8.0 头一次发的那版，锁车和解锁就是反的 */
+        String kl = seeds.getJSONObject(0).getString("key");
+        JSONArray wrong = new JSONArray().put(new JSONObject(seeds.getJSONObject(0).toString()).put("on", "2").put("off", "1"));
+        Book x = new Book(new File(dir, "old car.json"), null), y = new Book(new File(dir, "old phone.json"), null);
+        x.seed(wrong);
+        x.hit("lock", kl);
+        y.merge(x.json());
+        x.mark("lock", kl, "bad");
+        y.merge(x.json());
+        x.seed(seeds);
+        JSONObject now = x.get("lock", kl);
+        check(now.optString("on").equals("1") && now.optString("off").equals("2") && now.optString("state").isEmpty() && now.optInt("n") == 1, "自带的读数改正了，照着错的标的「不对」就不算了");
+        check(!x.merge(y.json()) && y.merge(x.json()) && y.get("lock", kl).optString("on").equals("1") && y.get("lock", kl).optString("state").isEmpty(), "手机上旧的那份不会带回来，还会跟着换成新的");
+        rev = x.rev();
+        x.seed(seeds);
+        x.put(row("lock", kl, "2", "1"));
+        x.seed(seeds);
+        check(x.rev() == rev + 1 && x.get("lock", kl).optString("on").equals("2"), "用户自己识别出来的，自带的不去改");
     }
 
     // ---------------------------------------------------------------- 识别时问 AI

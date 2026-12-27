@@ -60,7 +60,7 @@
   /* TEACH 是 1.7 的手机认得的三种，TOPIC 是 1.8 起每个场景靠哪一种信号 */
   var TEACH = {lock: 'lock', unlock: 'lock', belt: 'belt', reverse: 'reverse', drive: 'reverse', park: 'reverse', neutral: 'reverse'}, TOPIC = {unlock: 'lock', park: 'drive', start: 'power', off: 'power'};
   /* 十二种信号识别出来是什么样 */
-  var HITS = {lock: [['车外系统日志 BCM3_DoorLockSts', '锁车是 2，解锁是 1'], ['车外系统日志 HMI LockCar', '锁车是 1，解锁是 0']], belt: [['车外系统日志 seatWarn', '系上是 0，解开是 1']], reverse: [['车外系统日志 TCM_GearLvrPos', '挂倒挡是 7，挂回 P 挡是 1']],
+  var HITS = {lock: [['车外系统日志 BCM3_DoorLockSts', '锁车是 1，解锁是 2'], ['车外系统日志 HMI LockCar', '锁车是 0，解锁是 1']], belt: [['车外系统日志 seatWarn', '系上是 0，解开是 1']], reverse: [['车外系统日志 TCM_GearLvrPos', '挂倒挡是 7，挂回 P 挡是 1']],
     low: [['车外系统日志 BMS_BattSOC', '读数 763，换算过来是 76%'], ['车外系统日志 PEPS_KeyBat', '读数 76']]};
   function hits(t) { return (HITS[t] || [['车外系统日志 ' + t + '_Sts', '第一步是 1，第二步是 0'], ['车外系统日志 ' + t + '_Req', '第一步是 3，第二步是 0']]).map(function (x) { return {label: x[0], detail: x[1], why: ''}; }); }
   var learned = {};
@@ -130,7 +130,7 @@
   /* 信号记忆库，样子和 Book.java 存的一样 */
   var CAR = 'noch sa8155_v35_p02', T400 = '坦克 400 Hi4-T 2024', LOG = 'log:avasSvr slog # [signalAdapter][#]';
   var book = {rev: 1, use: {}, car: CAR, labels: {}, list: [
-    ['lock', LOG + 'BCM#_DoorLockSts value:#@3', '2', '1', 'built', 12, '', 'BCM_DoorLockSts'], ['lock', 'log:HMI HMI # LockCar=#@1', '1', '0', 'learn', 0, 'bad', 'LockCar'], ['belt', 'log:HMI HMI # seatWarn=#@1', '0', '1', 'built', 3, '', 'seatWarn'],
+    ['lock', LOG + 'BCM#_DoorLockSts value:#@3', '1', '2', 'built', 12, '', 'BCM_DoorLockSts'], ['lock', 'log:HMI HMI # LockCar=#@1', '0', '1', 'learn', 0, 'bad', 'LockCar'], ['belt', 'log:HMI HMI # seatWarn=#@1', '0', '1', 'built', 3, '', 'seatWarn'],
     ['reverse', LOG + 'TCM#_GearLvrPos value:#@3', '7', '1', 'learn', 31, '', 'TCM_GearLvrPos'], ['door', LOG + 'BCM#_DrvDoorSts value:#@3', '1', '0', 'pick', 5, '', 'BCM_DrvDoorSts'], ['charge', LOG + 'OBC#_CpSts value:#@3', '1', '0', 'ai', 0, '', 'OBC_CpSts'],
     ['hazard', LOG + 'BCM#_HzrdReq value:#@3', '1', '0', 'pick', 0, 'gone', 'BCM_HzrdReq']].map(function (x) {
       var o = {topic: x[0], key: x[1], on: x[2], off: x[3], from: x[4], car: CAR, at: x[4] === 'built' ? 0 : t0 - 86400000, n: x[5], state: x[6]};

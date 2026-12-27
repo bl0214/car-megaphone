@@ -158,16 +158,19 @@ public final class Book {
         if (System.currentTimeMillis() - savedAt > LAZY_MS) save();
     }
 
-    /** 软件自带的：用户动过的不覆盖，自带的那份改了就跟着改 */
+    /** 软件自带的：自带的那份改了就跟着改，用户自己识别出来的不覆盖、标过的记号留着 */
     public synchronized void seed(JSONArray a) {
         boolean more = false;
         for (int i = 0; i < a.length(); i++) {
             JSONObject o = a.optJSONObject(i);
             if (!fine(o)) continue;
             JSONObject was = all.get(id(o.optString("topic"), o.optString("key")));
-            if (was != null && was.optLong("at") > 0) continue;
+            if (was != null && !was.optString("from").matches("built|seed")) continue;
+            /* 读数改了，是自带的以前写错了：照着错的标的「不对」也不算了。时间写成现在，手机上那份才会跟着换 */
+            boolean fixed = was != null && !(was.optString("on").equals(o.optString("on")) && was.optString("off").equals(o.optString("off")));
             try {
-                JSONObject c = new JSONObject(o.toString()).put("at", 0).put("n", was == null ? 0 : was.optInt("n")).put("state", "");
+                JSONObject c = new JSONObject(o.toString()).put("at", was == null ? 0 : fixed ? Math.max(System.currentTimeMillis(), was.optLong("at") + 1) : was.optLong("at"))
+                        .put("n", was == null ? 0 : was.optInt("n")).put("state", was == null || fixed ? "" : was.optString("state"));
                 if (c.optString("from").length() == 0) c.put("from", "seed");
                 if (was != null && was.toString().equals(c.toString())) continue;
                 all.put(id(c.optString("topic"), c.optString("key")), c);

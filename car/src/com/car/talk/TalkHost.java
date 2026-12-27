@@ -1021,7 +1021,7 @@ public class TalkHost {
     private void reset() {
         stopAll();
         java.util.Set<String> keep = new java.util.HashSet<String>(CarState.kept());
-        java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "log_heard", "log_lock_is", "log_prnd", "low_seen",
+        java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "lock_turned", "log_heard", "log_prnd", "low_seen",
                 "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said");
         SharedPreferences.Editor e = sp.edit();
         for (String k : sp.getAll().keySet()) if (!keep.contains(k)) e.remove(k);

@@ -83,8 +83,12 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         this.to = to;
         known = new TreeSet<String>(Arrays.asList(sp.getString("log_heard", "").split(",")));
         known.remove("");
-        car.lockIs = sp.getString("log_lock_is", "");
         car.prnd = sp.getBoolean("log_prnd", false);
+        if (!sp.getBoolean("lock_turned", false)) {
+            /* 以前把锁车、解锁认反了，那时候照着反的学会的、记下的都不要，用自带的 */
+            if (Boolean.FALSE.equals(agrees())) drop(SignalMatch.LOCK);
+            sp.edit().putBoolean("lock_turned", true).remove("log_lock_is").apply();
+        }
     }
 
     void start() {
@@ -228,15 +232,16 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         catch (RuntimeException e) { return null; }
     }
 
-    /** 1.6.0 时学的，和现在自带的其实是同一行：换成自带的，那个更准 */
+    /** 学会的和自带的其实是同一行：换成自带的，那个更准。锁车学出来是反着的就听学会的，别的车可能真是那样 */
     private void tidy() {
-        Sig l = load(SignalMatch.LOCK), b = load(SignalMatch.BELT);
-        if (l != null && l.key.contains("_DoorLockSts value:#@") && l.off.equals("1") && !l.on[0].contains("|")) {
-            sp.edit().putString("log_lock_is", l.on[0]).apply();
-            car.lockIs = l.on[0];
-            forgetQuietly(SignalMatch.LOCK);
-        }
+        Sig b = load(SignalMatch.BELT);
+        if (Boolean.TRUE.equals(agrees())) forgetQuietly(SignalMatch.LOCK);
         if (b != null && b.key.contains("seatWarn=#")) forgetQuietly(SignalMatch.BELT);
+    }
+    /** 学会的锁车信号和自带的方向一不一样 */
+    private Boolean agrees() {
+        String p = pre(SignalMatch.LOCK);
+        return CarLog.agrees(sp.getString(p + "_key", ""), sp.getString(p + "_lock", ""), sp.getString(p + "_unlock", ""));
     }
     private void forgetQuietly(String topic) {
         Log.i(TAG, "学过的" + topic + "信号就是自带的那一行，用自带的");
@@ -593,7 +598,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 检查结果里用的几行 */
     String about() {
         StringBuilder b = new StringBuilder("车辆属性").append(VehicleMonitor.toy() ? "是系统自带的样板数据，没有用\n" : "是真的\n");
-        b.append("车外日志：连续听了 ").append(tail == null ? 0 : tail.steadyMs() / 1000).append(" 秒，报得出的 ").append(known).append("，锁着时的数字 ").append(car.lockIs.length() == 0 ? "没学过" : car.lockIs).append('\n');
+        b.append("车外日志：连续听了 ").append(tail == null ? 0 : tail.steadyMs() / 1000).append(" 秒，报得出的 ").append(known).append('\n');
         for (Sig x : sigs.values()) b.append("学会的 ").append(x.topic).append("：").append(x.key).append("，").append(Arrays.toString(x.on)).append(" / ").append(x.off)
                 .append(x.hold > 0 ? "，停了 " + x.hold + " 毫秒算没了" : "").append("，现在 ").append(x.last()).append('\n');
         JSONArray a = now();
