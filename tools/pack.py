@@ -25,6 +25,7 @@ def shell(manifest):
 
 def main():
     base, dex, manifest, out = sys.argv[1:5]
+    sys.stdout.reconfigure(encoding='utf-8')        # GitHub 上是英文 Windows，默认的编码写不出中文
     with open(manifest, encoding='utf-8') as f:
         mark = shell(f.read())
     # 重新写一遍 zip（而不是往里追加），避免 zipalign 报 header mismatch
