@@ -9,8 +9,8 @@ var H = window.CarTalkHost, S = null, tab = 'talk';
 // ------------------------------------------------------------------ 小工具
 
 function $(s, el) { return (el || document).querySelector(s); }
-/** 内容变了才重画。正拖着的那一组先不动，放下手再画（jig.js） */
-function put(el, html) { if (el && el._h !== html && !(JIG.drag && el.contains(JIG.drag.el))) { el._h = html; el.innerHTML = html; } }
+/** 内容变了才重画。手指正按着、拖着的那一组先不动，放下手再画（jig.js） */
+function put(el, html) { if (el && el._h !== html && !jigHolds(el)) { el._h = html; el.innerHTML = html; } }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 function clock(ms) { var s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
 function secs(ms) { return (ms / 1000).toFixed(1); }

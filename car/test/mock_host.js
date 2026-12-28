@@ -170,7 +170,7 @@
         if (m.think && i++ < 6) return setTimeout(more, 60);
         m.think = false;
         m.now = all.slice(0, m.now.length + 6);
-        if (m.now.length < all.length) return setTimeout(more, 30);
+        if (m.now.length < all.length) return setTimeout(more, d.aiSlow || 30);
         m.busy = m.now = '';
         done(all);
       })();

@@ -1,6 +1,7 @@
 /*
  * 用车机同版本的 Chromium 66 打开界面，像手指一样去点，并截图。
  * 用法: node --experimental-websocket test/browser.js <chrome.exe> <输出目录> [只跑某几步,逗号分隔]
+ * SLOW=6 把浏览器调慢六倍再跑，看看有没有按毫秒猜的检查：GitHub 上的机器慢，那种在那边才会不过
  */
 const {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const [chrome, out, only] = process.argv.slice(2);
@@ -30,10 +31,18 @@ async function go(url, sel) {
 }
 /** 截图时浏览器会把画面临时放大一倍，截完再改回来。没改回来就去按，会按到别处：截过图的，按之前等它重新画过两遍 */
 let shaken = false;
-const still = async () => { if (shaken) { shaken = false; await js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})'); } };
+const drawn = () => js('new Promise(function(r){requestAnimationFrame(function(){requestAnimationFrame(function(){setTimeout(r,50)})})})');
+const still = async () => { if (shaken) { shaken = false; await drawn(); } };
 const touch = async (type, x, y) => { const up = type === 'touchEnd' || type === 'touchCancel'; if (!up) await still(); return send('Input.dispatchTouchEvent', {type, touchPoints: up ? [] : [{x, y}]}); };
+/** 要按的东西在哪。还没出来就等它出来，还在动（弹层正往上滑）就等它停稳再按，最多等 8 秒：机器一慢，过了几百毫秒也不一定好了 */
 async function at(sel, n) {
-  const p = await js(`(function(){var e=document.querySelectorAll(${JSON.stringify(sel)})[${n || 0}];if(!e)return null;e.scrollIntoView({block:'nearest'});var r=e.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+  const p = await js(`new Promise(function(ok){var t=Date.now(),was=[0,0],same=0;(function look(){
+    var e=document.querySelectorAll(${JSON.stringify(sel)})[${n || 0}],late=Date.now()-t>8000,r,p;
+    if(!e)return late?ok(null):setTimeout(look,50);
+    e.scrollIntoView({block:'nearest'});r=e.getBoundingClientRect();p=[r.left+r.width/2,r.top+r.height/2];
+    same=Math.abs(p[0]-was[0])<3&&Math.abs(p[1]-was[1])<3?same+1:0;was=p;
+    if(late||same>1)return ok(p);                       // 刚要动的头一两帧看着也是不动的，连着三帧没动才算
+    requestAnimationFrame(look)})()})`);
   if (!p) throw new Error('页面上没有 ' + sel);
   return p;
 }
@@ -425,10 +434,10 @@ const STEPS = {
   /* 长按排一排：首页的常用句、场景能挑的声音 */
   async jig() {
     const on = () => js(`document.body.dataset.jigging||''`), cell = ref => `.cell[data-ref="${ref}"]`, order = box => js(`jigRefs(document.querySelector('${box}'))`), seen = sel => js(`(function(){var e=document.querySelector(${JSON.stringify(sel)});return !!e&&e.offsetWidth>0})()`);
-    /** 按住一块不放，等它晃起来（已经在排了，就是等它能拖） */
-    const hold = async (sel, ms) => { const p = await at(sel); await touch('touchStart', p[0], p[1]); await sleep(ms || 620); return p; };
-    const slide = async (a, b) => { for (let i = 1; i <= 10; i++) { await touch('touchMove', a[0] + (b[0] - a[0]) * i / 10, a[1] + (b[1] - a[1]) * i / 10); await sleep(25); } await sleep(120); };
-    const drop = async () => { await touch('touchEnd'); await sleep(420); };
+    /** 按住一块不放，到它真的晃起来为止（已经在排了，就是等它能拖）。数着毫秒松手的话，机器一慢就松早了 */
+    const hold = async sel => { const p = await at(sel); await touch('touchStart', p[0], p[1]); await till('!!JIG.drag'); await sleep(60); return p; };
+    const slide = async (a, b) => { for (let i = 1; i <= 10; i++) { await touch('touchMove', a[0] + (b[0] - a[0]) * i / 10, a[1] + (b[1] - a[1]) * i / 10); await sleep(25); } await sleep(120); await drawn(); };
+    const drop = async () => { await touch('touchEnd'); await till('!JIG.drag'); await sleep(200); };
     const all = 'say:thanks,say:sorry,say:after_you,say:excuse,say:beam,say:light,say:move,say:reverse';
 
     await hold(cell('say:sorry'));
@@ -439,7 +448,7 @@ const STEPS = {
     check(!await js('__mock.d.now') && !await js('sheetPaint') && await on() === 'home' && await js('__mock.d.quick') === all, '松手还在排，不会顺带播出去、点到别的按钮，顺序也没动');
     await tap(cell('say:excuse') + ' .say');
     check(!await js('__mock.d.now') && await on() === 'home', '排的时候点方块，不播');
-    let a = await hold(cell('say:thanks'), 230), b = await at(cell('say:light'));
+    let a = await hold(cell('say:thanks')), b = await at(cell('say:light'));
     await slide(a, b);
     check(await js(`document.querySelector('.cell.up').dataset.ref`) === 'say:thanks' && (await order('.quick')).join() === 'say:sorry,say:after_you,say:excuse,say:beam,say:light,say:thanks,say:move,say:reverse', '按住拖到第六个，后面的往前补');
     const [tx, ty] = await js(`(function(){var r=document.querySelector('.cell.up').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
@@ -447,7 +456,7 @@ const STEPS = {
     await shot('jig-drag');
     await drop();
     check(await js('__mock.d.quick') === 'say:sorry,say:after_you,say:excuse,say:beam,say:light,say:thanks,say:move,say:reverse' && !await js(`document.querySelector('.cell.up')`), '松手就记下新的顺序');
-    a = await hold(cell('say:thanks'), 230);
+    a = await hold(cell('say:thanks'));
     await slide(a, [a[0] - W * 0.6, a[1] - HH * 0.9]);
     await drop();
     check(await js('__mock.d.quick') === all, '拖到最前面外头去，就排第一个');
@@ -468,7 +477,15 @@ const STEPS = {
     await tap('.quick .say', 1);
     await sleep(300);
     check(await js('__mock.d.now.id') === chime, '换上的提示音点一下就播');
-    await js('__mock.d.now=null;refresh()');
+    /* 声音放完，界面要重画。正赶上手指按着的那半秒，不能把手指底下那块换掉 */
+    const ring = `!!document.querySelector('.quick .play')`;
+    await till(ring);
+    a = await at(cell('say:move'));
+    await touch('touchStart', a[0], a[1]); await sleep(150); await js('__mock.d.now=null;refresh()');
+    check(await till('!!JIG.drag'), '按着的时候声音正好放完，长按照样认');
+    await drop();
+    check(!await js(ring) && await on() === 'home', '放下手，放完的样子也补上了');
+    await tap(doing('jigEnd'));
     await hold(cell('say:move'));
     await drop();
     check(await js('goBack()') === true && await on() === '', '按返回也是排完了');
@@ -491,7 +508,7 @@ const STEPS = {
     await shot('jig-scene');
     await drop();
     check(await sound('unlock') === 'default' && !await js('__mock.d.now'), '长按不会顺带选上、也不响');
-    a = await hold(cell(was[0]), 230); b = await at(cell(was[2]));
+    a = await hold(cell(was[0])); b = await at(cell(was[2]));
     await slide(a, b);
     await drop();
     check((await deck()).chime.slice(0, 3).join() === [was[1], was[2], was[0]].join(), '拖动换位置，记在车机上');
@@ -506,10 +523,9 @@ const STEPS = {
     await touch('touchEnd');
     await sleep(200);
     await js(`document.querySelector('.detail .scroll').scrollTop=0`);
-    a = await hold(cell(was[4]), 230);
+    a = await hold(cell(was[4]));
     await slide(a, [a[0], HH - 190]);
-    await sleep(900);
-    check(await js(`document.querySelector('.detail .scroll').scrollTop`) > 100, '拖到最下边，列表自己往下滚');
+    check(await till(`document.querySelector('.detail .scroll').scrollTop>100`), '拖到最下边，列表自己往下滚');
     await drop();
     await tap(doing('jigEnd'));
     await tap(doing('scene:door'));
@@ -663,11 +679,12 @@ const STEPS = {
     await js(`Do.mindHelp()`);
     check(await till(`/余额不够了/.test($('.chat').textContent)&&!!$('[data-do=mindAgain]')`), '没答上来说原因，能再问');
     await shot('mind-bad');
-    await js(`__mock.d.aiBad=''`);
+    await js(`__mock.d.aiBad='';__mock.d.aiSlow=500`);            // 说慢点，来得及打断
     await tap(doing('mindAgain'));
     check(await till(`MD.busy==='ask'&&MD.now.length>4`), '再问一次');
     await tap(doing('mindStop'));
     check(await till(`!MD.busy&&/……$/.test(MD.turns[MD.turns.length-1].text)`), '不想听了就停');
+    await js('__mock.d.aiSlow=0');
     await tap(doing('mindClear'));
     await sleep(100);
     check(await js(`!MD.turns.length&&!!$('.asks')`), '清掉聊天');
@@ -1143,6 +1160,7 @@ const STEPS = {
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', {width: W, height: HH, deviceScaleFactor: 1, mobile: false});
     await send('Emulation.setTouchEmulationEnabled', {enabled: true});
+    if (process.env.SLOW) await send('Emulation.setCPUThrottlingRate', {rate: +process.env.SLOW});
     /* 没有显卡帮忙，铺着背景的页面每一帧都要多算一整张图，几份一起跑就挤了：背景只在 back 里看 */
     await go('http://127.0.0.1:' + HTTP + '/' + (process.env.Q || '?bg=0'), '[data-tab]');
     await sleep(1200);

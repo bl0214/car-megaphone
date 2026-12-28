@@ -27,6 +27,8 @@ bash tools/test.sh                     # 全部自检，分几拨一起跑，六
 
 只想跑一样：`phone/test.sh` 后面写 `logic` 或 `ui`，`car/test.sh` 后面写 `logic`、`channel`、`ui`。车外通道的检查是按真实时间放声音的，电脑太忙会误报，所以那几份单独一拨。
 
+界面检查前面加 `SLOW=3`，会把浏览器调慢三倍再跑。GitHub 上的机器慢，赶得不巧才会出的毛病在那边才露头，推之前这样跑一遍，自己电脑上就看得到。
+
 推到 `main` 或提 PR 后，GitHub Actions 会做同样的事：全部自检 → 打两个包 → 装进 Android 9（车机就是 9）和 14 的模拟器，看能不能打开，再像用户那样更新：从上一个发布版更新到这一版，直接盖着装一遍，还有从这一版更新到以后的新版（用临时密钥现做的几个包，见 `tools/make-ladder.sh`）。每次的包都在 [Actions](https://github.com/shimmerjordan/car-megaphone/actions/workflows/build.yml) 里。文件名带 `-testkey` 的是临时密钥签的，和正式版不能互相覆盖。
 
 改了界面，重拍一次说明里的截图：

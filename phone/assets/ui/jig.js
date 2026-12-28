@@ -4,11 +4,11 @@
  * 和手机桌面上排图标一个用法。车机端和手机端各放一份，两份一模一样（contract_test.js 会核对）。
  *
  * 页面把一组放进 <div data-jig="home 或 scene">，每一块用 jigCell() 包起来。晃不晃、角上的按钮露不露，只靠 body 上的
- * 记号和样式，不重画：手指正按着的那一块要是被换成新的，后面的拖动就收不到了。拖着的时候 put() 也不动这一组。
+ * 记号和样式，不重画：手指正按着的那一块要是被换成新的，后面的拖动就收不到了。从按下去到放下手，put() 都不动这一组。
  *
  * 页面要给的：JIG.api（交给车机）、JIG.load（把行车语、提示音的单子读来）、JIG.now（正看着哪个场景）、JIG.buzz（震一下）。
  */
-var JIG = {on: '', drag: null, wait: 0, id: 0, x: 0, y: 0, px: 0, py: 0, sent: {}, take: null, api: null, load: null, now: null, buzz: function () { }};
+var JIG = {on: '', cell: null, drag: null, wait: 0, id: 0, x: 0, y: 0, px: 0, py: 0, sent: {}, take: null, api: null, load: null, now: null, buzz: function () { }};
 /** 首页最多放几句 */
 var JIG_MOST = 8;
 
@@ -18,6 +18,8 @@ function jigCell(ref, html) {
 }
 function jigCells(box) { return [].filter.call(box.children, function (c) { return c.dataset.ref; }); }
 function jigRefs(box) { return jigCells(box).map(function (c) { return c.dataset.ref; }); }
+/** 手指按着的那块在不在 el 里。声音放完、状态变了都会重画，正赶上按着的那半秒，长按就丢了 */
+function jigHolds(el) { return !!JIG.cell && el.contains(JIG.cell); }
 function jigFind(ref) { return [].filter.call(document.querySelectorAll('#view .cell'), function (c) { return c.dataset.ref === ref; })[0]; }
 
 function jigBegin(group) {
@@ -232,12 +234,16 @@ function jigLand(e) {
   clearTimeout(JIG.wait);
   JIG.wait = 0;
   var d = JIG.drag;
+  if (!d && JIG.cell) {                                // 只是点了一下、滑了一下：按着的时候没重画的，等点击过去了补上
+    JIG.cell = null;
+    setTimeout(function () { V[tab].paint(); }, 100);
+  }
   if (!d || d.down) return;
   d.down = true;
   d.el.classList.remove('up');
   d.el.style.transform = '';                           // 落回自己的格子
   setTimeout(function () {
-    JIG.drag = null;
+    JIG.drag = JIG.cell = null;
     if (jigRefs(d.box).join() !== d.was) jigSave(d.box.dataset.jig, d.box.dataset.set, jigRefs(d.box)); else V[tab].paint();
   }, 210);
 }
