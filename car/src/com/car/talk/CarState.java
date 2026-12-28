@@ -75,6 +75,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private boolean soon;
     /** 正在听的这一行是多久以前打的 */
     private long old;
+    /** 上一次记下的闪灯 */
+    private long flash;
     private long darkAt;
     private volatile String seen = "";
 
@@ -95,11 +97,20 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         }
     }
 
+    /** 车机刚开机，别的都还没起来：先听着车外的日志，照上回听的那几样。上回什么都没听到过的车不用 */
+    static void ahead(Context c) {
+        SharedPreferences sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
+        String past = sp.getString("log_past", "");
+        boolean any = false;
+        for (String k : Scenes.KEYS) any |= sp.getBoolean("scene_on_" + k, false);
+        if (past.length() == 0 || !any) return;
+        ChannelStore.init(c);
+        LogTail.ahead(sp.getString("log_from", ""), past.split("\n"), OLD_LINES);
+    }
+    private static final int OLD_LINES = 40;
+
     void start() {
-        if (justBooted()) {
-            logic.boot(System.currentTimeMillis());
-            boot.booted();
-        }
+        if (justBooted()) logic.boot(System.currentTimeMillis(), boot.booted());
         VehicleMonitor.setSignalListener(this);
         VehicleMonitor.getShared(app).start();
         look();                 // 先记下现在的样子；不然什么都读不到时，第一次熄屏会被当成「初始状态」漏掉
@@ -190,7 +201,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private boolean sourced(String topic) {
         if (SignalMatch.LOCK.equals(topic)) return VehicleMonitor.doorLocked() != null || known.contains("lock");
         if (SignalMatch.BELT.equals(topic)) return VehicleMonitor.belted() != null || known.contains("belt");
-        if (Topic.gear(topic)) return VehicleMonitor.gearCanonical().length() > 0 || car.prnd;
+        if (Topic.gear(topic)) return builtGear();
         if ("left".equals(topic) || "right".equals(topic)) return VehicleMonitor.turnState() >= 0 || known.contains("turn");
         if ("hazard".equals(topic)) return VehicleMonitor.hazard() != null || known.contains("turn");
         if ("door".equals(topic)) return VehicleMonitor.doorOpen() != null || known.contains("door");
@@ -198,6 +209,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if ("charge".equals(topic)) return VehicleMonitor.chargeConnected() != null;
         return VehicleMonitor.battery() >= 0;
     }
+
+    /** 挡位不用学就知道 */
+    private boolean builtGear() { return VehicleMonitor.gearCanonical().length() > 0 || known.contains("lever") || car.prnd; }
 
     /** 记忆库里的哪些可以顶上 */
     private void recall() {
@@ -247,6 +261,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         Sig b = load(SignalMatch.BELT);
         if (Boolean.TRUE.equals(agrees())) forgetQuietly(SignalMatch.LOCK);
         if (b != null && b.key.contains("seatWarn=#")) forgetQuietly(SignalMatch.BELT);
+        if (known.contains("lever")) for (String[] k : Sig.GEARS) {
+            Sig g = load(k[0]);
+            if (g != null && g.key.contains("_TGS_LEVER") && g.part.length == 1 && k[1].equals(CarLog.lever(g.on[0]))) forgetQuietly(k[0]);
+        }
     }
     /** 学会的锁车信号和自带的方向一不一样 */
     private Boolean agrees() {
@@ -289,8 +307,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             watch = new SignalWatch(app, rest.toArray(new String[0]), this);
             watch.start();
         }
-        tail = new LogTail(sources(logs), new String[]{CarLog.PAST[0], past.toString()}, 40, !logs.isEmpty() || !known.isEmpty(), this);
-        tail.start();
+        String from = sources(logs), old = CarLog.PAST[0] + "\n" + past;
+        boolean must = !logs.isEmpty() || !known.isEmpty();
+        tail = LogTail.join(from, old.split("\n"), OLD_LINES, must, this);
+        if (must && !(from.equals(sp.getString("log_from", "")) && old.equals(sp.getString("log_past", "")))) sp.edit().putString("log_from", from).putString("log_past", old).apply();
     }
 
     /** 听哪几个程序：自带认得的、学会的，还有记忆库里也许用得上的。空 = 全听 */
@@ -354,11 +374,19 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             }
             if (!got) return;
             if (known.addAll(car.heard)) remember();
+            if (car.flashAt != flash) {
+                flash = car.flashAt;
+                Log.i(TAG, "两边的转向灯一起亮了" + (age > 1000 ? "，" + age / 1000 + " 秒前" : ""));
+            }
             if (car.prnd && !sp.getBoolean("log_prnd", false)) {
                 Log.i(TAG, "开起来看出了挡位数字的顺序：0 1 2 3 是 P R N D");
                 sp.edit().putBoolean("log_prnd", true).apply();
             }
-            if (age < 0 || age > JUST_NOW_MS) { logic.settle(snap()); return; }
+            if (age < 0 || age > JUST_NOW_MS) {
+                logic.settle(snap());
+                if (logic.owing()) again();
+                return;
+            }
             old = age;
             hits = step(was, power);
             old = 0;
@@ -388,7 +416,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         int now = ignition();
         Sig lock = sigs.get(SignalMatch.LOCK), pow = sigs.get("power");
         boolean settled = tail != null && tail.steadyMs() > SETTLED_MS;
-        if (was == null && is != null && (lock != null ? lock.first() : settled || !is && !fresh())) logic.before(!is, -1);
+        /* 刚开机时会把原来的样子报一遍，不算；可要是灯也跟着闪了，就是真有人在锁车、解锁 */
+        boolean flashed = car.flashAt > 0 && Math.abs(System.currentTimeMillis() - old - car.flashAt) <= LockRule.FLASH;
+        if (was == null && is != null && (lock != null ? lock.first() : settled || flashed || !is && !fresh())) logic.before(!is, -1);
         if (power < 0 && now >= 0 && (pow != null ? pow.first() : settled || car.power > 1)) logic.before(null, now >= 4 ? 1 : 4);
         return step();
     }
@@ -408,18 +438,22 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             if (lock != null && lock.log()) lock.forget();
         }
         /* 转向灯是闪的，关掉时没有一行告诉我们，得自己接着看 */
-        boolean live = car.flashing(s.now);
+        boolean live = car.flashing(s.now) || logic.soon();
         for (Sig x : sigs.values()) live |= x.live(s.now);
-        if (live && !soon) {
-            soon = true;
-            clock.schedule(new Runnable() {
-                @Override public void run() {
-                    synchronized (CarState.this) { soon = false; }
-                    look();
-                }
-            }, 200, TimeUnit.MILLISECONDS);
-        }
+        if (live) again();
         return hits;
+    }
+
+    /** 过 200 毫秒再看一次 */
+    private void again() {
+        if (soon) return;
+        soon = true;
+        clock.schedule(new Runnable() {
+            @Override public void run() {
+                synchronized (CarState.this) { soon = false; }
+                look();
+            }
+        }, 200, TimeUnit.MILLISECONDS);
     }
 
     private void look() {
@@ -463,13 +497,14 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         SceneLogic.Snap s = new SceneLogic.Snap();
         s.now = System.currentTimeMillis();
         s.old = old;
-        s.gear = gear();
+        s.gear = read();
         float v = VehicleMonitor.speedKmh();
         s.kmh = Math.max(0, v >= 0 ? v : car.kmh);
         s.ignition = ignition();
         s.locked = locked();
         s.guard = car.guard;
         s.guardAt = car.guardAt;
+        s.flashAt = car.flashAt;
         s.door = door(s.now);
         s.turn = turn(s.now);
         s.hazard = hazard(s.now);
@@ -482,11 +517,14 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     }
 
     /** P / R / N / D；- 是认得出不是 P、R，说不准是哪个；空 = 不知道 */
-    String gear() {
-        String mine = Sig.gear(sigs, System.currentTimeMillis());
+    String gear() { return logic.gear(); }
+    /** 信号现在报的挡位，断电以后的也照报 */
+    private String read() {
+        boolean lever = known.contains("lever");
+        String mine = Sig.gear(sigs, System.currentTimeMillis(), !lever);       // 换挡杆自己报得出，就不用从别的挡去推
         if (mine.length() > 0 && !mine.equals("-")) return mine;
         String g = VehicleMonitor.gearCanonical();
-        if (g.length() == 0 && car.prnd) g = CarLog.letter(car.gear, "1", "0");
+        if (g.length() == 0) g = lever ? CarLog.lever(car.gear) : car.prnd ? CarLog.letter(car.gear, "1", "0") : "";
         return g.length() > 0 ? g : mine;
     }
 
@@ -614,7 +652,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             Sig r = sigs.get(SignalMatch.REVERSE);
             String g = gear(), is = g.length() > 0 && !g.equals("-") ? "，现在是 " + g + " 挡" : "";
             if (by.length() > 0) return new String[]{"ok", learned + is};
-            if (VehicleMonitor.gearCanonical().length() > 0 || car.prnd) return new String[]{"ok", "能读到挡位" + is};
+            if (builtGear()) return new String[]{"ok", "能读到挡位" + is};
             /* 倒挡和 P 紧挨着的，后面两个就是 N 和 D；学过任何一个挡位数字，P 就知道了 */
             if (r != null && !CarLog.letter("99", r.on[0], r.off).equals("-") && SignalMatch.isGear(r.key)) return new String[]{"ok", "从倒挡推出来的" + is};
             if ("park".equals(k)) for (Sig x : sigs.values()) if (Topic.gear(x.topic) && SignalMatch.isGear(x.key)) return new String[]{"ok", "从别的挡推出来的" + is};

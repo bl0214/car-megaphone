@@ -37,7 +37,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     static final String[] KEYS = {"lock", "unlock", "reverse", "belt", "low", "left", "right", "drive", "park", "start", "off", "neutral", "hazard", "door", "charge"};
     private static final String[] NAMES = {"锁车", "解锁", "倒车", "安全带", "低电量", "左转", "右转", "起步", "停车", "启动", "熄火", "空挡", "双闪", "开门", "充电"};
     private static final String[] WHEN = {
-            "下车锁车时响一次，行车自动落锁不响", "解锁时响一次。锁久了车机会断电，开好机后头一次开门时补响", "挂进 R 挡就响，退出立刻停", "挂上 D 或 R 挡，主驾还没系安全带时响", "电量掉到下面这个数时响，一趟只响一次",
+            "下车锁车时响一次，插着充电枪也响；行车自动落锁不响", "人在车外解锁时响一次。锁久了车机会断电，要等它开好机再补响", "挂进 R 挡就响，退出立刻停", "挂上 D 或 R 挡，主驾还没系安全带时响", "电量掉到下面这个数时响，一趟只响一次",
             "30 km/h 以下打左转向灯时响，关灯就停", "30 km/h 以下打右转向灯时响，关灯就停",
             "从 P 挡挂到 D 挡时响一次", "挂回 P 挡时响一次", "车通电时响一次", "车断电时响一次",
             "挂进 N 挡时响一次", "打开双闪时响，关掉就停", "停着车开门时响一次，提醒后面来的人", "插上充电枪时响一次"
@@ -139,6 +139,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
             }
             final boolean on = on(key);
             if ("lock".equals(key) || "unlock".equals(key)) locks.happened(name(key) + "：认出来了" + (on ? "" : "，这个场景关着"));
+            if ("start".equals(key) || "off".equals(key)) locks.power("start".equals(key) ? "通电了" : "断电了");
             /* 识别时本来就要反复锁车、开门，别跟着响，会盖住提示 */
             if (learn.running()) { past.add(key, name(key), "正在识别信号，没有响"); continue; }
             boolean late = "unlock".equals(key) && logic.filled;
@@ -362,6 +363,12 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     // ---------------------------------------------------------------- 页面
 
     JSONObject set(JSONObject b) {
+        JSONObject deck = b.optJSONObject("deck");
+        if (deck != null) {                                    // 只是把能挑的声音重新排了排
+            String s = deck.toString();
+            if (s.length() < 20000) sp.edit().putString("scene_deck", s).apply();
+            return json();
+        }
         SharedPreferences.Editor e = sp.edit();
         if (b.has("level")) e.putInt("scene_level", Math.max(0, Math.min(10, b.optInt("level", 7))));
         String k = b.optString("key", "");
@@ -529,6 +536,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
             for (Topic t : Topic.ALL) got.put(t.id, car.has(t.id));
             o.put("learned", got);
             o.put("trial", trial.json()).put("past", past.json()).put("now", car.now());
+            o.put("deck", new JSONObject(sp.getString("scene_deck", "{}")));
             JSONArray a = new JSONArray();
             for (int i = 0; i < KEYS.length; i++) {
                 String k = KEYS[i];

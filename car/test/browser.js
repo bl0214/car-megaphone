@@ -388,8 +388,8 @@ const STEPS = {
     await tap(doing('learnUse:0'));
     await sleep(100);
     check(await js('__mock.scene.learned.lock') && !await js(`document.querySelector('#mask').className`), '选一个用上');
-    /* 倒车：以前没有识别的按钮 */
-    await js('__mock.d.nolearn=2');
+    /* 倒车：认不出挡位的车型上 */
+    await js(`__mock.d.nolearn=2;__mock.scene.list.forEach(function(x){if(x.key==='reverse'){x.sig='learn';x.sig_text='还不知道哪个是倒挡，要识别一次'}});api('scene').then(gotScene)`);
     await tap(doing('scene:reverse'));
     check(await text('.detail .top .hi') === '识别倒挡信号' && /还不知道哪个是倒挡/.test(await text('.detail .top')), '倒车也有识别按钮，说清楚还没认出倒挡');
     await tap(doing('learn:reverse'));
@@ -422,6 +422,120 @@ const STEPS = {
   },
   /* 最近说过的 10 句 */
   /* 每个场景都能识别；电量照着数去找；认准的进记忆库 */
+  /* 长按排一排：首页的常用句、场景能挑的声音 */
+  async jig() {
+    const on = () => js(`document.body.dataset.jigging||''`), cell = ref => `.cell[data-ref="${ref}"]`, order = box => js(`jigRefs(document.querySelector('${box}'))`), seen = sel => js(`(function(){var e=document.querySelector(${JSON.stringify(sel)});return !!e&&e.offsetWidth>0})()`);
+    /** 按住一块不放，等它晃起来（已经在排了，就是等它能拖） */
+    const hold = async (sel, ms) => { const p = await at(sel); await touch('touchStart', p[0], p[1]); await sleep(ms || 620); return p; };
+    const slide = async (a, b) => { for (let i = 1; i <= 10; i++) { await touch('touchMove', a[0] + (b[0] - a[0]) * i / 10, a[1] + (b[1] - a[1]) * i / 10); await sleep(25); } await sleep(120); };
+    const drop = async () => { await touch('touchEnd'); await sleep(420); };
+    const all = 'say:thanks,say:sorry,say:after_you,say:excuse,say:beam,say:light,say:move,say:reverse';
+
+    await hold(cell('say:sorry'));
+    check(await on() === 'home' && await seen('.ex.del') && await seen('.ex.swp') && await js('getComputedStyle(document.querySelector(".cell:not(.up) .in")).animationName') !== 'none', '首页的常用句长按：都晃起来，角上露出换、拿掉');
+    await shot('jig-home');
+    await js(`document.querySelectorAll('.quick .swp')[5].click();document.querySelectorAll('.quick .del')[3].click()`);
+    await drop();
+    check(!await js('__mock.d.now') && !await js('sheetPaint') && await on() === 'home' && await js('__mock.d.quick') === all, '松手还在排，不会顺带播出去、点到别的按钮，顺序也没动');
+    await tap(cell('say:excuse') + ' .say');
+    check(!await js('__mock.d.now') && await on() === 'home', '排的时候点方块，不播');
+    let a = await hold(cell('say:thanks'), 230), b = await at(cell('say:light'));
+    await slide(a, b);
+    check(await js(`document.querySelector('.cell.up').dataset.ref`) === 'say:thanks' && (await order('.quick')).join() === 'say:sorry,say:after_you,say:excuse,say:beam,say:light,say:thanks,say:move,say:reverse', '按住拖到第六个，后面的往前补');
+    const [tx, ty] = await js(`(function(){var r=document.querySelector('.cell.up').getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()`);
+    check(Math.abs(tx - b[0]) < 6 && Math.abs(ty - b[1]) < 6, '拖着的那块跟着手指');
+    await shot('jig-drag');
+    await drop();
+    check(await js('__mock.d.quick') === 'say:sorry,say:after_you,say:excuse,say:beam,say:light,say:thanks,say:move,say:reverse' && !await js(`document.querySelector('.cell.up')`), '松手就记下新的顺序');
+    a = await hold(cell('say:thanks'), 230);
+    await slide(a, [a[0] - W * 0.6, a[1] - HH * 0.9]);
+    await drop();
+    check(await js('__mock.d.quick') === all, '拖到最前面外头去，就排第一个');
+    await tap(cell('say:beam') + ' .del');
+    check(await js('__mock.d.quick') === all.replace('say:beam,', '') && await js(`document.querySelectorAll('.quick .cell').length`) === 7 && await seen('.quick .add'), '右上角拿掉一个，空出来的地方能再加');
+    await tap(cell('say:sorry') + ' .swp');
+    check(await js('!!sheetPaint') && !await js(`!!document.querySelector('[data-do="jigTake:say:thanks"]')`) && await js(`!!document.querySelector('[data-do="jigTake:say:beam"]')`), '左上角换一个：列出能挑的，已经摆着的不再列');
+    await till(`document.querySelectorAll('[data-do^="jigTake:chime:"]').length>20`);
+    await shot('jig-pick');
+    const chime = await js(`document.querySelector('[data-do^="jigTake:chime:"]').dataset.do.slice(8)`);
+    await tap(doing('jigTake:' + chime));
+    check((await js('__mock.d.quick')).split(',')[1] === chime && await on() === 'home' && (await text(cell(chime))).length > 1, '换成一个提示音，还在原来的位置');
+    await tap('.quick .add');
+    await tap(doing('jigTake:say:beam'));
+    check((await js('__mock.d.quick')).split(',')[7] === 'say:beam' && !await js(`document.querySelector('.quick .add')`), '再加一个，满八个就不能加了');
+    await tap('.home .tip');
+    check(await on() === '' && !await seen('.ex.del') && await seen('.home .mode .seg'), '点空白处就排完了');
+    await tap('.quick .say', 1);
+    await sleep(300);
+    check(await js('__mock.d.now.id') === chime, '换上的提示音点一下就播');
+    await js('__mock.d.now=null;refresh()');
+    await hold(cell('say:move'));
+    await drop();
+    check(await js('goBack()') === true && await on() === '', '按返回也是排完了');
+    await hold(cell('say:move'));
+    await drop();
+    await tap(doing('jigEnd'));
+    check(await on() === '', '点「完成」');
+    let p = await at('.quick .say', 3);
+    await touch('touchStart', p[0], p[1]); await sleep(100); await touch('touchMove', p[0] + 160, p[1]); await sleep(600); await touch('touchEnd'); await sleep(200);
+    check(await on() === '', '手指滑开了就不算长按');
+
+    /* 场景 */
+    await tap('[data-tab=scene]');
+    await sleep(500);
+    await tap(doing('scene:unlock'));
+    const CH = '.pick[data-set=chime]', SAY = '.pick[data-set=say]', deck = () => js('__mock.scene.deck'), was = await order(CH), sound = k => js(`__mock.scene.list.filter(function(x){return x.key==='${k}'})[0].sound`);
+    check(await js(`document.querySelector('${CH}>button').dataset.do`) === 'sceneSound:default', '默认提示音排最前，不能拿掉');
+    await hold(cell(was[1]));
+    check(await on() === 'scene' && await seen('.detail > .foot .tip'), '场景里的声音长按也晃起来');
+    await shot('jig-scene');
+    await drop();
+    check(await sound('unlock') === 'default' && !await js('__mock.d.now'), '长按不会顺带选上、也不响');
+    a = await hold(cell(was[0]), 230); b = await at(cell(was[2]));
+    await slide(a, b);
+    await drop();
+    check((await deck()).chime.slice(0, 3).join() === [was[1], was[2], was[0]].join(), '拖动换位置，记在车机上');
+    await tap(cell(was[1]) + ' .del');
+    check((await deck()).gone.join() === was[1] && (await order(CH)).indexOf(was[1]) < 0, '拿掉一个');
+    await tap(cell(was[2]) + ' .swp');
+    await tap(doing('jigTake:say:thanks'));
+    check((await deck()).chime[0] === 'say:thanks' && !await js(`!!document.querySelector('${SAY} ${cell('say:thanks')}')`), '提示音换成一句行车语：摆到这一格，原来那组里就不再有');
+    p = await at(cell(was[4]));
+    await touch('touchStart', p[0], p[1]); await sleep(30); await touch('touchMove', p[0], p[1] - 90); await sleep(300);
+    check(!await js('JIG.drag') && !await js('JIG.wait'), '排的时候一滑就走，是滚动，不是拖');
+    await touch('touchEnd');
+    await sleep(200);
+    await js(`document.querySelector('.detail .scroll').scrollTop=0`);
+    a = await hold(cell(was[4]), 230);
+    await slide(a, [a[0], HH - 190]);
+    await sleep(900);
+    check(await js(`document.querySelector('.detail .scroll').scrollTop`) > 100, '拖到最下边，列表自己往下滚');
+    await drop();
+    await tap(doing('jigEnd'));
+    await tap(doing('scene:door'));
+    check((await order(CH))[0] === 'say:thanks' && (await order(CH)).indexOf(was[1]) < 0, '别的场景看到的也是这样排');
+    await tap(cell('say:thanks') + ' button');
+    await sleep(300);
+    check(await sound('door') === 'say:thanks', '平时点一下还是选上');
+    await js('__mock.d.now=null;refresh()');
+    await hold(cell('say:thanks'));
+    await drop();
+    await tap(cell('say:thanks') + ' .del');
+    await sleep(300);
+    check(await sound('door') === 'default' && /换回默认提示音/.test(await text('#toast')), '拿掉的正用着：换回默认提示音，说一声');
+    await tap(doing('jigBack'));
+    check(Object.keys(await deck()).length === 0 && (await order(CH)).join() === was.join(), '全部还原');
+    await js(`Do.sceneSound('${was[3]}')`);
+    await sleep(300);
+    await tap(cell(was[3]) + ' .swp');
+    await tap(doing('jigTake:say:bye'));
+    await sleep(300);
+    check(await sound('door') === 'say:bye' && (await order(CH))[3] === 'say:bye', '换掉的正用着：跟着换成新的');
+    await tap(doing('jigBack'));
+    await tap('[data-tab=talk]');
+    check(await on() === '', '换到别的页，就算排完了');
+    await js(`__mock.d.now=null;__mock.d.quick='${all}';Do.sceneSound&&refresh()`);
+  },
   async learn() {
     await tap('[data-tab=scene]');
     await sleep(300);
@@ -619,9 +733,17 @@ const STEPS = {
   /* 自己的背景 */
   async back() {
     const b = k => js('ED.b.' + k), pic = () => js(`document.body.classList.contains('pic')`), two = async (type, p) => { if (p.length) await still(); return send('Input.dispatchTouchEvent', {type, touchPoints: p.map((q, i) => ({x: q[0], y: q[1], id: i + 1}))}); };
+    await go('http://127.0.0.1:' + HTTP + '/', '[data-tab]');
+    await sleep(600);
     await tap('[data-tab=setup]');
     await tap(doing('page:look'));
-    await shot('back-none');
+    const still = () => js('__mock.back().still'), ACTS = `[].map.call(document.querySelectorAll('.paper .btn'),function(e){return e.textContent}).join()`;
+    check(await pic() && await still() === 'back-dark.webp' && /自带的/.test(await text('.paper')) && await js(ACTS) === '选图片或视频,不用背景', '装上就有一张自带的');
+    await shot('back-own');
+    await js(`__mock.d.theme='light';refresh()`);
+    check(await till(`/back-light/.test(document.querySelector('.paper .crop').innerHTML)`) && await pic(), '换成浅色，跟着换成白天那张');
+    await js(`__mock.d.theme='dark';refresh()`);
+    await sleep(300);
     await tap(doing('bgPick'));
     await sleep(500);
     await shot('back-pick');
@@ -629,7 +751,7 @@ const STEPS = {
     await tap('.shots button', 1);
     await sleep(600);
     await shot('back-edit');
-    check(Math.abs(await js(`(function(){var r=document.querySelector('#sheet .crop').getBoundingClientRect();return r.width/r.height})()`) - 2736 / 1080) < 0.01 && await b('z') === 1 && !await pic(), '取景框和屏幕一个比例，还没点「用这个」就不动现在的背景');
+    check(Math.abs(await js(`(function(){var r=document.querySelector('#sheet .crop').getBoundingClientRect();return r.width/r.height})()`) - 2736 / 1080) < 0.01 && await b('z') === 1 && await js('__mock.back().own'), '取景框和屏幕一个比例，还没点「用这个」就不动现在的背景');
     const [x, y] = await at('#sheet .crop');
     await touch('touchStart', x, y);
     for (let i = 1; i <= 6; i++) await touch('touchMove', x, y - i * 30);
@@ -680,9 +802,14 @@ const STEPS = {
     await shot('back-light');
     await js(`__mock.d.theme='dark';refresh()`);
     await tap('[data-tab=setup]');
+    await shot('back-mine');
+    check(await js(ACTS) === '换一个,调整,用自带的,不用背景' && await js(`(function(){var a=document.querySelectorAll('.paper .btn'),z=a[a.length-1].getBoundingClientRect(),p=document.querySelector('.detail').getBoundingClientRect();return [].every.call(a,function(e){return e.scrollWidth<=e.clientWidth})&&z.right<=p.right})()`), '用着自己的：能换、能调、能换回自带的，四个按钮都放得下');
     await tap(doing('bgOff'));
     await sleep(200);
-    check(!await pic() && /先取景再用上/.test(await text('.paper')), '不用背景，变回原样');
+    check(!await pic() && /先取景再用上/.test(await text('.paper')) && await js(ACTS) === '选图片或视频,用自带的', '不用背景，就是素的');
+    await tap(doing('bgOff:own'));
+    await sleep(200);
+    check(await pic() && await still() === 'back-dark.webp', '还能换回自带的');
   },
   async setup() {
     await tap('[data-tab=setup]');
@@ -786,7 +913,10 @@ const STEPS = {
     await tap(doing('bugGo:0'));
     await sleep(1200);
     check(/没发出去：连不上网/.test(await js(`document.querySelector('#sheet').textContent`)) && await js(`!!document.querySelector('[data-do="bugGo:0"]')`), '没发出去：说原因，能再试');
-    await js('goBack();__mock.d.offline=false');
+    await js('goBack();__mock.d.offline=false;__mock.d.told="";HELP.report()');
+    await sleep(100);
+    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 8 && await js(`mindLabel('report','')`) === '上报问题' && !await js('__mock.d.told'), 'AI 助手给的「上报问题」，点了也是先选哪里不对');
+    await js('goBack()');
     await tap(doing('quit'));
     await shot('sheet-quit');
     await tap(doing('quitGo:never'));
@@ -1013,7 +1143,8 @@ const STEPS = {
     await send('Page.enable');
     await send('Emulation.setDeviceMetricsOverride', {width: W, height: HH, deviceScaleFactor: 1, mobile: false});
     await send('Emulation.setTouchEmulationEnabled', {enabled: true});
-    await go('http://127.0.0.1:' + HTTP + '/' + (process.env.Q || ''), '[data-tab]');
+    /* 没有显卡帮忙，铺着背景的页面每一帧都要多算一整张图，几份一起跑就挤了：背景只在 back 里看 */
+    await go('http://127.0.0.1:' + HTTP + '/' + (process.env.Q || '?bg=0'), '[data-tab]');
     await sleep(1200);
     await js('document.fonts.ready.then(function(){return 1})');
     for (const k of only ? only.split(',') : Object.keys(STEPS)) {

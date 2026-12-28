@@ -4,6 +4,7 @@ import android.os.Environment;
 
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
+import com.car.talk.link.Mind;
 
 import java.io.BufferedWriter;
 import java.io.File;
@@ -22,7 +23,7 @@ import java.util.Locale;
 
 /**
  * 黑匣子：识别信号、试车、刚开机、车门锁动了的时候，把车外系统的日志（去掉刷屏的）一行行原样存成文件，
- * 中间插上提示过什么、认出了什么。认不出信号时全靠它分析，所以不改写、不归类。
+ * 中间插上提示过什么、认出了什么。认不出信号时全靠它分析，所以不改写、不归类，只抹掉蓝牙地址、车架号。
  */
 final class BlackBox {
     /** 识别信号、试车、刚开机、车门锁动了一下 */
@@ -68,6 +69,7 @@ final class BlackBox {
 
     private void put(String s) {
         if (out == null) return;
+        s = Mind.noId(s);
         try {
             out.write(s);
             out.write('\n');

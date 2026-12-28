@@ -15,7 +15,6 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 
-import com.car.talk.link.AppVersion;
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
 import com.car.talk.link.Tell;
@@ -363,12 +362,10 @@ final class Files {
     }
 
     /** 把打好的包发给作者，换回编号。没发出去，包也还在 */
-    private void tell(Job j) throws JSONException {
+    private void tell(Job j) {
         ear.changed();
         try {
-            j.no = Tell.send(pack(), new JSONObject(j.more.toString()).put("app", "手机端").put("car", link.carName)
-                    .put("ver", AppVersion.TEXT + (link.version.length() == 0 ? "" : "，车机 " + AppVersion.show(link.version)))
-                    .put("phone", Build.MANUFACTURER + " " + Build.MODEL + "，Android " + Build.VERSION.RELEASE));
+            j.no = Tell.send(pack());
             Log.i(TAG, "问题上报好了 " + j.no);
         } catch (IOException e) {
             j.fail = e.getMessage() == null || !e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? "网络断了" : e.getMessage();

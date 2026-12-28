@@ -9,6 +9,7 @@ import android.provider.Settings;
 import android.util.DisplayMetrics;
 
 import com.car.talk.link.AppVersion;
+import com.car.talk.link.Mind;
 import com.car.talk.link.Update;
 
 import org.json.JSONObject;
@@ -80,6 +81,8 @@ final class Diag {
         Map<String, String> p = new TreeMap<String, String>(VehicleMonitor.readAll());
         for (Map.Entry<String, String> e : p.entrySet()) s.append(e.getKey()).append(" = ").append(e.getValue()).append('\n');
         if (p.isEmpty()) s.append("标准车辆属性用不上\n");
+        String boots = BootLog.recent(c);
+        if (boots.length() > 0) s.append("最近几次开机：\n").append(boots);
         s.append("上次场景音：").append(Scenes.get(c).lastNote()).append("\n最近认出的动作，新的在前：\n").append(Scenes.get(c).recent());
 
         s.append("\n== 常见的车辆属性，一项项问\n").append(VehicleMonitor.table());
@@ -88,7 +91,7 @@ final class Diag {
         for (String t : new String[]{"system", "global", "secure"}) settings(c, t, s);
 
         s.append("\n== 本软件最近的记录\n").append(log());
-        return s.toString();
+        return Mind.noId(s.toString());
     }
 
     /** 有的车机把车辆状态写在系统设置里。只挑名字像的，账号、网络之类的不碰 */

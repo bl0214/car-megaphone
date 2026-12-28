@@ -1,6 +1,7 @@
 name: 测试和打包
 
-# 推到 main 上的新版本号（只加了 pre 号的也算），测试全过以后自动发布，已经装着的软件下次打开就会问要不要更新
+# 推到 main 上，软件有改动的，测试全过以后自动发布，已经装着的软件下次打开就会问要不要更新。
+# 发哪个版本号由 tools/version.sh 算：CHANGELOG.md 里写了新版本号就发它，没写新的就接着上一次加一个 pre 号
 
 on:
   push:
@@ -20,6 +21,25 @@ defaults:
     shell: bash
 
 jobs:
+  version:
+    name: 版本号
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      name: ${{ steps.v.outputs.name }}
+      code: ${{ steps.v.outputs.code }}
+      last: ${{ steps.v.outputs.last }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with: {fetch-depth: 0}      # 要看得到全部标签
+      - id: v
+        run: |
+          bash tools/version.sh | tee -a "$GITHUB_OUTPUT" > v.txt
+          . ./v.txt
+          [ "$publish" = yes ] && s="这次是 $(bash tools/version.sh show "$name")" || s="和已经发布的 $(bash tools/version.sh show "$name") 一样，只测试，不发布"
+          echo "$s（代号 $code）" | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
     name: ${{ matrix.name }}
     # 脚本是按 Windows 的 Git Bash 写的，和开发用的电脑一样
@@ -29,7 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: 计算和接口, tools: jar28 json, run: bash phone/test.sh logic && bash car/test.sh logic}
+          - {name: 计算和接口, tools: jar28 json, run: bash tools/version_test.sh && python tools/report/test.py && bash phone/test.sh logic && bash car/test.sh logic}
           - {name: 车外通道 1/3, tools: jar28, run: 'bash car/test.sh channel:1/3'}
           - {name: 车外通道 2/3, tools: jar28, run: 'bash car/test.sh channel:2/3'}
           - {name: 车外通道 3/3, tools: jar28, run: 'bash car/test.sh channel:3/3'}
@@ -37,6 +57,7 @@ jobs:
           - {name: 手机界面, tools: chrome, run: bash phone/test.sh ui, shots: phone-ui}
     steps:
       - uses: actions/checkout@v7
+        with: {fetch-depth: 0}
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - uses: actions/setup-node@v7
@@ -57,35 +78,38 @@ jobs:
           path: ${{ runner.temp }}/shots
           retention-days: 7
 
+  # 不等测试，和它们同时做；有一样没过，最后就不发布
   build:
     name: 打包
-    needs: test
+    needs: version
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      NAME: ${{ needs.version.outputs.name }}
+      CODE: ${{ needs.version.outputs.code }}
+      OURS: ${{ github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'yes' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
         with: {distribution: temurin, java-version: 17}
       - name: 下载工具
         run: bash tools/get-tools.sh jar28 jar34 bt >> "$GITHUB_ENV"
-      # 正式密钥只用来签 main 上还没发布过的版本，免得同一个版本号有两份不一样的正式包
+      # 正式密钥只用来签 main 上这次要发布的，免得同一个版本号有两份不一样的正式包
       - name: 准备签名密钥
         env:
-          SIGN_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.SIGN_KEYSTORE_BASE64 || '' }}
-          SIGN_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.SIGN_PASSWORD || '' }}
+          SIGN_KEYSTORE_BASE64: ${{ env.OURS == 'true' && secrets.SIGN_KEYSTORE_BASE64 || '' }}
+          SIGN_PASSWORD: ${{ env.OURS == 'true' && secrets.SIGN_PASSWORD || '' }}
         run: |
-          V=$(grep -oE 'versionName="[^"]+' car/AndroidManifest.xml | cut -d'"' -f2)
-          [ -z "$(git ls-remote origin "refs/tags/v$V")" ] || { echo "$V 已经发布过，用临时密钥"; unset SIGN_KEYSTORE_BASE64 SIGN_PASSWORD; }
           export KEYS="$(cygpath -m "$RUNNER_TEMP")/keys"
           tail=$(bash tools/ci-key.sh)
           printf 'KEYS=%s\nTAIL=%s\n' "$KEYS" "$tail" >> "$GITHUB_ENV"
       - name: 打包手机端和车机端
         run: |
-          v() { grep -oE 'versionName="[^"]+' "$1/AndroidManifest.xml" | cut -d'"' -f2; }
+          bash tools/version.sh stamp "$NAME" "$CODE"
           mkdir -p dist
           # 先打手机端，它会放进车机端里，手机扫车机上的码就能装
-          ( bash tools/build-phone.sh "$(pwd -W)/dist/car-megaphone-phone-$(v phone)$TAIL.apk" &&
-            bash tools/build-car.sh "$(pwd -W)/dist/car-megaphone-car-$(v car)$TAIL.apk" ) 2>&1 | tee "$RUNNER_TEMP/log.txt" || {
+          ( bash tools/build-phone.sh "$(pwd -W)/dist/car-megaphone-phone-$NAME$TAIL.apk" &&
+            bash tools/build-car.sh "$(pwd -W)/dist/car-megaphone-car-$NAME$TAIL.apk" ) 2>&1 | tee "$RUNNER_TEMP/log.txt" || {
             { grep -iE "error|exception|错误" "$RUNNER_TEMP/log.txt" | tail -5; tail -n 3 "$RUNNER_TEMP/log.txt"; } | sed 's/^/::error::/'; exit 1; }
           cd dist && sha256sum *.apk | tee SHA256.txt
       - if: always()
@@ -106,8 +130,9 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
+  # 车机就是安卓 9。手机端两头都试
   emulator:
-    name: 装到模拟器（Android ${{ matrix.android }}）
+    name: 装到模拟器（${{ matrix.name }}，Android ${{ matrix.android }}）
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -115,8 +140,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {android: 9, api: 28}
-          - {android: 14, api: 34}
+          - {name: 车机端, who: car, android: 9, api: 28}
+          - {name: 手机端, who: phone, android: 9, api: 28}
+          - {name: 手机端, who: phone, android: 14, api: 34}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -132,6 +158,8 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
       - uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d   # v2.38.0
+        env:
+          WHO: ${{ matrix.who }}
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
@@ -140,23 +168,27 @@ jobs:
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with:
-          name: 截图-android${{ matrix.android }}
+          name: 截图-${{ matrix.who }}-android${{ matrix.android }}
           path: shots
           retention-days: 7
 
   publish:
     name: 发布
-    needs: [build, emulator]
-    if: github.ref == 'refs/heads/main'
+    needs: [version, test, build, emulator]
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.publish == 'yes'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write      # 建发布、打标签
     steps:
       - uses: actions/checkout@v7
+        with: {fetch-depth: 0}      # 更新说明要和以前发布的比
       - uses: actions/download-artifact@v8
         with: {name: 安装包, path: dist}
-      - name: 新版本就发布
+      - name: 核对，没问题就发布
         env:
           GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.version.outputs.name }}
+          CODE: ${{ needs.version.outputs.code }}
+          LAST: ${{ needs.version.outputs.last }}
         run: bash tools/publish.sh dist

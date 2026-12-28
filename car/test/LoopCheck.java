@@ -259,9 +259,10 @@ public class LoopCheck {
     static void tune() {
         StringBuilder all = new StringBuilder();
         boolean ok = true;
-        for (double[] c : new double[][]{{-50, 0, -65, 900}, {-54, 0, -68, 900}, {-46, 0, -65, 450}, {-36, 1, -57, 1300}, {-50, 0, -65, 0}, {-50, 0, -65, 1700}}) {
+        /* 最后一项是声音晚到多少毫秒：2026-12-28 有辆车晚了 250 毫秒以上，那时算到一半就出错了 */
+        for (double[] c : new double[][]{{-50, 0, -65, 900, 152}, {-54, 0, -68, 900, 152}, {-46, 0, -65, 450, 152}, {-36, 1, -57, 1300, 152}, {-50, 0, -65, 0, 152}, {-50, 0, -65, 1700, 152}, {-50, 0, -65, 900, 249}, {-50, 0, -65, 900, 262}, {-46, 0, -65, 450, 300}, {-50, 0, -65, 1300, 390}}) {
             double[] y = TuneCalc.hiss(R * 26 / 10), h = path(c[0], c[1] > 0), mic = noise(R * 6, c[2], 21), how = new double[2];
-            int at = R + 1000, start = at + 900 + 320, cut = (int) (c[3] * 8);
+            int at = R + 1000, start = at + (int) (c[4] * 8), cut = (int) (c[3] * 8);
             for (int i = cut; i < y.length; i++) {
                 double v = Math.tanh(y[i] * 1.5) / 1.5 * 1.15 * Math.min(1, (i - cut) / 200.0);
                 for (int q = 0; q < h.length && start + i + q < mic.length; q++) mic[start + i + q] += h[q] * v;

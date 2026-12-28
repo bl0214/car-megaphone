@@ -46,8 +46,8 @@ final class TuneCalc {
             if (p.found) { base = at + off; break; }
         }
         if (base < 0) return -1;
-        double[] want = p.expect(y, y.length + R / 4);
         int seg = R / 25, skip = p.lagMs() * R / 1000, n = y.length / seg;
+        double[] want = p.expect(y, y.length + Math.max(R / 4, skip));      // 声音晚到多久，就得多算多久
         double[] g = new double[n];
         for (int k = 0; k < n; k++) {
             double c = 0, e = 1e-12;

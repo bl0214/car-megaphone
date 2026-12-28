@@ -4,11 +4,11 @@
 #   上一个发布版 → 这一版：用户这次会走的路
 #   这一版 → 下一版：用户下次会走的路。更新的代码坏了的话，发出去就再也叫不回来
 # 用法: tools/smoke.sh <车机.apk> <手机.apk> <截图目录> [放上一个发布版的目录] [make-ladder.sh 出的目录]
-# 会把模拟器里装着的这两个软件删掉重装。电脑上连着好几台设备时，先设好 ANDROID_SERIAL
+# 会把模拟器里装着的这两个软件删掉重装。只试其中一个就设 WHO=car 或 WHO=phone。电脑上连着好几台设备时，先设好 ANDROID_SERIAL
 set -uo pipefail
 export MSYS_NO_PATHCONV=1 PYTHONUTF8=1      # 在 Git Bash 里跑时，别把手机上的路径改成电脑上的
 command -v python3 > /dev/null && python3 -c '' 2> /dev/null || python3() { python "$@"; }
-CAR=$1 PHONE=$2 OUT=$3 LAST=${4:-} LADDER=${5:-}; mkdir -p "$OUT"; bad=0
+CAR=$1 PHONE=$2 OUT=$3 LAST=${4:-} LADDER=${5:-} WHO=${WHO:-car phone}; mkdir -p "$OUT"; bad=0
 api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 say() { if [ "$1" = 0 ]; then echo "  通过  $2"; else echo "  失败  $2"; echo "::error::API $api：$2"; bad=1; fi; }
 
@@ -120,17 +120,17 @@ slip() {   # 截图名 car|phone 新包 新包的代号
 }
 
 echo "== Android API $api"
-for w in car phone; do
+for w in $WHO; do
   adb install -r -g "${NEW[$w]}" | tail -1; say $? "$w 装上了"
+  adb shell appops set "${PKG[$w]}" SYSTEM_ALERT_WINDOW allow
 done
-adb shell appops set com.car.talk SYSTEM_ALERT_WINDOW allow
 declare -A CODE NAME
-for w in car phone; do CODE[$w]=$(code "${PKG[$w]}"); NAME[$w]=$(name "${PKG[$w]}"); open $w $w; done
+for w in $WHO; do CODE[$w]=$(code "${PKG[$w]}"); NAME[$w]=$(name "${PKG[$w]}"); open $w $w; done
 
 if [ -n "$LAST" ]; then
   echo "== 从上一个发布版换过来"
   root
-  for w in car phone; do
+  for w in $WHO; do
     from=$(ls "$LAST"/*-$w-*.apk 2> /dev/null | head -1) to=${NEW[$w]} p=${PKG[$w]}
     [ -f "$from" ] || { echo "  跳过  $w：没有上一个发布版"; continue; }
     put $w "$from"; old=$(code "$p")
@@ -154,7 +154,7 @@ if [ -n "$LADDER" ]; then
   echo "== 装着这一版的代码，以后的新版换不换得了"
   AS=car-megaphone
   root
-  for w in car phone; do
+  for w in $WHO; do
     p=${PKG[$w]}
     # 真的去 GitHub 查、下载、核对一遍。这里装的是临时密钥签的，所以走到最后一步该说签名不对，不装
     put $w "$LADDER/old-$w.apk"; net enable; sleep 5; adb logcat -c

@@ -14,6 +14,7 @@ import android.os.Process;
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
+import com.car.talk.link.Mind;
 import com.car.talk.link.Update;
 
 import org.json.JSONObject;
@@ -110,7 +111,7 @@ final class Report {
             try (InputStream in = l.getInputStream()) { for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n); }
             s.append(o.toString("UTF-8"));
         } catch (IOException e) { s.append("读不到：").append(e).append('\n'); }
-        return s.toString();
+        return Mind.noId(s.toString());
     }
 
     private static String has(Context c, String perm) { return c.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED ? "有" : "没有"; }

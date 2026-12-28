@@ -10,6 +10,7 @@ dist/
 *.apk
 *.idsig
 *.class
+__pycache__/
 
 # 录音与测试落盘
 rec_in.pcm

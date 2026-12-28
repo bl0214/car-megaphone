@@ -120,7 +120,7 @@ public class TalkHost {
             }
         });
         update.clean();
-        back = new Backdrop(app, "bg", false, new Backdrop.Ear() {
+        back = new Backdrop(app, "bg", false, true, new Backdrop.Ear() {
             @Override public void changed() { BoardActivity a = ui; if (a != null) a.applyTheme(); repaint(); }
             @Override public boolean busy() { return BallTalk.CURRENT != null || rec.recording(); }
         });
@@ -247,6 +247,12 @@ public class TalkHost {
             }, "standby");
             keeper.start();
         }
+    }
+
+    /** 刚开机：播放用的那条连接也先连上 */
+    static void link() {
+        if (isSandbox()) return;
+        new Thread(new Runnable() { @Override public void run() { ExtPlayer.get().keepAlive(); } }, "boot-link").start();
     }
 
     void detach(BoardActivity a) {
@@ -762,9 +768,7 @@ public class TalkHost {
             /* 上报问题：现打一包，连同哪里不对发给作者，换回编号 */
             case "/api/report": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
-                    String what = b.optString("what");
-                    File f = LogPack.make(app, what);
-                    String no = Tell.send(f, new JSONObject().put("what", what).put("app", "车机端").put("ver", AppVersion.TEXT).put("car", android.os.Build.MODEL + "，Android " + android.os.Build.VERSION.RELEASE));
+                    String no = Tell.send(LogPack.make(app, b.optString("what")));
                     Log.i(TAG, "问题上报好了 " + no);
                     return ok().put("no", no);
                 }
@@ -786,7 +790,7 @@ public class TalkHost {
                 }
             }, id);
             case "/api/bg/set": back.set(b); return sync(ok().put("bg", back.json()));
-            case "/api/bg/clear": back.clear(); return sync(ok().put("bg", back.json()));
+            case "/api/bg/clear": back.clear(b.optBoolean("own")); return sync(ok().put("bg", back.json()));
             case "/api/reset": reset(); return sync(ok());
             case "/api/quit": return sync(Rescue.ask(app, b));
             case "/api/factory/restore": factory.restore(); return sync(ok());
@@ -1075,7 +1079,7 @@ public class TalkHost {
         e.commit();
         loadSettings();
         BallPic.clear(app);
-        back.clear();
+        back.clear(true);
         music.setLevel(6);
         music.setAlign(0);
         HardKeyBinderMonitor.stop();
@@ -1218,7 +1222,7 @@ public class TalkHost {
             String n = nameOf(ref);
             if (n.length() == 0) continue;
             JSONObject p = ref.startsWith("say:") ? Phrases.byId(app, ref.substring(4)) : null;
-            a.put(new JSONObject().put("ref", ref).put("name", n).put("text", p != null ? p.optString("text") : ref.startsWith("lib:v") ? "我的" : "音效"));
+            a.put(new JSONObject().put("ref", ref).put("name", n).put("text", p != null ? p.optString("text") : ref.startsWith("lib:v") ? "我的" : ref.startsWith("chime:") ? "提示音" : "音效"));
         }
         return a;
     }

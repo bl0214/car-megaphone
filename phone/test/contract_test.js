@@ -8,7 +8,7 @@ const read = (f, r) => fs.readFileSync(path.join(r || ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
 const carJava = f => read('src/com/car/talk/' + f + '.java', CAR), update = read('../shared/src/com/car/talk/link/Update.java');
-const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), every = learn + mind + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), every = learn + mind + jig + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -88,10 +88,10 @@ check(/j\.kind = "log"/.test(java.Files) && /"log"\.equals\(kind\)/.test(pf), '�
 const carUi = read('assets/ui/ui.js', CAR);
 check(/手机的「设置 → 软件更新」/.test(carUi) && /手机端「设置 → 背景」/.test(carUi) && /手机端「设置 → AI 助手」/.test(carUi) && ui.includes("row('软件更新'") && ui.includes("row('导出日志'") && ui.includes("row('背景'") && ui.includes("row('AI 助手'"), '车机上提到的手机页面真的有');
 check(!lack(all(/\bb\.(\w+)/g, back2).concat(all(/\b(?:BG|CB)\.(\w+)/g, ui)), all(/put\("(\w+)"/g, read('../shared/src/com/car/talk/link/Backdrop.java'))).length, '背景的字段原生都给');
-check(/<script src="back\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景，再装界面');
+check(/<script src="back\.js"><\/script>\s*<script src="jig\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景、长按排一排，再装界面');
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back: back2, learn, mind, ui});
+const twin = require('../../tools/dups.js')({back: back2, learn, mind, jig, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
 const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));
@@ -114,17 +114,12 @@ const gone = [...new Set(shown.match(/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/
 check(!gone.length, '自带的粗体字库不缺字', gone.join(''));
 
 console.log('== 打包');
-const cm = read('AndroidManifest.xml', CAR), ver = s => [s.match(/versionName="([^"]+)"/)[1], +s.match(/versionCode="(\d+)"/)[1]], [name, num] = ver(manifest), shownAs = name.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1 pre$2');
+const cm = read('AndroidManifest.xml', CAR), ver = s => [s.match(/versionName="([^"]+)"/)[1], +s.match(/versionCode="(\d+)"/)[1]], [name, num] = ver(manifest);
 check(String(ver(cm)) === String([name, num]), '两个 App 版本号一样，一起发布', ver(cm).join(' / ') + ' 和 ' + name + ' / ' + num);
-check(new RegExp('^## ' + shownAs.replace(/\./g, '\\.') + '\\n+- ', 'm').test(fs.readFileSync(path.join(ROOT, '../CHANGELOG.md'), 'utf8').replace(/\r/g, '')), '更新记录里写了这一版', shownAs);
-check(/^\d+\.\d+\.\d+(\.[1-9]\d*)?$/.test(name), '版本号是三个数，重新发布的再加一个 pre 号', name);
-/* 系统和软件都只肯换成代号更大的。上一次发布的从标签里看；GitHub 上自检时没有标签，留给 publish.sh 比 */
-const git = (...a) => require('child_process').spawnSync('git', a, {cwd: ROOT, encoding: 'utf8'}).stdout || '';
-const last = git('describe', '--tags', '--abbrev=0', '--match', 'v*').trim(), was = last ? ver(git('show', last + ':phone/AndroidManifest.xml')) : ['', 0];
-check(name === was[0] ? num === was[1] : num > was[1], '每发布一次，代号都更大', num + (last ? '，' + last + ' 是 ' + was[1] : '，这里没有标签，发布时再比'));
-/* 装着 1.8.0 pre1 的，是从代号倒推版本号：对不上的话，新版起不来、退回去以后，会一直问要不要更新 */
-const [v1, v2, v3, v4] = (name + '.0').split('.').map(Number), code2 = v1 * 10000 + v2 * 100 + v3 * 10 + v4;
-check(num === code2 || v3 > 9 || v4 > 9 || code2 <= was[1], '代号照着版本号写，旧版倒推得出来', num + (num === code2 ? '' : '，该是 ' + code2));
+check(new RegExp('^## ' + name.replace(/\./g, '\\.') + '\\n+- ', 'm').test(fs.readFileSync(path.join(ROOT, '../CHANGELOG.md'), 'utf8').replace(/\r/g, '')), '更新记录里写了这一版', name);
+/* pre 号和真正发布用的代号都由 tools/version.sh 看着标签算，它自己有自检 */
+const [v1, v2, v3] = name.split('.').map(Number), code2 = v1 * 10000 + v2 * 100 + v3 * 10;
+check(/^\d+\.\d+\.\d+$/.test(name) && (num === code2 || v3 > 9), '版本号只写三个数，pre 号发布时自己加；代号照着版本号写', name + ' / ' + num + (num === code2 ? '' : '，该是 ' + code2));
 check([manifest, cm].every(m => m.includes('android:authorities="' + m.match(/package="([^"]+)"/)[1] + '.give"') && /android:name="com\.car\.talk\.link\.Give"[\s\S]{0,120}exported="false"/.test(m) && m.includes('REQUEST_INSTALL_PACKAGES')), '安装包和日志包只递给点名的软件');
 const parts = all(/android:name="\.(\w+)"/g, manifest), perms = all(/uses-permission android:name="android\.permission\.(\w+)"/g, manifest);
 check(parts.every(p => java[p]), '清单里的组件都有代码', parts.join(' '));

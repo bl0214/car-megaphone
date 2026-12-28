@@ -130,11 +130,16 @@ final class Sig {
         return a ? 2 : 1;
     }
 
-    /** P / R / N / D；- 是认得出不是 P、R，说不准是哪个；空 = 没学过，或者还没听到 */
-    static String gear(Map<String, Sig> all, long t) {
+    static final String[][] GEARS = {{SignalMatch.REVERSE, "R"}, {"neutral", "N"}, {"drive", "D"}};
+
+    /**
+     * P / R / N / D；- 是认得出不是 P、R，说不准是哪个；空 = 没学过，或者还没听到
+     * @param guess 没专门学过的 N、D，要不要从倒挡的数字往后推
+     */
+    static String gear(Map<String, Sig> all, long t, boolean guess) {
         String best = "";
         int sure = -1;
-        for (String[] k : new String[][]{{SignalMatch.REVERSE, "R"}, {"neutral", "N"}, {"drive", "D"}}) {
+        for (String[] k : GEARS) {
             Sig x = all.get(k[0]);
             if (x == null || !x.heard()) continue;
             String g = k[1];
@@ -143,7 +148,7 @@ final class Sig {
                 if (!yes(x, t)) { g = "-"; w = 0; }                                    // 倒车影像之类：没开不等于是 P
             } else if (!x.on(x.now())) {
                 /* 挨着排的能推出 N、D，不如专门学过的准 */
-                g = x.now().equals(x.off) ? "P" : k[1].equals("R") ? CarLog.letter(x.now(), x.on[0], x.off) : "-";
+                g = x.now().equals(x.off) ? "P" : guess && k[1].equals("R") ? CarLog.letter(x.now(), x.on[0], x.off) : "-";
                 w = g.equals("-") ? 0 : g.equals("P") ? 1 : 2;
             }
             if (w > sure) { sure = w; best = g; }

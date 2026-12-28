@@ -11,7 +11,7 @@ const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
 fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
 java.Update = link.Update;
 java.Backdrop = link.Backdrop;
-const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), every = learn + mind + ui, css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), every = learn + mind + jig + ui, css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -42,6 +42,8 @@ const data = {
   M: [mock.music({}).play, ['MusicEngine', 'MusicLib', 'TalkHost']],
   C: [mock.scene().scene, ['Scenes', 'SignalLearn', 'Trial', 'Past']]
 };
+const [sceneKeys, sceneNames, sceneWhen] = ['KEYS', 'NAMES', 'WHEN'].map(n => all(/"([^"]*)"/g, java.Scenes.match(new RegExp('\\b' + n + ' = \\{([\\s\\S]*?)\\};'))[1]));
+check(mock.scene().scene.list.length === sceneKeys.length && mock.scene().scene.list.every(x => { const i = sceneKeys.indexOf(x.key); return x.name === sceneNames[i] && x.when === sceneWhen[i]; }), '假数据里场景的名字和说明，跟软件里一字不差');
 /* 假接口故意不给的：只有出过问题的车上才有 */
 const RARE = {U: ['factory'], S: ['at']};      // S.at 是页面自己记的收到时间
 const topics = all(/new Topic\((?:"(\w+)"|SignalMatch)/g, java.Topic).filter(Boolean).concat(all(/String (?:LOCK|BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\b(?:BELT|REVERSE) = "(\w+)"/g, java.SignalMatch));
@@ -70,7 +72,7 @@ const keys = all(/\b(?:seg|sw)\('set\.(\w+)'/g, ui);
 check(keys.length > 5 && keys.every(k => setBody.includes('"' + k + '"')), '每个设置项原生都会存', keys.join(' '));
 
 console.log('== 识别信号、记忆库、AI 助手');
-check(['learn.js', 'mind.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
+check(['learn.js', 'mind.js', 'jig.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
 const own = vm.runInNewContext('var MD=null,document={addEventListener(){}};function setInterval(){}' + every.slice(0, (learn + mind).length) + ';({SCENE,MARKS,LEARN,ACTS,SITES,QUICK,FROM,mindSite,mindOf})', {}), S2 = java.Scenes, list = n => (S2.match(new RegExp('String\\[\\] ' + n + ' = \\{([^}]*)\\}')) || [])[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
 check(String(Object.keys(own.SCENE)) === String(list('KEYS')) && String(Object.values(own.SCENE)) === String(list('NAMES')), '十五个场景的名字和原生一样');
 check(topics.length === 12 && String(Object.keys(own.LEARN).sort()) === String(topics.slice().sort()), '每种信号都写了怎么识别', topics.join(' '));
@@ -99,14 +101,19 @@ check(!lost.length, '写给 AI 的说明书里，页面都真的有', [...new Se
 
 console.log('== 背景取景');
 check(back === fs.readFileSync(path.join(ROOT, '../phone/assets/ui/back.js'), 'utf8'), '车机端和手机端用的是同一份');
-check(/<script src="back\.js"><\/script>\s*<script src="ui\.js">/.test(read('assets/ui/index.html')), '页面先装取景，再装界面');
+check(/<script src="back\.js"><\/script>\s*<script src="jig\.js"><\/script>\s*<script src="ui\.js">/.test(read('assets/ui/index.html')), '页面先装取景、长按排一排，再装界面');
 const Fit = vm.runInNewContext(back + ';Fit', {}), table = read('test/fit.txt').split(/\r?\n/).filter(l => l && l[0] !== '#').map(l => l.split(' ').map(Number));
+check(['back-dark.webp', 'back-light.webp'].every(f => ['assets/ui/', '../phone/assets/ui/'].every(d => { try { return fs.statSync(path.join(ROOT, d + f)).size < 200000; } catch (e) { return false; } })) && link.Backdrop.includes('"ui/back-" + (dark ? "dark" : "light") + ".webp"'), '自带的背景白天、夜里各一张，两边都有');
 const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fit.gap(p, v[2], v[3]) !== !!v[11] || p.some((x, i) => Math.abs(x - v[7 + i]) > 0.11); });
 check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back, learn, mind, ui});
+const twin = require('../../tools/dups.js')({back, learn, mind, jig, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
+const what = s => (s.match(/var WHAT = (\[[^\]]+\])/) || [])[1];
+check(what(ui) && what(ui) === what(ph), '上报问题，两边列的是同样几种', what(ui));
+check(/Mind\.noId\(s\.toString\(\)\)/.test(java.Diag) && /private void put\(String s\) \{[^}]*Mind\.noId\(s\)/.test(java.BlackBox) && /Mind\.noId\(s\.toString\(\)\)/.test(fs.readFileSync(path.join(ROOT, '../phone/src/com/car/talk/phone/Report.java'), 'utf8')), '进日志包的检查结果、黑匣子，都先抹掉蓝牙地址和车架号');
+check(jig.includes("'scene/set', {deck: d}") && java.Scenes.includes('optJSONObject("deck")') && !java.TalkHost.slice(java.TalkHost.indexOf('Set<String> kept()')).slice(0, 900).includes('scene_deck'), '场景里的声音怎么排，车机会存；恢复默认设置时还原');
 const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*:").test(DoBody));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
@@ -149,9 +156,11 @@ const bare = Object.keys(mine).filter(k => !['AppVersion', 'Update'].includes(k)
 check(HI.test(java.PhoneLink) && !bare.length, '版本号给人看的写明 pre 号，报给手机的能比大小', bare.join(' '));
 /* 外壳的编号：只改版本号和注释不变，动了别的就变 */
 const py = require('child_process').spawnSync('python', ['-I', '-B', '-c', 'import sys,json,importlib.util as u\ns=u.spec_from_file_location("pack",sys.argv[1]);p=u.module_from_spec(s);s.loader.exec_module(p)\nprint(json.dumps([p.shell(x) for x in json.load(sys.stdin)]))', path.join(ROOT, '../tools/pack.py')],
-  {encoding: 'utf8', env: Object.assign({}, process.env, {PYTHONIOENCODING: 'utf-8'}), input: JSON.stringify([manifest, manifest.replace(/versionCode="\d+"/, 'versionCode="109999"').replace(/versionName="[^"]+"/, 'versionName="10.99.9.9"').replace(/<!--[\s\S]*?-->/g, '').replace(/\r?\n/g, '\r\n'), manifest.replace('</application>', '<activity android:name=".X" /></application>'), both[1]]).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))});
+  {encoding: 'utf8', env: Object.assign({}, process.env, {PYTHONIOENCODING: 'utf-8'}), input: JSON.stringify([manifest, manifest.replace(/versionCode="\d+"/, 'versionCode="109999"').replace(/versionName="[^"]+"/, 'versionName="10.99.9.9"').replace(/<!--[\s\S]*?-->/g, '').replace(/\r?\n/g, '\r\n'), manifest.replace('</application>', '<activity android:name=".X" /></application>'), both[1], manifest.replace(' android:priority="999"', '')]).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))});
 const ids = py.status === 0 ? JSON.parse(py.stdout) : [];
-check(ids.length === 4 && ids[0] === ids[1] && ids[0] !== ids[2] && ids[0] !== ids[3], '只改版本号不用重新安装，动了清单才用', ids[0] || String(py.stderr || py.error).slice(-300));
+check(ids.length === 5 && ids[0] === ids[1] && ids[0] !== ids[2] && ids[0] !== ids[3] && ids[4] === ids[0] && manifest.includes('android:priority="999"'), '只改版本号、开机的先后，不用重新安装；动了清单别的地方才用', ids[0] || String(py.stderr || py.error).slice(-300));
+/* 1.5.0 到现在都是这两个。变了的话，装着旧版的人都得经过系统安装器：确定要这样，再来改这里 */
+check(ids[0] === '4798aad635e2bbaf' && ids[3] === 'b6684b5d39abbf02', '外壳的编号没变，装着旧版的都能自己换上', ids[0] + ' ' + ids[3]);
 
 console.log('== 车上的底线');
 const src = Object.keys(java).map(k => java[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('\n');

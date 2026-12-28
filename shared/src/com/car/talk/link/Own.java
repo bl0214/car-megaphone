@@ -68,7 +68,7 @@ public final class Own {
     }
 
     private static String mime(String f) {
-        return f.endsWith(".html") ? "text/html" : f.endsWith(".js") ? "application/javascript" : f.endsWith(".css") ? "text/css" : f.endsWith(".woff2") ? "font/woff2" : f.endsWith(".png") ? "image/png" : f.endsWith(".jpg") ? "image/jpeg" : "application/octet-stream";
+        return f.endsWith(".html") ? "text/html" : f.endsWith(".js") ? "application/javascript" : f.endsWith(".css") ? "text/css" : f.endsWith(".woff2") ? "font/woff2" : f.endsWith(".png") ? "image/png" : f.endsWith(".jpg") ? "image/jpeg" : f.endsWith(".webp") ? "image/webp" : "application/octet-stream";
     }
 
     /** 通知栏图标。只能用装着的那份里的，按名字找：编号和这份代码里写的可能对不上 */

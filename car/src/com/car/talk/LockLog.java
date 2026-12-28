@@ -10,7 +10,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * 车门锁每动一下，不管响没响，把那前后车外系统打的有关的几行存下来，导出日志时一起带上。
- * 充电、开后备厢时锁怎么变，没有人录过；认错了一次，靠它就查得出是哪个信号。只读，每次一条命令。
+ * 充电、开后备厢时锁怎么变，没有人录过；认错了一次，靠它就查得出是哪个信号。
+ * 通电、断电时也记一回和充电有关的：插没插枪还没有现成的信号，要靠它找。只读，每次一两条命令。
  */
 final class LockLog {
     private static final String TAG = "LockLog";
@@ -22,7 +23,11 @@ final class LockLog {
     private final AtomicBoolean busy = new AtomicBoolean();
 
     /** @param what 认成了什么、响没响 */
-    void happened(final String what) {
+    void happened(String what) { keep(what, true); }
+    /** 通电了、断电了 */
+    void power(String what) { keep(what, false); }
+
+    private void keep(final String what, final boolean lock) {
         if (TalkHost.isSandbox() || !busy.compareAndSet(false, true)) return;
         if (count++ >= MOST) return;                   // 不放开 busy：以后都不记了
         new Thread(new Runnable() {
@@ -31,7 +36,9 @@ final class LockLog {
                     SystemClock.sleep(WAIT_MS);
                     if (box == null) box = new BlackBox(BlackBox.LOCK, "车门锁");
                     box.mark(what);
-                    ask(box, YOUNG_MS, CarLog.LOCK_ASK);
+                    if (lock) ask(box, YOUNG_MS, CarLog.LOCK_ASK);
+                    box.mark("和充电有关的");
+                    ask(box, 0, CarLog.CHARGE_ASK);
                     box.mark("完");
                 } catch (IOException e) {
                     Log.w(TAG, "没记成: " + e.getMessage());

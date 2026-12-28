@@ -29,8 +29,10 @@
   /* 背景：用画出来的图代替 */
   function paint(w, h, a, b, soft) { return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + a + '"/><stop offset="1" stop-color="' + b + '"/></linearGradient>' + (soft ? '<filter id="f" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="' + w * 0.05 + '"/></filter>' : '') + '</defs><g' + (soft ? ' filter="url(#f)"' : '') + '><rect width="' + w + '" height="' + h + '" fill="url(#g)"/><circle cx="' + w * 0.72 + '" cy="' + h * 0.3 + '" r="' + h * 0.11 + '" fill="#FFE2B0"/><path d="M0 ' + h * 0.75 + 'L' + w * 0.25 + ' ' + h * 0.42 + 'L' + w * 0.45 + ' ' + h * 0.7 + 'L' + w * 0.68 + ' ' + h * 0.5 + 'L' + w + ' ' + h * 0.8 + 'V' + h + 'H0z" fill="#23323B"/><path d="M0 ' + h * 0.88 + 'L' + w * 0.4 + ' ' + h * 0.72 + 'L' + w + ' ' + h * 0.93 + 'V' + h + 'H0z" fill="#10191E"/></g></svg>'); }
   var SHELF = [['露营日落.jpg', 4000, 3000, '#F2A65A', '#5B6C8F'], ['竖着拍的.jpg', 3000, 4000, '#7FB4C9', '#D9C7A0'], ['沙漠.mp4', 1920, 1080, '#D98A4E', '#7A3E2A'], ['全景.jpg', 6000, 1500, '#8EC5E8', '#E8D9B8']];
-  function backOf(i) { var s = SHELF[i], u = paint(s[1] / 4, s[2] / 4, s[3], s[4]); return {on: true, frame: [2736, 1080], kind: /mp4$/.test(s[0]) ? 'vid' : 'pic', name: s[0], w: s[1], h: s[2], auto: s[3], cx: 0.5, cy: 0.5, z: 1, fill: 'soft', color: '', show: 6, still: u, soft: paint(s[1] / 4, s[2] / 4, s[3], s[4], true)}; }
-  var NOBACK = {on: false, frame: [2736, 1080]}, back = q.get('bg') ? backOf(+q.get('bg') - 1) : NOBACK, fresh = null, backSeq = 0;
+  function backOf(i) { var s = SHELF[i], u = paint(s[1] / 4, s[2] / 4, s[3], s[4]); return {on: true, stock: true, frame: [2736, 1080], kind: /mp4$/.test(s[0]) ? 'vid' : 'pic', name: s[0], w: s[1], h: s[2], auto: s[3], cx: 0.5, cy: 0.5, z: 1, fill: 'soft', color: '', show: 6, still: u, soft: paint(s[1] / 4, s[2] / 4, s[3], s[4], true)}; }
+  /* ?bg=0 不用背景，1..4 用户自己的，不写就是自带的那张 */
+  function ownBack(w, h, dark) { var u = 'back-' + (dark ? 'dark' : 'light') + '.webp'; return {on: true, own: true, stock: true, frame: [w, h], kind: 'pic', name: '自带的', w: w, h: h, auto: dark ? '#101214' : '#E9EBEE', cx: 0.5, cy: 0.5, z: 1, fill: 'soft', color: '', show: 10, still: u, soft: u}; }
+  var NOBACK = {on: false, stock: true, frame: [2736, 1080]}, own = function () { return ownBack(2736, 1080, d.theme !== 'light'); }, back = !q.get('bg') ? own() : +q.get('bg') ? backOf(+q.get('bg') - 1) : NOBACK, fresh = null, backSeq = 0;
   /* 网页下面那一层，车上是原生画的 */
   function under() {
     if (!window.document || window.__phone) return;          // 在手机端的页面里，底下那一层归手机
@@ -42,9 +44,9 @@
   if (window.document) setTimeout(under, 50);
   var songs = [['晴朗的一天', '山野乐队', 243000, 'U 盘'], ['公路向西', '沿途', 218000, 'U 盘'], ['篝火旁边', '老友记', 256000, '手机传来'], ['落日飞车去看海', '海岸线', 231000, '手机传来'], ['十二月', '', 198000, '车机本地'],
     ['露营节拍', '', 176000, '自带'], ['慢歌和弦', '', 176000, '自带']].map(function (x, i) { return {id: 'm' + i, title: x[0], artist: x[1], dur: x[2], from: x[3]}; });
-  var KEYS = [['lock', '锁车', '下车锁车时响一次，行车自动落锁不响', true, 'chime:b18.pcm', '蜡笔小新·车门锁了', null, 'ok', '能读到车门锁，现在开着'],
-    ['unlock', '解锁', '解锁时响一次。锁久了车机会断电，开好机后头一次开门时补响', true, 'default', '默认提示音', null, 'ok', '能读到车门锁，现在开着'],
-    ['reverse', '倒车', '挂进 R 挡就响，退出立刻停', true, 'default', '默认提示音', true, 'learn', '还不知道哪个是倒挡，要识别一次'],
+  var KEYS = [['lock', '锁车', '下车锁车时响一次，插着充电枪也响；行车自动落锁不响', true, 'chime:b18.pcm', '蜡笔小新·车门锁了', null, 'ok', '能读到车门锁，现在开着'],
+    ['unlock', '解锁', '人在车外解锁时响一次。锁久了车机会断电，要等它开好机再补响', true, 'default', '默认提示音', null, 'ok', '能读到车门锁，现在开着'],
+    ['reverse', '倒车', '挂进 R 挡就响，退出立刻停', true, 'default', '默认提示音', true, 'ok', '能读到挡位，现在是 P 挡'],
     ['belt', '安全带', '挂上 D 或 R 挡，主驾还没系安全带时响', true, 'default', '默认提示音', false, 'guess', '读不到安全带，先改成每次开车头一回挂挡时提醒一次'],
     ['low', '低电量', '电量掉到下面这个数时响，一趟只响一次', true, 'default', '默认提示音', null, 'ask', '车机还没允许读电量'],
     ['drive', '起步', '从 P 挡挂到 D 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡'],
@@ -53,7 +55,7 @@
     ['right', '右转', '30 km/h 以下打右转向灯时响，关灯就停', false, 'say:right', '右转', false, 'ok', '能读到转向灯'],
     ['start', '启动', '车通电时响一次', false, 'default', '默认提示音', null, 'ok', '能读到电源状态'],
     ['off', '熄火', '车断电时响一次', false, 'default', '默认提示音', null, 'ok', '能读到电源状态'],
-    ['neutral', '空挡', '挂进 N 挡时响一次', false, 'default', '默认提示音', null, 'learn', '还分不清哪个是 N 挡，要识别一次'],
+    ['neutral', '空挡', '挂进 N 挡时响一次', false, 'default', '默认提示音', null, 'ok', '能读到挡位，现在是 P 挡'],
     ['hazard', '双闪', '打开双闪时响，关掉就停', false, 'default', '默认提示音', true, 'ok', '左右转向灯一起闪就算'],
     ['door', '开门', '停着车开门时响一次，提醒后面来的人', false, 'say:step', '下车当心', null, 'wait', '应该能读到车门，还没碰上过一次'],
     ['charge', '充电', '插上充电枪时响一次', false, 'default', '默认提示音', null, 'learn', '还没读到过充电枪，识别一次就能用']];
@@ -65,7 +67,7 @@
   function hits(t) { return (HITS[t] || [['车外系统日志 ' + t + '_Sts', '第一步是 1，第二步是 0'], ['车外系统日志 ' + t + '_Req', '第一步是 3，第二步是 0']]).map(function (x) { return {label: x[0], detail: x[1], why: ''}; }); }
   var learned = {};
   ['lock', 'belt', 'reverse', 'drive', 'neutral', 'left', 'right', 'hazard', 'door', 'power', 'charge', 'low'].forEach(function (t) { learned[t] = false; });
-  var scene = {level: 7, last_key: 'lock', last_note: '响过了', last_at: now() - 42 * 60000, learned: learned,
+  var scene = {level: 7, last_key: 'lock', last_note: '响过了', last_at: now() - 42 * 60000, learned: learned, deck: {},
     learn: {state: 'idle', topic: 'lock', step: 0, used: -1, n: 0, ms: 0, total: 60000, next: 0, count: 0, file: '', items: [], ai: '', say: ''},
     trial: {on: false, left: 0, lines: 0, file: ''},
     past: [[42, 'lock', '锁车', '响过了'], [43, 'door', '开门', '认出来了，这个场景关着，没有响'], [180, 'unlock', '解锁', '响过了'], [1500, 'lock', '锁车', '正在喊话，没有响']].map(function (x) { return {at: now() - x[0] * 60000, key: x[1], name: x[2], did: x[3]}; }),
@@ -113,11 +115,12 @@
     if (from === 'take') { var t = takes.filter(function (x) { return x.id === id; })[0]; return t && {name: '你说的话', text: '', dur: t.dur}; }
     if (from === 'say') { var p = SAY.filter(function (x) { return x.id === id; })[0]; return p && {name: p.name, text: p.text, dur: 2200}; }
     var s = sounds.concat(chimes.map(function (c) { return {id: c.file, name: c.name, dur: c.dur * 1000}; })).filter(function (x) { return x.id === id; })[0];
-    return s && {name: s.name, text: s.voice ? '我的' : '音效', dur: s.dur};
+    return s && {name: s.name, text: from === 'chime' ? '提示音' : s.voice ? '我的' : '音效', dur: s.dur};
   }
   function pos() { var m = d.music; return m.playing ? m.pos + now() - m.at : m.pos; }
   function state() {
     var t = d.talk, r = d.rec, j = d.now;
+    if (back.own && back.still !== own().still) { back = own(); backSeq++; under(); }          // 自带的跟着深浅色换
     return {ok: true, talk: {on: t.on, kind: t.kind, src: t.src, started: t.on && now() - t.at > 900, deferred: t.on && !!t.deferred, leaky: !!d.leaky && t.on, ms: t.on ? now() - t.at : 0},
       shout_mode: d.mode, fx: d.fx,
       rec: {state: r.state, ms: r.state === 'rec' ? now() - r.at : 0, max: 60000, dur: r.dur, take: r.take, error: r.error, preview: !!r.preview, preview_ms: r.preview ? now() - r.preview : 0, outline: r.outline},
@@ -152,7 +155,7 @@
   var ANSWER = [
     [/最响|不够大/, '响度现在是「响亮」，喊话音量是 8，都还能往上调。换成**最响**，音量调到 10，再用「松手播出」，就是这个喇叭的极限了。\n操作：loud 2\n操作：talk 10（喊话音量）\n操作：rm all\n操作：way send\n操作：sfx 10'],
     [/锁车/, '最近认出的动作里没有锁车，多半是信号还没认出来，不是喇叭的问题。\n1. 点下面的按钮识别一次，大约一分钟。\n2. 听到提示再锁车、解锁，各做两遍。\n\n操作：learn lock\n操作：trial'],
-    [/./, '看了现在的设置和最近的记录，车外喇叭是通的，锁车、解锁都认出来过，没发现哪里不对。\n倒车还没识别过信号，要用的话去识别一次。\n操作：learn reverse']
+    [/./, '看了现在的设置和最近的记录，车外喇叭是通的，锁车、解锁都认出来过，没发现哪里不对。\n充电还没识别过信号，要用的话去识别一次。\n操作：learn charge']
   ];
   function fakeMind(there) {
     var m = {on: false, url: '', model: '', tail: '', key: false, mine: true, busy: '', think: false, now: '', turns: [], say: '', fine: false, models: [], once: {}}, turn = 0, secret = '';
@@ -247,7 +250,7 @@
     'bg/list': function () { return {list: SHELF.map(function (s, i) { return {path: '/storage/U/' + i + '/' + s[0], name: s[0], dir: 'U', size: 3e6, at: now(), vid: /mp4$/.test(s[0]), thumb: paint(s[1] / 10, s[2] / 10, s[3], s[4])}; })}; },
     'bg/pick': function (b) { return {bg: fresh = backOf(+b.path.split('/')[3])}; },
     'bg/set': function (b) { back = Object.assign({}, b.fresh ? fresh : back, b); delete back.fresh; backSeq++; under(); return {bg: back}; },
-    'bg/clear': function () { back = NOBACK; backSeq++; under(); return {bg: back}; },
+    'bg/clear': function (b) { back = b.own ? own() : NOBACK; backSeq++; under(); return {bg: back}; },
     /* 量喇叭多久才醒：真的要半分钟，这里快一点 */
     wake: function (b) {
       var w = d.wake;
@@ -316,6 +319,7 @@
       return api.scene();
     },
     'scene/set': function (b) {
+      if (b.deck) { scene.deck = b.deck; return api.scene(); }
       if ('level' in b) scene.level = b.level;
       scene.list.forEach(function (x) {
         if (x.key !== b.key) return;
@@ -384,7 +388,7 @@
   };
   d.wake = {ms: 1000, step: '', said: ''};
   var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'report', 'bg/list', 'bg/pick', 'mind?look'], QR = '';
-  window.__mock = {d: d, api: api, scene: scene, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
+  window.__mock = {d: d, api: api, scene: scene, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, ownBack: ownBack, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
   window.CarTalkHost = {
     call: function (s) {
       var r = JSON.parse(s), f = api[r.path.replace('/api/', '')];

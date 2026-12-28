@@ -22,7 +22,10 @@ public class BootReceiver extends BroadcastReceiver {
         Context app = ctx.getApplicationContext();
         Log.i("BootReceiver", boot ? "开机了" : "换上新版了");
         if (boot ? Rescue.boot(app) : Rescue.away(app)) { Log.i("BootReceiver", "完全退出过，等人打开"); return; }
+        /* 抢在前面登录车外：等服务起来再连，要多花好几秒，解锁音就晚了 */
+        if (boot) CarState.ahead(app);
         TalkHost.get(app);          // 用过的安装包在这里清掉
+        if (boot) TalkHost.link();
         /* 有的系统每次重启都关掉 USB 调试，而方向盘键的「松开」要靠它 */
         AdbGuard.ensureAdbOn(app);
         if (!app.getSharedPreferences("cartalk", Context.MODE_PRIVATE).getBoolean("autostart", false)

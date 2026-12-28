@@ -55,8 +55,10 @@
     d.busy = true;
     setTimeout(function () { d.busy = false; car.d.now = null; me(); }, ms + 300);
   }
-  /* 背景：和车机的假接口用同一批画。?bg=1..4 一开始就有 */
-  var SCREEN = [1080, 2340], NOBACK = {on: false, frame: SCREEN}, seqB = 0, fresh = {}, last = null, back = q.get('bg') ? Object.assign(car.backOf(+q.get('bg') - 1), {frame: SCREEN}) : NOBACK;
+  /* 背景：和车机的假接口用同一批画。?bg=0 不用背景，1..4 用户自己的，不写就是自带的那张；车机的是 carbg */
+  var SCREEN = [1080, 2340], NOBACK = {on: false, stock: true, frame: SCREEN}, seqB = 0, fresh = {}, last = null;
+  function own() { return Object.assign(car.ownBack(1080, 2400, d.dark), {frame: SCREEN}); }
+  var back = !q.get('bg') ? own() : +q.get('bg') ? Object.assign(car.backOf(+q.get('bg') - 1), {frame: SCREEN}) : NOBACK;
   function under() {
     if (!window.document) return;
     var el = document.getElementById('under');
@@ -65,8 +67,12 @@
     el.innerHTML = back.on ? backHtml(Object.assign({}, back, {frame: [innerWidth, innerHeight]}), d.dark, '') : '';
   }
   if (window.document) setTimeout(under, 50);
-  if (!q.get('carbg')) car.api['bg/clear']();
-  function brief() { return {on: back.on, seq: seqB, frame: SCREEN}; }
+  if (q.get('carbg') === '0') car.api['bg/clear']({});
+  if (q.get('oldcar')) delete car.scene.deck;
+  function brief() {
+    if (back.own && back.still !== own().still) { back = own(); seqB++; under(); }          // 自带的跟着深浅色换
+    return {on: back.on, seq: seqB, frame: SCREEN};
+  }
 
   /*
    * 手机上的 AI，和车机的用同一个假的。?ai=1 手机上填好了，?carai=1 车机上填好了。
@@ -91,11 +97,11 @@
     'me/cancel': function () { d.phase = 'none'; me(); }, 'me/leave': function () { d.phase = 'off'; d.always = false; }, 'me/forget': function (b) { d.cars = d.cars.filter(function (c) { return c.id !== b.id; }); },
     'me/hold': function (b) { if (b.on) { hold = true; gone = false; t0 = now(); } else { hold = false; if (d.defer && !b.drop) take(); d.air = false; } sent.push(b); setTimeout(me, 20); },
     'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
-    'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { }, 'me/bar': function (b) { d.bar = b; },
+    'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { window.__phone.buzzed = (window.__phone.buzzed || 0) + 1; }, 'me/bar': function (b) { d.bar = b; },
     'me/bg': function () { return {bg: back}; },
     'me/bg/take': function (b) { last = car.shelf.map(function (x) { return x[0]; }).indexOf((window.__pickNext || [{}])[0].name); if (last < 0) return {ok: false, error: '这张图打不开，换一张 JPG 或 PNG'}; fresh[b.to] = car.backOf(last); if (b.to !== 'car') fresh.me.frame = SCREEN; else fresh.car.frame = SCREEN; return {bg: fresh[b.to]}; },
     'me/bg/set': function (b) { back = Object.assign({}, b.fresh ? fresh.me : back, b); delete back.fresh; seqB++; under(); return {bg: back}; },
-    'me/bg/clear': function () { back = NOBACK; seqB++; under(); return {bg: back}; },
+    'me/bg/clear': function (b) { back = b.own ? own() : NOBACK; seqB++; under(); return {bg: back}; },
     'me/bg/send': function (b) { window.__phone.gave = b; run({id: ++no, up: true, kind: 'bg', name: b.name, size: 2400000, done: 0, state: 'run', why: '', tap: true, open: false}, function () { car.api['bg/pick']({path: '/storage/U/' + last + '/' + b.name}); car.api['bg/set'](Object.assign({}, b)); }); },
     'me/thanks': function () { window.__phone.thanks = true; }, 'me/issues': function () { window.__phone.issues = true; },
     'me/pick': function (b) { window.__phone.asked = b.type; setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },

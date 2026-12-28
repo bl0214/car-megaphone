@@ -18,9 +18,11 @@ logic() {
 channel() {   # 第几份 一共几份
   echo "== 车外通道（假的车外系统）$1/$2"
   # 按真实时间播放，电脑太忙会误报，所以同时最多三个。没过的连运行日志一起打出来。每一份的端口错开，在同一台电脑上也不会撞
-  # Windows 有时会把一段端口留给自己（netsh interface ipv4 show excludedportrange protocol=tcp 看得到），全都连不上就用 BASE 换一段
-  local base=$((${BASE:-2291} + 40 * $1)) i=0 x a f pids=() names=() again=()
-  local port=$base
+  local base i=0 x a f pids=() names=() again=() port
+  base=$(python -I test/ports.py $((2291 + 40 * $1)) 40 | tr -d '\r') || { rc=1; return; }
+  port=$base
+  export OBJ="$(cygpath -m "$T/obj$1")"
+  bash test/ext_test.sh --build "$OBJ" 2>&1 | grep -v "Picked up"
   # 跑一个场景：端口 场景 假系统的参数。ExtHarness 四分钟会自己停，这里再兜一层，免得别的程序卡住时一直等下去
   one() { LOG=1 PORT=$1 FAKE_ARGS="$3" timeout -k 10 300 bash test/ext_test.sh "$2" > "$T/$1.txt" 2>&1 || { case $? in 124|137) sleep 2; printf '\n  失败  5 分钟还没跑完，停掉了\n' >> "$T/$1.txt";; esac; return 1; }; }
   for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
@@ -48,9 +50,8 @@ channel() {   # 第几份 一共几份
 ui() {
   [ -n "${CHROME:-}" ] || { echo "（没给 CHROME，界面检查跳过）"; return; }
   mkdir -p "${SHOTS:=$T}"
-  for g in talk,rec sound,song scene learn mind setup takes,back up light size phone; do
-    twice "车机界面 $g" "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" $g
-  done
+  one() { "$NODE" --experimental-websocket --no-warnings test/browser.js "$CHROME" "$(cygpath -m "$SHOTS")" "$1"; }
+  together "${MOST:-3}" 车机界面 one talk,rec sound,song scene learn mind setup takes,back jig up light,size phone
 }
 
 [ $# -gt 0 ] || set -- logic channel ui

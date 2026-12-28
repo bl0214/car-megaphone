@@ -179,14 +179,14 @@ final class Host {
                 String why = hub.twin.give();
                 return why.length() > 0 ? CarLink.err(why) : hub.mind.json().put("car", hub.twin.json());
             }
-            /* 背景：take 收拾刚挑的那个，等着取景 / set 用上、调位置 / clear 不用了 / send 传给车机 */
+            /* 背景：take 收拾刚挑的那个，等着取景 / set 用上、调位置 / clear 不用了（own 换回自带的） / send 传给车机 */
             case "me/bg/take": {
                 Files.Job j = hub.files.first();
                 if (j == null) return CarLink.err("重新选一次");
                 return ok().put("bg", ("car".equals(b.optString("to")) ? hub.carBack : hub.back).take(j.uri, j.name));
             }
             case "me/bg/set": hub.back.set(b); return ok().put("bg", hub.back.json());
-            case "me/bg/clear": hub.back.clear(); return ok().put("bg", hub.back.json());
+            case "me/bg/clear": hub.back.clear(b.optBoolean("own")); return ok().put("bg", hub.back.json());
             case "me/bg/send": {
                 File f = hub.carBack.ready();
                 if (f == null) return CarLink.err("重新选一次");

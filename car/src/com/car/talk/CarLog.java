@@ -11,24 +11,35 @@ import java.util.regex.Pattern;
  * 坦克 400 的标准车辆属性全是系统自带的样板数据（厂牌写着 Toy Vehicle），永远不变。
  * 真的信号在车外系统的日志里，变一次打一行，比如
  *   avasSvr … [signalAdapter][1662]BCM3_DoorLockSts value:1
- * 下面这些行都来自 2026-12-27 的实车日志。
+ * 下面这些行都来自 2026-12-27、28 的实车日志，两辆车。
  */
 final class CarLog {
     /** 只听这几个程序：车身信号在 avasSvr，仪表是 HMI，原厂的提示音在 WARNING（放锁车音要看防盗，每次都打出来） */
     static final String SOURCES = "avasSvr,HMI,WARNING";
     /** 刚接上时，从已有的日志里找出这几种，补上错过的。很少打的和一直在打的分开找，不然翻出来的全是后一种 */
-    static final String[] PAST = {"AntitheftSts|DoorLockSts|SysPowerMod|lock cur=", "TurnLmpSts|AVAS-OTHER|seatWarn="};
+    static final String[] PAST = {"AntitheftSts|DoorLockSts|SysPowerMod|lock cur=|TGS_LEVER", "TurnLmpSts|AVAS-OTHER|seatWarn="};
     /** 开机记录：车外系统几点起来的，那以后和锁、门、电源有关的头一百来行 */
     static final String[] BOOT_ASK = {
             "date; pidin info 2>/dev/null | grep -i boot",
             "slog2info 2>/dev/null | grep -iE 'LockSts|LockCar|lock cur|doorWarn|DoorSts|SysPowerMod|Antitheft|welcome|wakeup|keyless' | head -n 120"};
     /** 车门锁动了一下，前后还有哪些信号跟着动 */
     static final String[] LOCK_ASK = {"slog2info 2>/dev/null | grep -iE 'lock|theft|door|PowerMod|charg|gun|plug|trunk|tail|wake|sleep|keyless|TurnLmp' | tail -n 160"};
+    /** 充电枪插没插、在不在充，还没找到是哪个信号：和充电沾边的都记下来，多久以前的都要。同一种只在数字变了时留一行，电量那种一秒一行的只留最后一行 */
+    static final String[] CHARGE_ASK = {"slog2info 2>/dev/null|awk '/ChargeShut/{next};/NewEnergy/{e=$0;next};tolower($0)~/charg|chrg|plug|obc|gun|battsta/{t=$0;$3=\"\";k=$0;gsub(/[0-9]/,\"\",k);if(s[k]!=$0){s[k]=$0;print t}};END{print e}'|tail -n 80"};
 
     /** 转向灯是闪的，灭了这么久才算关掉 */
     private static final long DARK_MS = 1200;
     /** 两边一起亮这么久才算双闪；锁车、解锁时也会两边一起闪一两下，这么久以内的都不算 */
     private static final long HAZARD_MS = 2500, SHAKE_MS = 5000;
+    /** 两边的灯前后差这么久以内，算一起亮的；灭了这么久再亮，算另外一次。锁车闪一下，解锁闪两下，中间只灭 0.33 秒 */
+    private static final long PAIR_MS = 250, APART_MS = 700;
+    /** 连着闪了这么久的是双闪、转向，不是锁车；这种灯停了要隔这么久再亮，才算另外一次：熄火时双闪会断一下又接着闪 */
+    private static final long LONG_MS = 4000, REST_MS = 3000;
+    /**
+     * 换挡杆报的数字。0 5 7 在两辆实车上对过，是 P D R；6 和 8 是照同一套编号推的，N 和手动模式。
+     * 别的不当数：断电以后它会报 14、15，那是信号没了。
+     */
+    private static final String LEVER = "P----DNRD";
 
     private static final Pattern SIGNAL = Pattern.compile("\\](\\w+) value:(\\d+)\\s*$"),
             AVAS = Pattern.compile("gear:(\\d+), speed:(\\d+(?:\\.\\d+)?), speedValid:(\\d+)(?:.*power mode:(\\d+), powermodValid:([1-9]))?"),
@@ -45,6 +56,8 @@ final class CarLog {
     volatile int power = -1;
     /** 挡位的数字，原样；空 = 还没听到过 */
     volatile String gear = "";
+    /** 两边的灯最近一次一起亮起来是什么时候，0 = 没见过。人在车外锁车、解锁，灯才会这样闪；车自己落锁、自己开锁都不闪 */
+    volatile long flashAt;
     volatile float kmh = -1;
     /** 开起来看出来的：停着时是 0、跑起来是 3，那就是 P R N D 按 0 1 2 3 排 */
     volatile boolean prnd;
@@ -73,14 +86,19 @@ final class CarLog {
                 powered = true;
                 return power(number(v));
             }
-            if (name.contains("_LTurnLmpSts")) { left.set(!v.equals("0"), now); return know("turn"); }
-            if (name.contains("_RTurnLmpSts")) { right.set(!v.equals("0"), now); return know("turn"); }
+            if (name.contains("_LTurnLmpSts")) return lamp(left, right, !v.equals("0"), now);
+            if (name.contains("_RTurnLmpSts")) return lamp(right, left, !v.equals("0"), now);
+            if (name.endsWith("_TGS_LEVER")) {
+                if (lever(v).length() == 0) return false;
+                gear = v;
+                return know("lever");
+            }
             return false;
         }
         if (s.contains("[AVAS-OTHER]")) {
             m = AVAS.matcher(s);
             if (!m.find()) return false;
-            gear = m.group(1);
+            if (number(m.group(1)) < 14) gear = m.group(1);
             /* 这一行 30 秒才来一次，车速、挡位都可能是半分钟前的；电源另有一变就报的一行，这里是给半路重启的软件补上 */
             if (m.group(4) != null && !powered) power(number(m.group(4)));
             if (!m.group(3).equals("0")) {
@@ -116,6 +134,15 @@ final class CarLog {
             return door(m.group(1).equals("0"), now);   // 和一般想的相反：锁上时是 0
         }
         return false;
+    }
+
+    private boolean lamp(Lamp a, Lamp b, boolean on, long now) {
+        if (on && !a.lit(now)) {
+            if (a.offAt == 0 || now - a.offAt >= (a.offAt - a.from > LONG_MS ? REST_MS : APART_MS)) a.from = now;
+            if (b.lit(now) && Math.abs(a.from - b.from) <= PAIR_MS) flashAt = Math.max(a.from, b.from);
+        }
+        a.set(on, now);
+        return know("turn");
     }
 
     private boolean power(int v) {
@@ -175,6 +202,8 @@ final class CarLog {
         /** 见过它亮一下就灭：是一闪一闪的，不是打着就一直报 1 的 */
         private boolean blinks;
         long since, offAt, onAt;
+        /** 这一次锁车、解锁的闪灯是从什么时候开始的 */
+        long from;
 
         void set(boolean v, long now) {
             if (v && !active(now)) since = now;
@@ -201,9 +230,15 @@ final class CarLog {
         if (now.equals(p)) return "P";
         try {
             int d = Integer.parseInt(now) - Integer.parseInt(p);
-            if (Integer.parseInt(r) - Integer.parseInt(p) == 1) return d == 2 ? "N" : d > 2 ? "D" : "-";
+            if (Integer.parseInt(r) - Integer.parseInt(p) == 1) return d == 2 ? "N" : d > 2 && d < 14 ? "D" : "-";
         } catch (NumberFormatException ignore) { }
         return "-";           // 不是 R 也不是 P，别的不敢说
+    }
+
+    /** 换挡杆报的数字是哪个挡，认不得是空 */
+    static String lever(String v) {
+        int n = v.length() == 1 ? v.charAt(0) - '0' : -1;
+        return n < 0 || n >= LEVER.length() || LEVER.charAt(n) == '-' ? "" : LEVER.substring(n, n + 1);
     }
 
     /** 这一行打印的时刻离现在多久（毫秒），用来分辨已有日志里哪些是刚发生的。认不出时间返回 -1 */

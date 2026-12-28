@@ -4,7 +4,7 @@
  * 画面是真的界面配测试用的假数据（car/test/mock_host.js），不用车也不用手机。
  * 环境变量 FONT 指向思源黑体 Regular 时，字和安卓上看到的一样；要同时跑几份就给不同的 PORT。
  */
-const {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path'), zlib = require('zlib');
+const {spawn} = require('child_process'), fs = require('fs'), os = require('os'), path = require('path');
 const [chrome, only] = process.argv.slice(2), ROOT = path.join(__dirname, '..'), OUT = path.join(ROOT, 'docs/images');
 const CAR = +process.env.PORT || 8310, PHONE = CAR + 1, CDP = CAR + 2;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -52,86 +52,41 @@ async function frame(name, html, css) {
   await js(`document.documentElement.innerHTML=${JSON.stringify('<head><style>' + CSS + (css || '') + '</style></head><body>' + html + '</body>')};Promise.all([].map.call(document.images,function(i){return i.complete?1:new Promise(function(r){i.onload=r})})).then(function(){return 1})`);
   await send('Emulation.setDefaultBackgroundColorOverride', {color: {r: 0, g: 0, b: 0, a: 0}});
   const [w, h] = await js('[Math.ceil(document.body.getBoundingClientRect().width),Math.ceil(document.body.getBoundingClientRect().height)]');
-  const png = squeeze(Buffer.from(await grab({x: 0, y: 0, width: w, height: h, scale: 1}), 'base64'));
+  const png = await grab({x: 0, y: 0, width: w, height: h, scale: 1});
   await send('Emulation.setDefaultBackgroundColorOverride', {});
-  save(name, png, w + '×' + h);
+  save(name, webp([await cel(png)]), w + '×' + h);
 }
 function save(name, data, note) {
-  fs.writeFileSync(path.join(OUT, name + '.png'), data);
-  console.log(name + '.png  ' + note + '  ' + Math.round(data.length / 1024) + ' KB');
+  fs.writeFileSync(path.join(OUT, name + '.webp'), data);
+  console.log(name + '.webp  ' + note + '  ' + Math.round(data.length / 1024) + ' KB');
 }
 const img = (cls, b64) => `<div class="${cls}"><img src="data:image/png;base64,${b64}"></div>`;
 
-/* ---------- PNG：重新压小；把一串画面接成会动的 ---------- */
+/* ---------- WebP：带了背景的画面存成 PNG 要大十倍。一张的照存，一串的接成会动的 ---------- */
 
-const crcs = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xEDB88320 ^ n >>> 1 : n >>> 1; return n >>> 0; });
-function chunk(type, data) {
-  const b = Buffer.concat([Buffer.alloc(4), Buffer.from(type), data, Buffer.alloc(4)]);
-  b.writeUInt32BE(data.length, 0);
-  let c = 0xFFFFFFFF;
-  for (let i = 4; i < b.length - 4; i++) c = crcs[(c ^ b[i]) & 255] ^ c >>> 8;
-  b.writeUInt32BE((c ^ 0xFFFFFFFF) >>> 0, b.length - 4);
-  return b;
+/** 拍到的一格交给页面压。给了 more，就只留和上一格不一样的点，别的地方透明，这样小得多；一点没变的给 null */
+const cel = (png, more) => js(`new Promise(function(ok){var i=new Image;i.onload=function(){
+  var w=i.width,h=i.height,c=document.createElement('canvas'),g=c.getContext('2d'),x0=0,y0=0,x1=w-1,y1=h-1;c.width=w;c.height=h;g.drawImage(i,0,0);
+  var d=g.getImageData(0,0,w,h),a=new Uint32Array(d.data.buffer),all=a.slice(),last=window.last;window.last=all;
+  if(${!!more}&&last){x0=w;y0=h;x1=y1=-1;for(var y=0,o=0;y<h;y++)for(var x=0;x<w;x++,o++){if(a[o]===last[o]){a[o]=0;continue}if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;y1=y}
+    if(x1<0)return ok(null);x0&=~1;y0&=~1}
+  c.width=x1-x0+1;c.height=y1-y0+1;g.putImageData(d,-x0,-y0);
+  ok({x:x0,y:y0,w:c.width,h:c.height,data:c.toDataURL('image/webp',.86).split(',')[1]})};i.src='data:image/png;base64,${png}'})`);
+const le = (n, v) => { const b = Buffer.alloc(n); b.writeUIntLE(v, 0, n); return b; };
+const box = (type, ...d) => { const b = Buffer.concat(d); return Buffer.concat([Buffer.from(type), le(4, b.length), b, Buffer.alloc(b.length & 1)]); };
+/** 浏览器压好的一张里，真正是画面的那几块 */
+function meat(b) {
+  const out = [];
+  for (let i = 12, n; i < b.length; i += n) { n = 8 + b.readUInt32LE(i + 4); n += n & 1; if (/ALPH|VP8[ L]/.test(b.toString('latin1', i, i + 4))) out.push(b.slice(i, i + n)); }
+  return Buffer.concat(out);
 }
-const SIG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-function parts(png) {
-  const p = {idat: []};
-  for (let i = 8; i < png.length;) {
-    const n = png.readUInt32BE(i), t = png.toString('latin1', i + 4, i + 8), d = png.slice(i + 8, i + 8 + n);
-    if (t === 'IHDR') p.ihdr = d; else if (t === 'IDAT') p.idat.push(d);
-    i += n + 12;
-  }
-  p.raw = zlib.inflateSync(Buffer.concat(p.idat));
-  return p;
-}
-const tight = raw => zlib.deflateSync(raw, {level: 9, memLevel: 9});
-function squeeze(png) {
-  const p = parts(png);
-  return Buffer.concat([SIG, chunk('IHDR', p.ihdr), chunk('IDAT', tight(p.raw)), chunk('IEND', Buffer.alloc(0))]);
-}
-/** 解成一格一格的点，每个点四字节 */
-function pixels(png) {
-  const p = parts(png), w = p.ihdr.readUInt32BE(0), h = p.ihdr.readUInt32BE(4), n = p.ihdr[9] === 6 ? 4 : 3, row = w * n, px = Buffer.alloc(w * h * 4, 255);
-  let up = Buffer.alloc(row);
-  for (let y = 0, at = 0, o = 0; y < h; y++) {
-    const f = p.raw[at++], cur = p.raw.slice(at, at += row);
-    for (let i = 0; i < row; i++) {
-      const a = i < n ? 0 : cur[i - n], b = up[i], c = i < n ? 0 : up[i - n];
-      if (f === 1) cur[i] += a; else if (f === 2) cur[i] += b; else if (f === 3) cur[i] += a + b >> 1;
-      else if (f === 4) { const A = Math.abs(b - c), B = Math.abs(a - c), C = Math.abs(a + b - 2 * c); cur[i] += A <= B && A <= C ? a : B <= C ? b : c; }
-    }
-    for (let i = 0; i < row; i += n, o += 4) { px[o] = cur[i]; px[o + 1] = cur[i + 1]; px[o + 2] = cur[i + 2]; }
-    up = cur;
-  }
-  return {w, h, px};
-}
-/** 接成会动的 PNG。shots = [{png, ms}]，每格只存和上一格不一样的点，这样小得多 */
-function movie(shots) {
-  const u32 = (...a) => { const b = Buffer.alloc(a.length * 4); a.forEach((v, i) => b.writeUInt32BE(v, i * 4)); return b; }, list = [];
-  let last;
-  for (const s of shots) {
-    const {w, h, px} = pixels(s.png);
-    let x0 = w, y0 = h, x1 = -1, y1 = -1;
-    for (let y = 0, o = 0; y < h; y++) for (let x = 0; x < w; x++, o += 4)
-      if (!last || px.readUInt32LE(o) !== last.readUInt32LE(o)) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
-    if (x1 < 0) { list[list.length - 1].ms += s.ms; continue; }
-    const W = x1 - x0 + 1, H = y1 - y0 + 1, raw = Buffer.alloc((W * 4 + 1) * H);
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      const o = ((y + y0) * w + x + x0) * 4;
-      if (!last || px.readUInt32LE(o) !== last.readUInt32LE(o)) px.copy(raw, y * (W * 4 + 1) + 1 + x * 4, o, o + 4);
-    }
-    list.push({raw, W, H, x0, y0, ms: s.ms});
-    last = px;
-  }
-  let no = 0;
-  const out = [SIG, chunk('IHDR', Buffer.concat([u32(list[0].W, list[0].H), Buffer.from([8, 6, 0, 0, 0])])), chunk('acTL', u32(list.length, 0))];
-  list.forEach((f, i) => {
-    const tail = Buffer.alloc(6);
-    tail.writeUInt16BE(Math.round(f.ms), 0); tail.writeUInt16BE(1000, 2); tail[5] = i ? 1 : 0;
-    out.push(chunk('fcTL', Buffer.concat([u32(no++, f.W, f.H, f.x0, f.y0), tail])));
-    out.push(i ? chunk('fdAT', Buffer.concat([u32(no++), tight(f.raw)])) : chunk('IDAT', tight(f.raw)));
-  });
-  return Buffer.concat(out.concat(chunk('IEND', Buffer.alloc(0))));
+/** 一格就是一张图；好几格的接起来，一直循环，每格停 ms 毫秒 */
+function webp(cels) {
+  const pic = c => Buffer.from(c.data, 'base64');
+  if (cels.length === 1) return pic(cels[0]);
+  const body = Buffer.concat([Buffer.from('WEBP'), box('VP8X', le(1, 0x12), le(3, 0), le(3, cels[0].w - 1), le(3, cels[0].h - 1)), box('ANIM', le(4, 0), le(2, 0)),
+    ...cels.map(c => box('ANMF', le(3, c.x / 2), le(3, c.y / 2), le(3, c.w - 1), le(3, c.h - 1), le(3, Math.round(c.ms)), le(1, 0), meat(pic(c))))]);
+  return Buffer.concat([Buffer.from('RIFF'), le(4, body.length), body]);
 }
 /** 让页面里的时间慢 k 倍。拍一张要四分之一秒，不放慢的话一秒只有三四格 */
 const slow = k => `(function(k){var D=Date.now,P=performance.now.bind(performance),d=D(),p=P(),T=setTimeout,I=setInterval,R=requestAnimationFrame;
@@ -142,7 +97,7 @@ async function film(k, steps, end) {
   const got = [], t0 = Date.now(), past = () => (Date.now() - t0) / k;
   while (past() < end) {
     while (steps.length && past() >= steps[0][0]) await steps.shift()[1]();
-    got.push({t: past(), png: Buffer.from(await grab(), 'base64')});
+    got.push({t: past(), png: await grab()});
     await sleep(45);
   }
   return got.map((f, i) => ({png: f.png, ms: i < got.length - 1 ? got[i + 1].t - f.t : 1200}));
@@ -177,10 +132,19 @@ const S = {
     await duo('bg', a, await grab());
   },
   async say() { await car(); await tab('sound'); await sleep(200); await frame('say', img('car', await grab())); },
+  /** 长按排一排：车机上正拖着一个，手机上刚晃起来 */
+  async jig() {
+    const hold = async () => { const p = await at('.quick .cell[data-ref="say:sorry"]'); await touch('touchStart', p[0], p[1]); await sleep(650); return p; };
+    await car(); let [x, y] = await hold();
+    for (let i = 1; i <= 12; i++) { await touch('touchMove', x + 26 * i, y + 13 * i); await sleep(25); }
+    await sleep(400); const a = await grab(); await touch('touchEnd');
+    await phone(); await hold(); await touch('touchEnd'); await sleep(500);
+    await duo('jig', a, await grab(), true);
+  },
   async scene() { await car(); await tab('scene'); await act('scene:reverse'); await sleep(200); await frame('scene', img('car', await grab())); },
   /** 识别信号：车机上正要开始，手机上已经认出来了 */
   async learn() {
-    await car(); await tab('scene'); await act('scene:reverse'); await act('learn:reverse'); await sleep(300); const a = await grab();
+    await car(); await tab('scene'); await act('scene:belt'); await act('learn:belt'); await sleep(300); const a = await grab();
     await phone(); await tab('setup'); await act('page:scene'); await sleep(200); await act('scene:charge'); await sleep(200); await act('learn:charge'); await act('learnOp:start');
     await till(`/认出来了，已经用上/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
     await duo('learn', a, await grab());
@@ -229,7 +193,9 @@ const S = {
     await finger(false);
     const shots = await film(k, [[800, () => finger(true)], [1000, () => touch('touchStart', x, y)], [4000, () => touch('touchEnd')], [4000, () => finger(false)]], 8000);
     await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
-    save('demo', movie(shots), shots.length + ' 格');
+    const cels = [];
+    for (const f of shots) { const c = await cel(f.png, cels.length); if (c) cels.push(Object.assign(c, {ms: f.ms})); else cels[cels.length - 1].ms += f.ms; }
+    save('demo', webp(cels), cels.length + ' 格');
   }
 };
 

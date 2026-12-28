@@ -81,6 +81,7 @@ public class MainActivity extends Activity {
         });
         /* 换了背景时，背景铺到状态栏、导航栏底下，网页自己让开；没换时系统已经让开了，这里收到的都是 0 */
         FrameLayout all = new FrameLayout(this);
+        hub.back.dark(night());
         all.addView(under = hub.back.view(this));
         all.addView(web);
         all.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {

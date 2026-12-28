@@ -35,7 +35,7 @@ import java.util.List;
  *
  * 页面走一个虚拟的 https 地址，由 TalkHost.serve() 从安装包里取文件；其它地址一律不放行，
  * 所以带原生接口的这个 WebView 不会加载任何外来内容。
- * 用户换了背景时，背景铺在 WebView 下面（见 Backdrop），WebView 自己是透明的。
+ * 背景铺在 WebView 下面（见 Backdrop），WebView 自己是透明的；用户说了不用背景时，WebView 才有底色。
  */
 public class BoardActivity extends Activity {
     private static final String TAG = "BoardActivity";
@@ -80,6 +80,7 @@ public class BoardActivity extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { return true; }
         });
         FrameLayout all = new FrameLayout(this);
+        host.back.dark(host.dark());
         all.addView(under = host.back.view(this));
         all.addView(web);
         applyTheme();

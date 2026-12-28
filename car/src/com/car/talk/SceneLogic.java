@@ -18,6 +18,8 @@ final class SceneLogic {
         /** 防盗：设着 / 解除了，null = 没听到过；最近一次听到是什么时候 */
         Boolean guard;
         long guardAt;
+        /** 两边的转向灯最近一次一起亮起来是什么时候，0 = 没见过 */
+        long flashAt;
         /** 电量百分之几，-1 读不到 */
         int battery = -1;
         /** -1 读不到，0 没打，1 右转，2 左转 */
@@ -41,6 +43,8 @@ final class SceneLogic {
     private static final long SHUT_MS = 1500;
     /** 这么久没人来看过车的样子，手里的就不作数了 */
     private static final long STALE = 4000;
+    /** 在 N 挡停这么久才算空挡：换挡时会路过它 */
+    private static final long NEUTRAL_MS = 600;
     /** 开机以后这么久内，头一次开门替刚才那次解锁补响；门开了这么久以上，人已经坐进去了，不补 */
     static final long LATE_FOR = 180000, LATE_MOST = 5000;
 
@@ -57,6 +61,10 @@ final class SceneLogic {
     volatile boolean filled;
 
     private Snap prev;
+    /** 断电以后冒出来的挡位，空 = 没有。见 {@link #trust} */
+    private String ghost = "";
+    /** 什么时候挂的 N，0 = 不在 N，或者已经响过了 */
+    private long neutralAt;
     private long darkAt = 0, goAt = 0;
     /** 这一趟提醒过没有；读到过挡位没有 */
     private boolean beltTold, lowTold, known;
@@ -64,12 +72,14 @@ final class SceneLogic {
     private boolean offPending, lockedByScreen;
     /** 解锁音补到什么时候为止，0 = 没有；车门是什么时候关上的 */
     private long lateUntil, shutAt;
+    /** 关机前车是锁着的 */
+    private boolean wasLocked;
     private final LockRule rule = new LockRule();
     private final Map<String, Long> fired = new HashMap<String, Long>();
 
     /** 刚接上，这是现在的样子，不当成变化 */
     synchronized void settle(Snap s) {
-        if (prev != null && s.gear.length() == 0) s.gear = prev.gear;
+        trust(s, prev);
         prev = s;
         rule.settle(s);
         if (Boolean.TRUE.equals(s.door) || seated(s)) lateUntil = 0;
@@ -78,8 +88,14 @@ final class SceneLogic {
     /**
      * 车机刚开机。锁得久了整台车都断电，解锁那一刻没有程序醒着，解锁音响不了；
      * 等开好机，人多半正走到车边，所以头一次开门时补响。没有开门就一声不响：半夜自己醒来的（充电、升级）不能吵人。
+     * @param locked 关机前车是锁着的。现在锁开了、防盗解除了、也通了电，那就是刚解的锁，不用等开门
      */
-    synchronized void boot(long now) { lateUntil = now + LATE_FOR; }
+    synchronized void boot(long now, boolean locked) {
+        lateUntil = now + LATE_FOR;
+        wasLocked = locked;
+    }
+    /** 还欠着一次解锁音没补 */
+    synchronized boolean owing() { return lateUntil > 0; }
 
     /** 人已经坐在车里了 */
     private static boolean seated(Snap s) { return s.kmh > MOVING_KMH || "D".equals(s.gear) || "R".equals(s.gear) || Boolean.FALSE.equals(s.belted) && !Boolean.TRUE.equals(s.door); }
@@ -88,7 +104,12 @@ final class SceneLogic {
     private boolean late(Snap s, Snap p, List<String> hits) {
         if (lateUntil == 0) return false;
         boolean owed = s.now <= lateUntil && !hits.contains("unlock") && !hits.contains("lock");
-        if (owed && !Boolean.TRUE.equals(s.door) && !seated(s)) return false;       // 还没等到，接着等
+        boolean near = wasLocked && Boolean.FALSE.equals(s.locked) && Boolean.FALSE.equals(s.guard) && s.ignition >= 4;
+        if (owed && !Boolean.TRUE.equals(s.door) && !seated(s)) {
+            if (!near) return false;                                                // 还没等到，接着等
+            lateUntil = 0;
+            return filled = true;
+        }
         lateUntil = 0;
         return filled = owed && rose(s.door, p.door) && s.old <= LATE_MOST;
     }
@@ -100,13 +121,26 @@ final class SceneLogic {
         if (prev.ignition < 0) prev.ignition = ignition;
     }
 
+    /** 肯定断了电 */
+    private boolean off(Snap s) { return powerSure && s.ignition >= 0 && s.ignition < 3; }
+
+    /**
+     * 断了电的车只会停在 P：这时报出来的别的挡，是信号没了。实车上熄火 10 秒后，学来的那个信号会变成像 D 的数字，
+     * 当真的话，接着锁车就成了「车在走」，一声不响。重新通电以后还是那个数字的，也不算，等它变了再说。
+     */
+    private void trust(Snap s, Snap p) {
+        if (off(s)) ghost = "P".equals(s.gear) ? "" : s.gear;
+        else if (s.gear.length() > 0 && !s.gear.equals(ghost)) ghost = "";
+        if (s.gear.length() == 0 || s.gear.equals(ghost)) s.gear = p == null ? "" : p.gear;
+    }
+
     /** 送入一次读数，返回这一刻触发的场景，要紧的在前 */
     synchronized List<String> step(Snap s) {
         List<String> hits = new ArrayList<String>() {
             @Override public boolean add(String k) { return k != null && super.add(k); }
         };
         Snap p = prev;
-        if (s.gear.length() == 0 && p != null) s.gear = p.gear;
+        trust(s, p);
         prev = s;
         remind(s, p, hits);
         if (p == null) {
@@ -128,7 +162,11 @@ final class SceneLogic {
         if (Boolean.TRUE.equals(p.door) && !Boolean.TRUE.equals(s.door)) shutAt = s.now;
         if (s.turn > 0 && s.turn != p.turn && p.turn >= 0 && s.kmh <= TURN_KMH) hits.add(once(s.turn == 2 ? "left" : "right", s.now, 1000));
         if (rose(s.hazard, p.hazard)) hits.add(once("hazard", s.now, 3000));
-        if (moved && "N".equals(s.gear)) hits.add(once("neutral", s.now, 3000));
+        if (moved) neutralAt = "N".equals(s.gear) ? s.now : 0;
+        if (neutralAt > 0 && s.now - neutralAt >= NEUTRAL_MS) {
+            neutralAt = 0;
+            hits.add(once("neutral", s.now, 3000));
+        }
         if (s.ignition >= 4 && p.ignition >= 0 && p.ignition < 4) hits.add(once("start", s.now, 60000));
         if (s.ignition >= 0 && s.ignition < 4 && p.ignition >= 4) hits.add(once("off", s.now, 10000));
         return hits;
@@ -136,7 +174,7 @@ final class SceneLogic {
 
     /** 安全带、低电量：不看变化的那一下，看现在的样子，一趟提醒一次 */
     private void remind(Snap s, Snap p, List<String> hits) {
-        boolean go = "D".equals(s.gear) || "R".equals(s.gear) || s.kmh > MOVING_KMH;
+        boolean go = !off(s) && ("D".equals(s.gear) || "R".equals(s.gear) || s.kmh > MOVING_KMH);
         if (p != null && p.screen && !s.screen) darkAt = s.now;
         /* 新的一趟：重新通电；读不到电源就看停着的时候中控是不是黑过一分钟 */
         if (p != null && (s.ignition >= 4 && p.ignition >= 0 && p.ignition < 4 || s.ignition < 0 && !go && s.screen && !p.screen && s.now - darkAt >= 60000)) beltTold = lowTold = false;
@@ -192,6 +230,11 @@ final class SceneLogic {
     }
     private boolean live() { return powerSure && prev.ignition >= 4; }
 
+    /** 现在算是哪个挡：断电以后冒出来的不算。空 = 还不知道 */
+    synchronized String gear() { return prev == null ? "" : prev.gear; }
+    /** 在 N 挡，还没到时候：过一会儿再来看 */
+    synchronized boolean soon() { return neutralAt > 0; }
+
     /** 这台车报得出防盗 */
     void guarded(boolean b) { rule.guarded = b; }
     /** 最近一次车门锁动了却没响，是为什么 */
@@ -203,7 +246,7 @@ final class SceneLogic {
     /** 持续响的场景还要不要继续。@param now 现在几点：很久没人来看过车的样子（出错了、卡住了），就当条件没了，不能一直响下去 */
     synchronized boolean holds(String key, long now) {
         if (prev == null || Math.abs(now - prev.now) > STALE) return false;
-        if ("reverse".equals(key)) return "R".equals(prev.gear);
+        if ("reverse".equals(key)) return "R".equals(prev.gear) && !off(prev);
         if ("left".equals(key) || "right".equals(key)) return prev.turn == ("left".equals(key) ? 2 : 1) && prev.kmh <= TURN_KMH;
         if ("hazard".equals(key)) return Boolean.TRUE.equals(prev.hazard);
         if ("belt".equals(key)) return goAt > 0 && Boolean.FALSE.equals(prev.belted);

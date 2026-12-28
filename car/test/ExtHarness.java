@@ -163,6 +163,32 @@ public class ExtHarness {
         Thread.sleep(8500);
         check(none.steadyMs() == 0 || live().startsWith("0 /"), "一轮下来一行都没有的，自己放掉连接：" + live());
         none.stop();
+
+        /* 刚开机抢先听：还没有人要，先攒着；来领的时候一起交，旧的在前，也知道各是多久以前的 */
+        LogTail.LIFE_MS = 600000;
+        got.clear();
+        LogTail.ahead("avasSvr,HMI", CarLog.PAST, 40);
+        for (int i = 0; i < 60 && !live().startsWith("1 /"); i++) Thread.sleep(100);
+        Thread.sleep(300);
+        put.accept(0L, at + 3);
+        Thread.sleep(1500);
+        boolean quiet = got.isEmpty();
+        String was = live();
+        LogTail e = LogTail.join("avasSvr,HMI", CarLog.PAST, 40, true, sink);
+        for (int i = 0; i < 30 && got.size() < 5; i++) Thread.sleep(50);
+        String first = got.toString();
+        put.accept(0L, at + 1);
+        for (int i = 0; i < 40 && !got.toString().endsWith(", 1]"); i++) Thread.sleep(50);
+        check(quiet && first.matches("\\[36\\d\\d秒前 2, .*秒前 0,pre=1, .*秒前 1, .*秒前 2, [12]秒前 3\\]") && got.toString().equals(first.replace("]", ", 1]")) && live().equals(was) && e.steadyMs() > 1500,
+                "开机抢先听到的先攒着，接手时一行不少，也没有另开连接：" + got);
+        e.stop();
+        LogTail.ahead("avasSvr,HMI", CarLog.PAST, 40);
+        Thread.sleep(1200);
+        LogTail other = LogTail.join("avasSvr", CarLog.PAST, 40, true, sink);
+        Thread.sleep(3500);
+        check(live().startsWith("1 /"), "要听的不一样了：抢先的那条停掉，自己从头来：" + live());
+        other.stop();
+        Thread.sleep(1500);
     }
     /** 还在跑几个 / 一共开过几个 */
     static String live() throws Exception {

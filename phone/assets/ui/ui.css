@@ -107,10 +107,53 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 /* 常用句：横着滑 */
 .quick{display:flex;overflow-x:auto;margin:0 -.2rem;padding:0 .2rem;-webkit-overflow-scrolling:touch}
 .quick::-webkit-scrollbar{display:none}
-.quick button{flex:none;position:relative;overflow:hidden;height:.5rem;padding:0 .2rem;margin-right:.08rem;border-radius:.12rem;background:var(--s1);font-family:H,sans-serif;font-weight:700;font-size:.17rem}
-.quick button span{position:relative}
-.quick .had{display:flex;align-items:center;padding:0 .18rem 0 .14rem;color:var(--t2)}
-.quick .had svg{width:.2rem;height:.2rem;margin-right:.07rem}
+.quick>*{flex:none;margin-right:.08rem}
+.quick .chip,.quick .had,.quick .add{position:relative;overflow:hidden;height:.5rem;padding:0 .2rem;border-radius:.12rem;background:var(--s1);font-family:H,sans-serif;font-weight:700;font-size:.17rem}
+.quick .chip span{position:relative;display:block}
+.quick .had,.quick .add{display:flex;align-items:center;justify-content:center;padding:0 .18rem 0 .14rem;color:var(--t2)}
+.quick .had svg,.quick .add svg{width:.2rem;height:.2rem;margin-right:.07rem}
+.quick .add{display:none;background:none;box-shadow:inset 0 0 0 .015rem var(--line)}
+.quick .add.bare{display:flex}
+
+/* 长按排一排（jig.js）：首页那一排滑条，排的时候摊开成两列，一眼看全 */
+[data-jig]{position:relative}
+.cell{position:relative;min-width:0}
+.pick .cell,.pick .cell .in,.pick .cell .in>:first-child{height:.5rem}
+.cell .in{position:relative}
+.cell .in>:first-child{width:100%}
+/* 角上两个：左边换，右边拿掉。能点的地方大一圈，相邻两块的正好挨着、不重叠 */
+[data-jig] .ex{display:none;position:absolute;z-index:2;top:-.12rem;width:.46rem;height:.44rem;padding:0;background:none}
+.ex svg{position:absolute;top:.02rem;width:.26rem;height:.26rem;padding:.06rem;border-radius:50%;background:var(--on);color:var(--onT);box-shadow:0 0 0 .02rem var(--bg)}
+.ex.swp{left:-.04rem}
+.ex.swp svg{left:.03rem}
+.ex.del{right:-.04rem}
+.ex.del svg{right:.03rem}
+.ex:active svg{opacity:.6}
+[data-jigging] [data-jig] .ex{display:block}
+[data-jigging] .cell{transition:transform .2s}
+[data-jigging] .cell .in{animation:jig .15s infinite alternate ease-in-out}
+[data-jigging] .cell:nth-child(2n) .in{animation:gij .17s infinite alternate ease-in-out}
+[data-jigging] .cell:nth-child(3n) .in{animation-delay:-.08s}
+[data-jigging] .cell .in>:first-child{padding:0 .26rem}
+[data-jigging] .cell .in>:first-child:active{opacity:1}
+[data-jigging] .cell.up{z-index:9;transition:none}
+[data-jigging] .cell.up .in{animation:none;transform:scale(1.06)}
+.cell.up .in>:first-child{box-shadow:0 .04rem .2rem rgba(0,0,0,.45)}
+/* 有背景时底板是半透明的，拎起来的这一块要盖得住下面的字 */
+.dark .cell.up .in>:first-child:not(.cur):not(.play){background:#2B3037}
+.light .cell.up .in>:first-child:not(.cur):not(.play){background:#FFF}
+[data-jigging=home] .quick{display:grid;grid-template-columns:1fr 1fr;grid-gap:.14rem .08rem;overflow:visible;margin:0;padding:.1rem 0 0}
+[data-jigging=home] .quick>*{margin:0}
+[data-jigging=home] .quick .cell{touch-action:none}
+[data-jigging=home] .quick .had{display:none}
+[data-jigging=home] .quick .add{display:flex}
+[data-jigging=home] #stage .key,[data-jigging=home] #stage .wv{display:none}
+[data-jigging=scene] .pick{grid-row-gap:.14rem}
+[data-jigging=home] .ctl .btn{width:100%}
+@keyframes jig{from{transform:rotate(-.8deg)}to{transform:rotate(.8deg)}}
+@keyframes gij{from{transform:rotate(.7deg)}to{transform:rotate(-.7deg)}}
+.tip{flex:1;min-width:0;align-self:center;padding-right:.1rem;font-size:.14rem;line-height:1.45;color:var(--t2)}
+.askbar .btn+.btn{margin-left:.08rem}
 
 /* ---------------------------------------------------------------- 通用件 */
 .seg{flex:none;display:flex;height:.52rem;background:var(--s2);border-radius:.12rem;overflow:hidden}
@@ -130,7 +173,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .btn.go{background:var(--air);color:var(--airT);font-family:H,sans-serif;font-weight:700}
 .btn.hi{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
 .btn.small{height:.44rem;font-size:.15rem;padding:0 .16rem}
-.btn:active,.seg button:active,.say:active,.row:active,.quick button:active{opacity:.6}
+.btn:active,.seg button:active,.say:active,.row:active,.quick .chip:active,.quick .had:active,.quick .add:active{opacity:.6}
 .btn[disabled]{opacity:.35}
 
 .sw{flex:none;position:relative;width:.52rem;height:.32rem;border-radius:.16rem;background:var(--s3)}

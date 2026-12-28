@@ -12,6 +12,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * AI 助手，两个 App 共用：连哪个服务、用哪把密钥，聊了什么，正在问什么。
@@ -291,14 +292,19 @@ public final class Mind {
         catch (JSONException e) { return ""; }
     }
 
+    private static final Pattern MAC = Pattern.compile("(?i)\\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\\b"), VIN = Pattern.compile("\\b(?=[A-HJ-NPR-Z0-9]*\\d)(?=[A-HJ-NPR-Z0-9]*[A-Z])[A-HJ-NPR-Z0-9]{17}\\b");
+
+    /** 认得出是谁的手机、哪辆车的：蓝牙和网卡的地址、车架号。查问题用不上，日志里也不留 */
+    public static String noId(String s) { return VIN.matcher(MAC.matcher(s).replaceAll("（网卡地址）")).replaceAll("（车架号）"); }
+
     /** 发出去之前抹掉的：局域网地址、网卡地址、邮箱、文件路径、名字、长串数字（手机号、车架号、位置） */
     public static String hide(String s) {
         return s.replaceAll("(?i)[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+", "（邮箱）")
-                .replaceAll("(?i)\\b[0-9a-f]{2}(:[0-9a-f]{2}){5}\\b", "（网卡地址）")
+                .replaceAll(MAC.pattern(), "（网卡地址）")
                 .replaceAll("\\b(10|192\\.168|172\\.(1[6-9]|2\\d|3[01])|169\\.254)(\\.\\d{1,3}){2,3}\\b", "（局域网地址）")
                 .replaceAll("(/storage|/sdcard|/data|/mnt|content:/)/[^\\s，。；）)]+", "（文件）")
                 .replaceAll("「[^」\\n]{1,60}」", "「…」")
-                .replaceAll("\\b(?=[A-HJ-NPR-Z0-9]*\\d)(?=[A-HJ-NPR-Z0-9]*[A-Z])[A-HJ-NPR-Z0-9]{17}\\b", "（车架号）")
+                .replaceAll(VIN.pattern(), "（车架号）")
                 .replaceAll("-?\\d{1,3}\\.\\d{5,}", "（位置）")
                 .replaceAll("\\d{8,}", "（数字）");
     }

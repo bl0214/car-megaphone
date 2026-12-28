@@ -61,11 +61,11 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
             @Override public void got(File f) { if (link.on()) files.push(f); }
         });
         mine.clean();
-        back = new Backdrop(c, "bg", true, new Backdrop.Ear() {
+        back = new Backdrop(c, "bg", true, true, new Backdrop.Ear() {
             @Override public void changed() { MainActivity a = ui; if (a != null) a.look(); Hub.this.changed(); }
             @Override public boolean busy() { return false; }        // 手机放得动；「一直开着」时也不该一直停住
         });
-        carBack = new Backdrop(c, "bgcar", false, null);
+        carBack = new Backdrop(c, "bgcar", false, false, null);
         mind = new Mind(new File(c.getNoBackupFilesDir(), "mind.json"), link.id(), new Mind.Ear() {
             @Override public void changed() {
                 if (mindAt != mind.at()) { mindAt = mind.at(); twin.sync(); }

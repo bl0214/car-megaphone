@@ -10,7 +10,8 @@ var H = window.PhoneHost, Q = null, S = null, tab = 'talk';
 // ------------------------------------------------------------------ 小工具
 
 function $(s, el) { return (el || document).querySelector(s); }
-function put(el, html) { if (el && el._h !== html) { el._h = html; el.innerHTML = html; } }
+/** 内容变了才重画。正拖着的那一组先不动，放下手再画（jig.js） */
+function put(el, html) { if (el && el._h !== html && !(JIG.drag && el.contains(JIG.drag.el))) { el._h = html; el.innerHTML = html; } }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 function clock(ms) { var s = Math.max(0, Math.floor(ms / 1000)); return Math.floor(s / 60) + ':' + ('0' + s % 60).slice(-2); }
 function span(ms) { return ms < 60000 ? (ms / 1000).toFixed(1) : clock(ms); }
@@ -127,7 +128,7 @@ function closeSheet() {
   return true;
 }
 window.goBack = function () {
-  if (closeSheet()) return true;
+  if (closeSheet() || jigEnd()) return true;
   if (tab === 'setup' && page) { Do.page(above()); return true; }
   if (tab !== 'talk') { go('talk'); return true; }
   return false;
@@ -213,7 +214,7 @@ function stageState() {
 
 V.talk = {
   open: function () {
-    $('#view').innerHTML = '<div id="stage"><i class="ink"></i>' + WV + '<div class="key"></div><div class="txt"></div><div class="clock n"></div><div class="top"></div><div class="more"></div></div><section class="home"></section>';
+    $('#view').innerHTML = '<div id="stage"><i class="ink"></i>' + WV + '<div class="key"></div><div class="txt"></div><div class="clock n"></div><div class="top"></div><div class="more"></div></div><section class="home"><div class="quick" data-jig="home"></div><div class="ctl"></div></section>';
   },
   paint: function () {
     var st = $('#stage'), s = stageState(), open = Q.mode === 'open', p = Q.phase, sing = Q.song, T, more = '';
@@ -240,6 +241,8 @@ V.talk = {
       T = ['已经停了', '松手，再按住就能接着说'];
     } else if (s === 'air') {
       T = ['车外正在响', '按住可以接着说下一句'];
+    } else if (JIG.on) {
+      T = ['排一排', '按住拖动换位置<br>左上角换一个，右上角拿掉'];
     } else T = sing ? (open ? ['点一下开麦', '跟着车里的歌唱，车外听到的是合在一起的'] : ['按住唱', '跟着车里的歌唱，车外听到的是合在一起的'])
       : open ? ['点一下打开', '打开后一直听着，开口就播到车外，锁屏也行'] : ['按住说话', Q.defer ? '松手就播出去，这样最响' : '边说边播，松手就停'];
     if (on() && !Q.mic) { T = ['还不能用麦克风', '允许以后手机才能当话筒']; more = btn('mic', '允许麦克风', 'hi'); }
@@ -254,10 +257,11 @@ V.talk = {
     var home = $('.home');
     home.style.display = on() ? '' : 'none';
     if (on() && !drag) {
-      put(home, '<div class="quick">' + (S.takes == null ? '' : '<button class="had" data-do="takes">' + svg('past') + '<span>说过的</span></button>') + S.quick.map(function (x) {
+      put($('.quick', home), (S.takes == null ? '' : '<button class="had" data-do="takes">' + svg('past') + '<span>说过的</span></button>') + S.quick.map(function (x) {
         var playing = S.now && S.now.id === x.ref;
-        return '<button class="' + (playing ? 'play' : '') + '" data-do="say:' + esc(x.ref) + '">' + (playing ? '<i></i>' : '') + '<span>' + esc(x.name) + '</span></button>';
-      }).join('') + '</div>' + seg('mode', Q.mode, [['hold', '按住说'], ['open', '一直开着']]) + lvl('talk', '车外音量', S.vol.talk));
+        return jigCell(x.ref, '<button class="chip ' + (playing ? 'play' : '') + '" data-do="say:' + esc(x.ref) + '">' + (playing ? '<i></i>' : '') + '<span class="cut">' + esc(x.name) + '</span></button>');
+      }).join('') + (S.quick.length < JIG_MOST ? '<button class="add' + (S.quick.length ? '' : ' bare') + '" data-do="jigAdd">' + svg('plus') + '<span>加一句</span></button>' : ''));
+      put($('.ctl', home), JIG.on ? btn('jigEnd', '完成', 'hi') : seg('mode', Q.mode, [['hold', '按住说'], ['open', '一直开着']]) + lvl('talk', '车外音量', S.vol.talk));
     }
     /* 状态栏跟着上半屏变色 */
     var top = s === 'air' ? css('--air') : s === 'ear' || s === 'rec' || s === 'code' ? css('--on') : css('--stage');
@@ -487,7 +491,7 @@ function comeBack() {
   if (!SCENES.test(p)) { page = p; if (p === 'book') pullBook(); }
   else api('car/scene', null, true).then(function (d) { if (d && d.scene && !page && tab === 'setup') { page = p; gotScene(d); } });
 }
-function gotScene(d) { if (!d || !d.scene) return; C = d.scene; chimes = d.chimes; if (tab === 'setup') V.setup.paint(); if (sheetKind === 'learn') sheetPaint(); }
+function gotScene(d) { if (!d || !d.scene) return; C = jigFresh(d.scene, 'deck'); chimes = d.chimes; if (tab === 'setup') V.setup.paint(); if (sheetKind === 'learn') sheetPaint(); }
 
 var LOUD = ['自然', '响亮', '最响'], FX = ['原声', '大喇叭', '对讲机', '低沉', '混响'], WAY = {send: '松手播出', live: '实时喊话', rec: '录音试听'};
 var NAMES = {link: '连接', loud: '响度和音质', fx: '声音效果', way: '车机上怎么喊', scene: '场景音效', one: '', sig: '车辆信号', book: '信号记忆库', ball: '悬浮球', look: '车机通用', bg: '背景', mind: 'AI 助手', up: '软件更新', about: '致谢'};
@@ -517,7 +521,8 @@ V.setup = {
       + (mind ? (MD.turns.length ? '<button class="tb" data-do="mindClear">清掉聊天</button>' : '') + '<button class="tb" data-do="mindSet">设置</button>' : ''));
     if (!drag) (page === 'mind' ? mindStick : put)($('.scroll'), P[page || 'root']());
     /* 输入框只画一次，打到一半的字不会丢；旁边的按钮单独画 */
-    put($('.askbar'), mind ? '<input class="field" id="askText" maxlength="300" enterkeyhint="send" autocomplete="off" placeholder="比如：锁车怎么不响"><div id="askGo"></div>' : '');
+    put($('.askbar'), mind ? '<input class="field" id="askText" maxlength="300" enterkeyhint="send" autocomplete="off" placeholder="比如：锁车怎么不响"><div id="askGo"></div>'
+      : JIG.on ? '<p class="tip">按住拖动换位置，左上角换，右上角拿掉</p>' + (Object.keys(C.deck).length ? btn('jigBack', '还原') : '') + btn('jigEnd', '完成', 'hi') : '');
     put($('#askGo'), mind && MD.busy === 'ask' ? btn('mindStop', '停', '', 'stop') : btn('mindSend', '问', 'hi'));
   }
 };
@@ -564,17 +569,21 @@ var P = {
   },
   one: function () {
     var x = scene();
-    function grid(title, list) { return '<div class="sub"><span>' + title + '</span></div><div class="pick">' + list.map(function (o) { return '<button class="cut ' + (o[0] === x.sound ? 'cur' : '') + '" data-do="sceneSound:' + esc(o[0]) + '">' + esc(o[1]) + '</button>'; }).join('') + '</div>'; }
+    function one(o) { return '<button class="cut ' + (o[0] === x.sound ? 'cur' : '') + '" data-do="sceneSound:' + esc(o[0]) + '">' + esc(o[1]) + '</button>'; }
+    /* 1.9 以前的车机不记怎么排，那就只能挑 */
+    function grid(title, set) {
+      return '<div class="sub"><span>' + title + '</span></div><div class="pick"' + (C.deck ? ' data-jig="scene" data-set="' + set + '"' : '') + '>' + (set === 'chime' ? one(['default', '默认提示音']) : '') + deck[set].map(function (o) { return C.deck ? jigCell(o[0], one(o)) : one(o); }).join('') + '</div>';
+    }
     if (!SAY.list.length) pullSay().then(function () { if (tab === 'setup') V.setup.paint(); });
     var says = SAY.list.filter(function (s) { return s.group; }).sort(function (a, b) { return (b.id === SUIT[x.key]) - (a.id === SUIT[x.key]); });
+    var deck = jigDeck({chime: chimes.map(function (c) { return ['chime:' + c.file, c.name]; }), say: says.map(function (s) { return ['say:' + s.id, s.name]; }), own: S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })}, x.sound);
     var here = x.out === false, t = x.learn || x.teach, more = x.sig === 'ask' ? '。去车机的「场景 → ' + x.name + '」里点「去允许」' : x.sig === 'guess' && t == null ? '。在车机的「场景 → ' + x.name + '」里可以识别真正的信号' : '';
     return row('自动响', esc(x.when + '。' + x.sig_text + more), sw('sceneOn.' + x.key, x.on))
       + (t ? btn('learn:' + t, (C.learned[t] ? '重新识别' : '识别') + LEARN[t].name + '信号', x.sig === 'learn' || x.sig === 'guess' ? 'hi big' : 'big') : '')
       + (x.at == null ? '' : set('剩多少时提醒', '', seg('sceneAt', x.at, [10, 15, 20, 30].map(function (n) { return [n, n + '%']; }))))
       + (x.out == null ? '' : set('在哪响', '', seg('sceneOut', here ? 0 : 1, [[0, '车里'], [1, '车外']])))
       + (x.loop === null ? '' : row('一直响', (x.out === false ? '' : x.key === 'reverse' ? '20 秒后放慢，最多响 90 秒。' : '最多响 20 秒。') + '关掉就只响一次', sw('sceneLoop', x.loop)))
-      + btn('sceneTest', here ? '车里试一下' : '车外试一下', here ? 'hi big' : 'go big') + grid('提示音', [['default', '默认提示音']].concat(chimes.map(function (c) { return ['chime:' + c.file, c.name]; }))) + grid('行车语', says.map(function (s) { return ['say:' + s.id, s.name]; }))
-      + (S.sounds.length ? grid('我的声音，长的只放前 20 秒', S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })) : '');
+      + btn('sceneTest', here ? '车里试一下' : '车外试一下', here ? 'hi big' : 'go big') + grid(C.deck ? '提示音，长按可以换、可以排' : '提示音', 'chime') + (deck.say.length ? grid('行车语', 'say') : '') + (deck.own.length ? grid('我的声音，长的只放前 20 秒', 'own') : '');
   },
   ball: function () {
     var b = U.ball;
@@ -617,10 +626,15 @@ var P = {
   bg: function () {
     var b = BG && BG.on ? BG : null, c = on() && S.bg, cb = c && c.on && CB && CB.on ? CB : null;
     if (bgSeq !== Q.bg.seq + '/' + (c ? c.seq : '')) pullBack();
-    function paper(t, d, crop, who, now) { return '<div class="paper">' + crop + '<div><div class="t">' + t + '</div><div class="d">' + d + '</div>' + btn('bgPick:' + who, now ? '换一个' : '选图片或视频', 'hi') + (now && who === 'me' ? btn('bgAgain', '调整') : '') + (now ? btn('bgOff:' + who, '不用背景') : '') + '</div></div>'; }
+    /* x = 现在铺着的，没有是空。自带的那张不用取景 */
+    function paper(t, d, crop, who, x, stock) {
+      var mine = x && !x.own;
+      return '<div class="paper">' + crop + '<div><div class="t">' + t + '</div><div class="d">' + d + '</div>' + btn('bgPick:' + who, mine ? '换一个' : '选图片或视频', 'hi') + (mine && who === 'me' ? btn('bgAgain', '调整') : '')
+        + (stock && !(x && x.own) ? btn('bgOwn:' + who, '用自带的') : '') + (x ? btn('bgOff:' + who, '不用背景') : '') + '</div></div>';
+    }
     function none(f) { return '<div class="crop none" style="' + backSize({frame: f}, 1.5, 2.7) + '">' + svg('pic') + '</div>'; }
-    return paper('手机', b ? esc(b.name) + (b.kind === 'vid' ? '，视频不放声音' : '') : '尺寸不合适也没关系，挑好以后再取景', b ? '<div class="crop" style="' + backSize(b, 1.5, 2.7) + '">' + backHtml(b, Q.dark, GHOST.phone) + '</div>' : none(Q.bg.frame), 'me', b)
-      + (c ? paper('车机', cb ? esc(cb.name) : c.on ? '用着自己的图片' : '按车机屏幕的样子取景，传过去就换上', none(c.frame), 'car', c.on) + jobs('bg') : '<div class="note">' + (on() ? '车机端更新到 1.7 以后，也能在这里换车机的背景。' : '连上车机以后，也能在这里换车机的背景。') + '</div>')
+    return paper('手机', b && b.own ? '自带的，白天夜里各一张' : b ? esc(b.name) + (b.kind === 'vid' ? '，视频不放声音' : '') : '尺寸不合适也没关系，挑好以后再取景', b ? '<div class="crop" style="' + backSize(b, 1.5, 2.7) + '">' + backHtml(b, Q.dark, GHOST.phone) + '</div>' : none(Q.bg.frame), 'me', b, true)
+      + (c ? paper('车机', cb && cb.own ? '自带的，白天夜里各一张' : cb ? esc(cb.name) : c.on ? '用着自己的图片' : '按车机屏幕的样子取景，传过去就换上', none(c.frame), 'car', cb || (c.on ? c : null), CB && CB.stock) + jobs('bg') : '<div class="note">' + (on() ? '车机端更新到 1.7 以后，也能在这里换车机的背景。' : '连上车机以后，也能在这里换车机的背景。') + '</div>')
       + '<div class="note">图片、视频只留在手机和车机里。视频最长用前 60 秒，循环播，不放声音。</div>';
   },
   about: function () {
@@ -964,6 +978,7 @@ var Do = {
   rmFile: function () { if (fileSheet.sure()) api('me/rm', {kind: 'file', name: fileSheet.f.name}).then(function (d) { closeSheet(); if (d.ok) pullFiles(); }); },
 
   page: function (p) {
+    jigEnd();
     page = p;
     if (p === 'mind') mindPull(); else if (SCENES.test(p)) api('car/scene', null, true).then(gotScene); else if (p === 'book') pullBook(); else if (p && on()) pullSetup();
     V.setup.paint();
@@ -973,6 +988,7 @@ var Do = {
   way: function (v) { api('car/shout_mode', {mode: v}).then(refresh); },
   sandbox: function (v) { api('car/settings', {mode: v === '1' ? 'sandbox' : 'qnx'}).then(refresh); },
   scene: function (k) { scenePick = k; Do.page('one'); },
+  jigSwap: jigSwap, jigDrop: jigDrop, jigTake: jigTake, jigAdd: jigAdd, jigBack: jigBack, jigEnd: jigEnd,
   sceneSound: function (ref) { api('car/scene/set', {key: scenePick, sound: ref}).then(gotScene); },
   sceneLoop: function (v) { api('car/scene/set', {key: scenePick, loop: v === '1'}).then(gotScene); },
   sceneTest: function () { api('car/scene/test', {key: scenePick}); },
@@ -1001,6 +1017,7 @@ var Do = {
   back: function (v) { var i = v.indexOf(':'); backTake(v.slice(0, i), v.slice(i + 1)); },
   bgAgain: function () { api('me/bg').then(function (d) { if (d.bg.on) backSheet(d.bg, 'me', false); }); },
   bgOff: function (to) { (to === 'car' ? api('car/bg/clear') : api('me/bg/clear')).then(refresh); },
+  bgOwn: function (to) { (to === 'car' ? api('car/bg/clear', {own: true}) : api('me/bg/clear', {own: true})).then(refresh); },
   bgFit: function (v) { ED.zoom(v === '1' ? 1 : ED.least); },
   bgFill: function (v) { ED.b.fill = v; ED.draw(); },
   bgInk: function (c) { ED.b.color = c; ED.draw(); },
@@ -1100,6 +1117,7 @@ document.addEventListener('click', function (e) {
   if (e.target.id === 'mask') { closeSheet(); return; }
   var el = e.target.closest('[data-tab]');
   if (el) { page = away = ''; go(el.dataset.tab); return; }
+  if (jigEats(e.target)) return;
   el = e.target.closest('[data-do]');
   if (!el) return;
   var s = el.dataset['do'], i = s.indexOf(':');
@@ -1146,6 +1164,7 @@ document.addEventListener('pointerdown', function (e) {
     slide(e);
     return;
   }
+  if (JIG.on) { if (e.target.id === 'stage') jigEnd(); return; }        // 正排着，按大键只是排完了，不喊话
   el = e.target.closest('[data-hold]');
   if (el) {
     var s = el.dataset.hold;
@@ -1210,6 +1229,12 @@ document.addEventListener('pointerup', release);
 document.addEventListener('pointercancel', release);
 document.addEventListener('contextmenu', function (e) { if (e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA') e.preventDefault(); });
 
+/* 长按排一排（jig.js）要用的 */
+JIG.api = function (path, b) { return api('car/' + path, b).then(path === 'settings' ? pull : gotScene); };
+JIG.load = function () { return Promise.all([pullSay(), api('car/scene', null, true).then(gotScene)]); };
+JIG.now = scene;
+JIG.buzz = function () { api('me/buzz', null, true); };
+
 // ------------------------------------------------------------------ 主循环
 
 /** 手机自己的状态；连着车机时把车机的状态也拉来。正在拉的时候又有变化，拉完再来一次 */
@@ -1222,7 +1247,7 @@ function pull() {
     Q = q;
     document.body.className = (q.dark ? 'dark' : 'light') + (q.bg.on ? ' pic' : '');
     if (q.phase !== 'on') { S = null; wasOn = false; return null; }
-    return api('car/state', null, true).then(function (s) { if (s.ok) { s.at = Date.now(); S = s; } });
+    return api('car/state', null, true).then(function (s) { if (s.ok) { s.at = Date.now(); S = jigFresh(s, 'quick'); } });
   }).then(function () {
     pulling = false;
     if (on() && !wasOn) {        // 刚连上，或者换了一台车
@@ -1244,12 +1269,13 @@ function paint() {
     put(b, svg(x[2]) + x[1] + (x[0] === 'setup' && news() ? '<em class="new">新</em>' : ''));
   });
   $('#view').className = tab === 'talk' ? '' : 'veil';
+  if (!on()) jigEnd();
   if (!on() && /^(takes|hd)$/.test(sheetKind)) closeSheet();          // 这两个离了车机就没内容
   V[tab].paint();
   popUp();
   if (sheetPaint && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) sheetPaint();
 }
-function go(t) { tab = t; V[t].open(); paint(); }
+function go(t) { jigEnd(); tab = t; V[t].open(); paint(); }
 
 setInterval(function () {
   if (document.hidden || !Q) return;

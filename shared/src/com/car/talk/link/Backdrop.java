@@ -44,6 +44,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * 软件的背景：用户自己的图片或短视频，铺在界面下面，界面（网页）这时是透明的。车机端和手机端共用。
+ * 没换过的，铺自带的那张：雾里的山，白天夜里各一张，是 tools/make-back.py 画的。说了不用背景，就什么都不铺。
  *
  * 视频用系统的播放器放，不用网页的 video：车机的网页控件是 2018 年的，手机拍的视频（H.265）它多半放不了。
  * 挑好的文件先收拾一遍：图片转正、缩到够用；视频只留画面，声音不要，免得占着车机的音频，最多取前 60 秒。
@@ -66,42 +67,70 @@ public final class Backdrop {
     private final String key;
     /** 铺满整个窗口，状态栏、导航栏底下也有 */
     private final boolean whole;
-    private final File now, fresh;
+    private final File now, fresh, plain;
+    /** 没换过的时候，有没有自带的可铺。替车机收拾背景的那一份没有 */
+    private final boolean stock;
     private final Ear ear;
     private final Handler main = new Handler(Looper.getMainLooper());
     /** 正在收拾一个文件。收拾视频要好几秒，这期间界面照样要能问「现在是什么背景」，所以和 this 分开锁 */
     private final ReentrantLock taking = new ReentrantLock();
     /** 只整个换掉，不在原来的上面改 */
     private volatile JSONObject meta;
+    /** 用户说了不用背景（plain 这个文件记着） */
+    private volatile boolean bare;
     private int seq;
     private volatile Under under;
-    private boolean dark = true;
+    private volatile boolean dark = true;
 
-    /** @param key 放在哪个目录，也是界面取小图的地址 */
-    public Backdrop(Context c, String key, boolean whole, Ear ear) {
+    /**
+     * @param key   放在哪个目录，也是界面取小图的地址
+     * @param stock 没换过就铺自带的
+     */
+    public Backdrop(Context c, String key, boolean whole, boolean stock, Ear ear) {
         app = c.getApplicationContext();
         this.key = key;
         this.whole = whole;
+        this.stock = stock;
         this.ear = ear;
         File d = new File(app.getFilesDir(), key);
         now = new File(d, "now");
         fresh = new File(d, "new");
+        plain = new File(d, "plain");
         wipe(fresh);
         meta = read(now);
+        bare = plain.exists();
     }
 
-    public boolean on() { return meta != null; }
+    public boolean on() { return meta != null || stock && !bare; }
+
+    /** 铺着的是哪一个：用户自己的，没有就是自带的。不用背景就是空 */
+    private JSONObject cur() {
+        JSONObject m = meta;
+        return m != null ? m : on() ? own(dark) : null;
+    }
+
+    /** 自带的那张，和用户自己的写成一个样子。时间写成 1 和 2，两张分得开就行 */
+    private static JSONObject own(boolean dark) {
+        String f = "ui/back-" + (dark ? "dark" : "light") + ".webp";
+        BitmapFactory.Options o = new BitmapFactory.Options();
+        o.inJustDecodeBounds = true;
+        try (InputStream in = Own.open(f)) {
+            BitmapFactory.decodeStream(in, null, o);
+            return new JSONObject().put("own", true).put("kind", "pic").put("file", f).put("name", "自带的").put("at", dark ? 1 : 2).put("w", o.outWidth).put("h", o.outHeight)
+                    .put("auto", dark ? "#101214" : "#E9EBEE").put("cx", 0.5).put("cy", 0.5).put("z", 1).put("fill", "soft").put("color", "").put("show", 10);
+        } catch (IOException | JSONException e) { Log.w(TAG, "自带的背景读不出来: " + e); return null; }
+    }
 
     // ---------------------------------------------------------------- 给界面
 
-    /** 现在用着的。没有背景就只有 on = false 和画面多大 */
+    /** 现在铺着的。没有背景就只有 on = false、画面多大、有没有自带的可用 */
     public synchronized JSONObject json() throws JSONException {
-        JSONObject o = meta == null ? new JSONObject() : show(meta, "now");
-        return o.put("on", meta != null).put("frame", frame());
+        JSONObject m = cur(), o = m == null ? new JSONObject() : show(m, "now");
+        return o.put("on", m != null).put("stock", stock).put("frame", frame());
     }
 
     /** 每次状态都带着的那一点：有没有、换过没有、画面多大 */
-    public synchronized JSONObject brief() throws JSONException { return new JSONObject().put("on", meta != null).put("seq", seq).put("frame", frame()); }
+    public synchronized JSONObject brief() throws JSONException { return new JSONObject().put("on", on()).put("seq", seq).put("frame", frame()); }
 
     private org.json.JSONArray frame() throws JSONException {
         android.util.DisplayMetrics m = app.getResources().getDisplayMetrics();
@@ -111,6 +140,7 @@ public final class Backdrop {
     }
 
     private JSONObject show(JSONObject m, String which) throws JSONException {
+        if (m.optBoolean("own")) { String u = Own.BASE + m.getString("file"); return m.put("still", u).put("soft", u); }
         String at = Own.BASE + key + "/" + which + "/";
         return new JSONObject(m.toString()).put("still", at + "still.jpg?" + m.optLong("at")).put("soft", at + "soft.jpg?" + m.optLong("at"));
     }
@@ -186,6 +216,7 @@ public final class Backdrop {
             if (swap) {
                 wipe(now);
                 if (!fresh.renameTo(now)) throw new IOException("没存上，再试一次");
+                bare(false);
             }
             for (String k : new String[]{"cx", "cy"}) if (g.has(k)) m.put(k, Math.max(-50, Math.min(50, g.optDouble(k, 0.5))));       // 图缩得很小、放在边上时，会超出 0~1
             if (g.has("z")) m.put("z", Math.max(0.02, Math.min(8, g.optDouble("z", 1))));
@@ -198,9 +229,16 @@ public final class Backdrop {
         }
     }
 
-    public void clear() {
-        synchronized (this) { wipe(now); meta = null; seq++; }
+    /** 用户自己的不用了。own = 换回自带的，不然就什么都不铺 */
+    public void clear(boolean own) {
+        synchronized (this) { wipe(now); meta = null; bare(!own); seq++; }
         tell();
+    }
+
+    private void bare(boolean yes) {
+        bare = yes;
+        if (!yes) plain.delete();
+        else try { plain.getParentFile().mkdirs(); new FileOutputStream(plain).close(); } catch (IOException e) { Log.w(TAG, "没记住不用背景: " + e); }
     }
 
     /** 替车机挑的背景，收拾好、取好景了：要传过去的文件 */
@@ -437,8 +475,14 @@ public final class Backdrop {
     public void drop(View v) { if (under == v) { under.stop(); under = null; } }
     /** 界面看得见了 / 看不见了：看不见时不放视频 */
     public void seen(boolean yes) { Under u = under; if (u != null) { u.seen = yes; if (yes) u.play(); else u.stop(); } }
-    /** 跟着界面的深浅色压暗或者提亮 */
-    public void dark(boolean d) { dark = d; Under u = under; if (u != null) u.tint(); }
+    /** 跟着界面的深浅色压暗或者提亮。自带的白天夜里各一张，跟着换 */
+    public void dark(boolean d) {
+        boolean swap = d != dark && meta == null && on();
+        dark = d;
+        if (swap) synchronized (this) { seq++; }
+        Under u = under;
+        if (u != null) { if (swap) u.load(); else u.tint(); }
+    }
 
     private final class Under extends FrameLayout implements TextureView.SurfaceTextureListener {
         private final Paint smooth = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -461,7 +505,7 @@ public final class Backdrop {
 
         /** 换了背景、调了位置 */
         void load() {
-            final JSONObject n = meta;
+            final JSONObject n = cur();
             final int me = ++turn;
             if (n == null) { stop(); m = null; pic = soft = null; tint(); invalidate(); return; }
             if (m != null && m.optLong("at") == n.optLong("at")) { m = n; tint(); place(); invalidate(); return; }
@@ -470,9 +514,13 @@ public final class Backdrop {
                     boolean vid = "vid".equals(n.optString("kind"));
                     Bitmap p = null, s = null;
                     try {
-                        p = BitmapFactory.decodeFile(new File(now, vid ? "still.jpg" : n.optString("file")).getPath());
-                        s = BitmapFactory.decodeFile(new File(now, "soft.jpg").getPath());
+                        if (n.optBoolean("own")) try (InputStream in = Own.open(n.optString("file"))) { p = BitmapFactory.decodeStream(in); }
+                        else {
+                            p = BitmapFactory.decodeFile(new File(now, vid ? "still.jpg" : n.optString("file")).getPath());
+                            s = BitmapFactory.decodeFile(new File(now, "soft.jpg").getPath());
+                        }
                     } catch (OutOfMemoryError e) { Log.w(TAG, "背景图太大，内存不够: " + e); }
+                    catch (IOException e) { Log.w(TAG, "自带的背景读不出来: " + e); }
                     final Bitmap a = p, b = s;
                     main.post(new Runnable() {
                         @Override public void run() {
@@ -503,7 +551,8 @@ public final class Backdrop {
         }
 
         @Override protected void onDraw(Canvas c) {
-            if (m == null || getWidth() == 0) return;
+            if (m == null) { if (on()) c.drawColor(dark ? 0xFF101214 : 0xFFE9EBEE); return; }          // 图还在读，先垫上底色，别闪一下白的
+            if (getWidth() == 0) return;
             float[] p = spot();
             float W = getWidth(), H = getHeight();
             if (Fit.gap(p, W, H) || pic == null || pic.hasAlpha()) {

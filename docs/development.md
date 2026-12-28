@@ -11,7 +11,7 @@
 | `car/` | 车机端。界面在 `assets/ui/`，和原生之间的接口都在 `TalkHost.java` 的 `/api/*` |
 | `phone/` | 手机端。界面在 `assets/ui/`，和原生之间的接口在 `Host.java` |
 | `shared/` | 两边共用：局域网协议 `Wire`、配对 `Pair`、在线更新 `Update`、换新版的外壳 `Shell` / `Runs` / `Again` / `Own`、运行记录 `Log`、把文件递给安装器和别的软件 `Give`、上报问题 `Tell`、背景图和视频 `Backdrop`（取景的换算在 `Fit`）、信号记忆库 `Book`、AI 助手 `Mind`（和服务说话的是 `Ai`，写给 AI 的说明书是 `Manual`） |
-| `tools/` | 打包、发布、下载工具，生成字体、行车语和说明里的截图；`tools/report/` 是「上报问题」收件的小服务，开通办法看[这里](report.md) |
+| `tools/` | 打包、发布、下载工具，生成字体、行车语、背景图、图标和说明里的截图；`tools/report/` 是「上报问题」的收件箱，开通和收取看[这里](report.md) |
 | `docs/` | 这份说明、截图、上游原来的说明 |
 
 ## 打包和测试
@@ -22,9 +22,10 @@ Windows，在 Git Bash 里跑。先装好 JDK 17（设好 `JAVA_HOME`）、Node 
 export $(bash tools/get-tools.sh)      # 下载 Android 接口包、打包工具、和车机同版本的 Chromium 66
 bash tools/build-phone.sh              # 先打手机端，它会被带进车机端里
 bash tools/build-car.sh car-megaphone.apk
-bash phone/test.sh                     # 手机端自检
-bash car/test.sh                       # 车机端自检，要几分钟；可以只跑 logic、channel、ui 其中一样
+bash tools/test.sh                     # 全部自检，分几拨一起跑，六分钟左右
 ```
+
+只想跑一样：`phone/test.sh` 后面写 `logic` 或 `ui`，`car/test.sh` 后面写 `logic`、`channel`、`ui`。车外通道的检查是按真实时间放声音的，电脑太忙会误报，所以那几份单独一拨。
 
 推到 `main` 或提 PR 后，GitHub Actions 会做同样的事：全部自检 → 打两个包 → 装进 Android 9（车机就是 9）和 14 的模拟器，看能不能打开，再像用户那样更新：从上一个发布版更新到这一版，直接盖着装一遍，还有从这一版更新到以后的新版（用临时密钥现做的几个包，见 `tools/make-ladder.sh`）。每次的包都在 [Actions](https://github.com/shimmerjordan/car-megaphone/actions/workflows/build.yml) 里。文件名带 `-testkey` 的是临时密钥签的，和正式版不能互相覆盖。
 
@@ -34,17 +35,23 @@ bash car/test.sh                       # 车机端自检，要几分钟；可以
 node --experimental-websocket tools/make-shots.js "$CHROME"
 ```
 
+自带的背景是 `tools/make-back.py` 算出来的，要改就改它里面的数，再跑一遍，别拿网上的图。
+
 ## 发布新版
 
-1. 改版本号，三处要一样：两个 `AndroidManifest.xml` 和 `shared/src/com/car/talk/link/AppVersion.java`。
-   - 出新版：`1.8.0` → `1.9.0`。
-   - 版本号不变，只是重新发布：加一个 pre 号当第四个数，`1.8.0` → `1.8.0.1` → `1.8.0.2`。给人看的地方会写成「1.8.0 pre1」，已经装着的也会提醒更新。别去删标签重发，那样谁也收不到。
-   - 每一段都没有上限，`1.8.0.10`、`1.8.25` 都行。
-   - `versionCode` 给系统比大小用，每发布一次都要变大。后两段都不超过 9 时按「主版本×10000 + 次版本×100 + 修订号×10 + pre 号」写：`1.8.1` 是 10810，`1.9.0` 是 10900，`1.9.0.1` 是 10901。装着 1.8.0 pre1 的是从它倒推版本号的，对不上的话，新版起不来、退回去以后，会一直问要不要更新（1.8.0 和更早的把后两位当修订号，修订号不是 0 的本来就推不对）。超过 9 了，就比上一次大 1。写错了自检会拦下来。
-2. 在 `CHANGELOG.md` 写一节，重新发布的标题写 `## 1.8.0 pre1`。它会原样显示在 App 的更新弹窗里，写给用车的人看；带 pre 号的，发布时后面会接着列出 1.8.0 的改动。
-3. 推到 `main`。
+推到 `main` 就行，剩下的 Actions 自己做：全部测试过了，用正式密钥签的包建 Release，已经装着的 App 下次打开就会问要不要更新。发哪个版本号由 [`tools/version.sh`](../tools/version.sh) 看着标签算：
 
-剩下的 Actions 自己做：全部测试过了，就用正式密钥签的包建 Release。已经装着的 App 下次打开就会问要不要更新。版本号和 pre 号都没动的，只测试，不发布。
+| 推上去的 | 发成 |
+|---|---|
+| 换了新的版本号 | 就是它：1.9.0 |
+| 版本号没换，软件有改动 | 接着上一次加一个 pre 号：1.9.0 pre1、1.9.0 pre2…… |
+| 只改了说明、测试、流程 | 只测试，不发布 |
+
+- **修修补补**：改代码，推上去，不用动版本号。想让用户看到更清楚的说明，就在 `CHANGELOG.md` 那一节里添几条，新添的会排在更新弹窗的最前面；没添的话，用提交的标题，所以标题要写给用车的人看。
+- **出新版**：两个 `AndroidManifest.xml` 和 `AppVersion.java` 三处一起改，只写三个数；`CHANGELOG.md` 写一节 `## 1.10.0`。`versionCode` 按「主版本×10000 + 次版本×100 + 修订号×10」写，1.10.0 是 11000。写错了自检会拦下来。
+- pre 版也是正式发布，谁都会收到更新提醒。它在标签和文件名里是第四个数，写成 `v1.9.0.1`，好比大小。
+- 别去删标签重发，那样谁也收不到。发出去的有问题，改好再推一次，就是下一个 pre。
+- 只想试试、先不给用户的，推到别的分支再提 PR：照样测试、打包，不发布。安装包在那次运行的页面底下，是临时密钥签的，不能覆盖正式版。
 
 ### 让 Actions 能用正式密钥
 
@@ -57,14 +64,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 App 只认这把密钥签的新版。密钥要另外备份：丢了或换了，已经装着的就更新不了，只能卸载重装。拿到密钥的人能给所有用户推新版，所以别发给任何人，GitHub 账号也要开两步验证。
 
-没加这两项时，Actions 照样测试、打包，只是用临时密钥，不发布。这时在有密钥的电脑上发：
-
-```bash
-export $(bash tools/get-tools.sh jar28 jar34 bt)
-bash tools/release.sh
-```
-
-它在本机签名，把两个安装包推到临时分支 `release/v<版本>`；GitHub 上的[发布](../.github/workflows/release.yml)流程核对签名、版本和自检结果，都对才建 Release，然后删掉临时分支。
+没加这两项时，Actions 照样测试、打包，只是用临时密钥，不发布。
 
 ## 更新是怎么换上的
 
@@ -79,7 +79,7 @@ bash tools/release.sh
 
 - 用户第一次装的是哪一版，就一直是**那一版的 `Shell`、`Runs`** 在管后来的所有新版。`Runs` 写的文件和每一项的意思定了就不能改，只能加新的。
 - 系统只认装着的那份清单。清单除了版本号和注释，改了任何一个字（比如加权限），用户就得走一次系统安装画面。`tools/pack.py` 会把清单算成一个编号放进包里，两边编号不一样就自动改走安装器。
-- 界面、声音都要用 `Own` 从自己的包里取，别用 `getAssets()` 和 `R`，那两个还是装着的旧版里的东西。
+- 界面、声音都要用 `Own` 从自己的包里取，别用 `getAssets()` 和 `R`，那两个还是装着的旧版里的东西。桌面上的图标也是从装着的那份里取的，换了图标，重新装过的才看得到。
 - 系统按类名去找的东西（布局文件里的自定义控件、Intent 里自己的 Parcelable）也还是从旧版里找，别用。
 - 界面画出来以后要调一次 `update` 的 `shown`，不然过 30 秒就会被当成坏版本退回去。
 - 自己处理闪退时，要接着调原来的 `UncaughtExceptionHandler`，外壳靠它知道新版闪退了。
@@ -87,7 +87,7 @@ bash tools/release.sh
 
 ## 车辆信号从哪来
 
-坦克 400 的标准车辆属性是系统自带的样板数据：厂牌写着 `Toy Vehicle`，挡位永远是 P，电量永远是 100%。`VehicleMonitor` 认得出这种车，认出来就一项都不用。真的信号在车外系统的日志里（`slog2info`，只读），2026-12-27 实车看到的：
+坦克 400 的标准车辆属性是系统自带的样板数据：厂牌写着 `Toy Vehicle`，挡位永远是 P，电量永远是 100%。`VehicleMonitor` 认得出这种车，认出来就一项都不用。真的信号在车外系统的日志里（`slog2info`，只读），2026-12-27、28 在两台实车上看到的：
 
 | 日志里的一行 | 意思 |
 |---|---|
@@ -95,12 +95,16 @@ bash tools/release.sh
 | `WARNING … AntitheftSts:2` | 防盗，2 设上，0 解除。原厂的锁车音就是看它放的；车门锁每变一次，它也跟着打一行 |
 | `HMI … lock cur=0,pre=1` | 仪表转述的车门锁，比上面那行早一点点，0 是锁着 |
 | `[signalAdapter]…PEPS2_SysPowerMod value:2` | 电源，0 断电、2 通电 |
-| `[signalAdapter]…LTurnLmpSts… value:1`、`RTurnLmpSts` | 左右转向灯，跟着灯一亮一灭 |
-| `[AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1…` | 挡位和车速。挡位的数字各是什么还没录到，所以倒挡要识别一次 |
+| `[signalAdapter]…LTurnLmpSts… value:1`、`RTurnLmpSts` | 左右转向灯，跟着灯一亮一灭。人在车外锁车、解锁，两边会一起闪，比车门锁那行早 0.1 秒，车睡着时早 2 秒；车自己落锁、开锁不闪 |
+| `[signalAdapter]…DCT5_TGS_LEVER value:5` | 换挡杆：0 是 P，5 是 D，7 是 R，两台车都对过；6 当 N、8 当手动模式，是照编号推的；14、15 是断电以后信号没了，不算 |
+| `[AVAS-OTHER]receive mode:2, gear:0, speed:0.000, speedValid:1…` | 挡位和车速，30 秒才来一次。挡位看上面那行，这里只用车速 |
 | `HMI … doorWarn=1 seatWarn=0` | 仪表的开门、安全带警告灯 |
 
 - `LogTail` 一直听着日志，`CarLog` 认上面这些行，`CarState` 把它和学会的信号、标准属性合成一份「车现在什么样」，`SceneLogic` 决定该响哪个场景。
-- 锁车、解锁由 `LockRule` 判断，车门锁和防盗两样对得上才响。只看车门锁会认错：行车自动落锁、停车自动开锁、插着充电枪时都会变。没响的也记一笔，写明为什么；前后还有哪些信号在动，`LockLog` 会存进黑匣子。听不到防盗的车，退回去看断没断电。
+- 锁车、解锁由 `LockRule` 判断，车门锁和防盗两样对得上才响。只看车门锁会认错：行车自动落锁、停车自动开锁都会变。插着充电枪时防盗也许不设，那就看两边的转向灯有没有一起闪。没响的也记一笔，写明为什么；前后还有哪些信号在动，`LockLog` 会存进黑匣子。听不到防盗的车，退回去看断没断电。
+- 插没插充电枪，现在还没有现成的信号可用：两台车的日志里都没找到。`LockLog` 在通电、断电、锁变了的时候会把和充电沾边的行（`CHARGE_ASK`）存下来，拿到插着枪的日志就能补上。
+- 断了电的车，换挡信号会变成别的数，学来的那条会像是挂了 D。所以断电以后冒出来的挡位一概不信（`SceneLogic.trust`）。
+- 车机开机比车外系统晚二十来秒，之后每一秒都算在解锁音的迟到里。`BootReceiver` 一收到开机广播就让 `LogTail.ahead` 先登录、先听，等 `CarState` 起来再接过去；清单里的 `android:priority="999"` 让广播先轮到我们，不过系统只认装着的那份清单，走安装器重装过才生效。
 - 自带的认不出或者认错了，`SignalLearn` 让人跟着语音做两遍动作，`SignalMatch` 找出两遍都对得上的那一行，`Sig` 记着它现在是什么样。判断主要看时间和数值，名字只用来加一点分，换个车型也能用。
 - 十五个场景靠十二种信号，做什么动作、名字里多半有哪些字，都在 `Topic` 那张表里。加一种信号就是加一行，再在 `tools/make-phrases.py` 里写上两句提示、生成声音。界面上的说明在 `learn.js`。
 - 拿不准时可以请 AI 挑：`SignalAsk` 把沾得上边的列成一张表发出去，它挑回来的再拿记录核一遍，核不上的不用。
@@ -146,7 +150,7 @@ bash tools/release.sh
 - 车机的 WebView 是 Chromium 66，不认 flex 的 `gap`、`clamp()`、`?.`、`??`，`contract_test.js` 会查。
 - **不要连接车厂的车辆服务**（`com.gwm.android.adapter.server` 等）：实车上会触发整车保护重启。车辆状态只走标准 Car API 和只读日志。
 - 同一页的几个脚本共用一个全局，动作（`Do` 里的名字）和函数重了名，后一个会悄悄顶掉前一个，`contract_test.js` 会用 `tools/dups.js` 查。
-- `assets/ui/` 里的 `back.js`、`learn.js`、`mind.js` 两边各有一份，内容要一样；`back.js` 里的取景换算要和 `Fit.java` 一样，`contract_test.js` 拿 `car/test/fit.txt` 对两边。背景视频由原生画在网页下面，网页自己的底要透明，不然看不见。
+- `assets/ui/` 里的 `back.js`、`jig.js`（长按排一排）、`learn.js`、`mind.js` 两边各有一份，内容要一样；`back.js` 里的取景换算要和 `Fit.java` 一样，`contract_test.js` 拿 `car/test/fit.txt` 对两边。背景视频由原生画在网页下面，网页自己的底要透明，不然看不见。
 - 车机上 `api.github.com` 连得通，`github.com` 的下载地址连不通，系统的下载管理器也不干活（上游在坦克 400 上试出来的），所以更新走接口给的附件地址、自己下载。发布里的文件名照 `Update.apk` 来，`Update.java` 按名字认；1.8.0 pre1 和更早的只认 `CarTalk-…` 这种老名字，所以 `publish.sh` 会多传一份一样的，别去掉。
 - GitHub 的接口不登录时，同一个网络一小时只能问 60 次。所以只在打开软件时查一次，别改成定时查。
 - 要记进日志的用 `Log`（`com.car.talk.link`），别用 `android.util.Log`，后者导不出来。不要把用户打的字、密码写进去。
