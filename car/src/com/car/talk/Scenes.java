@@ -37,7 +37,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     static final String[] KEYS = {"lock", "unlock", "reverse", "belt", "low", "left", "right", "drive", "park", "start", "off", "neutral", "hazard", "door", "charge"};
     private static final String[] NAMES = {"锁车", "解锁", "倒车", "安全带", "低电量", "左转", "右转", "起步", "停车", "启动", "熄火", "空挡", "双闪", "开门", "充电"};
     private static final String[] WHEN = {
-            "锁车时响一次", "解锁时响一次", "挂进 R 挡就响，退出立刻停", "挂上 D 或 R 挡，主驾还没系安全带时响", "电量掉到下面这个数时响，一趟只响一次",
+            "下车锁车时响一次，行车自动落锁不响", "解锁时响一次。锁久了车机会断电，开好机后头一次开门时补响", "挂进 R 挡就响，退出立刻停", "挂上 D 或 R 挡，主驾还没系安全带时响", "电量掉到下面这个数时响，一趟只响一次",
             "30 km/h 以下打左转向灯时响，关灯就停", "30 km/h 以下打右转向灯时响，关灯就停",
             "从 P 挡挂到 D 挡时响一次", "挂回 P 挡时响一次", "车通电时响一次", "车断电时响一次",
             "挂进 N 挡时响一次", "打开双闪时响，关掉就停", "停着车开门时响一次，提醒后面来的人", "插上充电枪时响一次"
@@ -65,6 +65,8 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     private final Trial trial;
     private final Past past;
     private final Map<String, Clip> chimes = new HashMap<String, Clip>();
+    private final Often often = new Often();
+    private final LockLog locks = new LockLog();
     private volatile boolean started;
     private volatile String lastKey = "", lastNote = "";
     private volatile long lastAt = 0;
@@ -128,25 +130,44 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         boolean used = false;
         for (final String key : hits) {
             if (key == null) continue;
+            if (key.startsWith(SceneLogic.AUTO)) {
+                String k = key.substring(SceneLogic.AUTO.length()), why = logic.why();
+                past.add(k, name(k), why);
+                Log.i(TAG, name(k) + "不算：" + why);
+                locks.happened(name(k) + "：" + why);
+                continue;
+            }
             final boolean on = on(key);
+            if ("lock".equals(key) || "unlock".equals(key)) locks.happened(name(key) + "：认出来了" + (on ? "" : "，这个场景关着"));
             /* 识别时本来就要反复锁车、开门，别跟着响，会盖住提示 */
             if (learn.running()) { past.add(key, name(key), "正在识别信号，没有响"); continue; }
-            past.add(key, name(key), on ? "正要响" : "认出来了，这个场景关着，没有响");
+            boolean late = "unlock".equals(key) && logic.filled;
+            if (late) Log.i(TAG, "车机刚开机，头一次开门，替刚才的解锁补响");
+            past.add(key, name(key), on ? late ? "车机刚开好机，补响" : "正要响" : "认出来了，这个场景关着，没有响");
             car.counted(Topic.ofScene(key));
             if (trial.on()) {
                 trial.heard(key, name(key), !on || inside(key) ? null : new Runnable() { @Override public void run() { ring(key, "试车时响过了", false); } });
                 past.did(key, on ? "试车时念了，也响了" : "试车时念了，这个场景关着");
                 continue;
             }
-            if (!on) continue;
+            if (!on || many(key)) continue;
             if (inside(key)) speak(key, null);
             else if (!used) { used = true; shout(key); }
             else past.did(key, "同时还有别的在车外响，让给它了");
         }
     }
 
+    /** 响得太勤了，多半是信号认错了、来回跳：先不响，歇一阵再说 */
+    private boolean many(String key) {
+        String o = often.ring(key, Fuse.now());
+        if (o.length() == 0) return false;
+        past.did(key, "响得太勤，先不响了");
+        if (o.length() > 1) TalkHost.get(app).warn("「" + name(key) + "」" + o + "。不想要可以在「场景」里关掉");
+        return true;
+    }
+
     /** 别的软件发广播来触发：场景开着就响一遍 */
-    void poke(String key) { if (Arrays.asList(KEYS).contains(key) && on(key)) once(key, "别的软件让它响的"); }
+    void poke(String key) { if (Arrays.asList(KEYS).contains(key) && on(key) && !many(key)) once(key, "别的软件让它响的"); }
     void test(String key) { once(key, "试听完成"); }
     private void once(String key, String why) { if (inside(key)) speak(key, why); else play(key, why); }
 
@@ -178,11 +199,15 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         j.busyWaitMs = 2500;          // 原厂的锁车提示可能正在响，等它响完
         if (hold) {
             if (loops(key)) j.rounds = 0;
-            j.hold = new ExtPlayer.Hold() { @Override public boolean ok() { return logic.holds(key); } };
+            j.most = "reverse".equals(key) ? Fuse.REVERSE_MS : Fuse.REPEAT_MS;
+            j.hold = new ExtPlayer.Hold() { @Override public boolean ok() { return logic.holds(key, System.currentTimeMillis()); } };
         }
+        if (why == null) Log.i(TAG, name(key) + "要响了：" + sourceName(key) + "。那时的车：" + car.seen());
         try {
-            ExtPlayer.get().play(j, source(key));
-            note(key, why == null ? "响过了" : why, why == null);
+            try { ExtPlayer.get().play(j, source(key)); }
+            finally { if (why == null) often.loud(j.rang, Fuse.now()); }
+            note(key, j.over.length() > 0 ? j.over : why == null ? "响过了" : why, why == null);
+            if (j.over.length() > 0) TalkHost.get(app).warn("「" + name(key) + "」" + j.over);
         } catch (IOException e) {
             note(key, e.getMessage(), why == null);
         }
@@ -216,6 +241,8 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
 
     // ---------------------------------------------------------------- 在车里响
 
+    /** 车里的提醒最多念几遍。念了这么多遍还没理，多半是信号卡住了 */
+    private static final int CABIN_MOST = 10;
     private final ExecutorService cabin = Executors.newSingleThreadExecutor();
     private volatile int quiet = 0;
     private volatile String speaking = "";
@@ -230,7 +257,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         final int turn = quiet;
         final boolean hold = why == null && holding(key), again = hold && loops(key);
         final LocalSpeaker.CancelCheck over = new LocalSpeaker.CancelCheck() {
-            @Override public boolean isCancelled() { return turn != quiet || hold && !logic.holds(key); }
+            @Override public boolean isCancelled() { return turn != quiet || hold && !logic.holds(key, System.currentTimeMillis()); }
         };
         if (level() == 0) { note(key, MUTE, why == null); return; }
         cabin.execute(new Runnable() {
@@ -239,13 +266,14 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
                 for (int i = 0; i < 150 && TalkHost.get(app).micBusy() && !over.isCancelled(); i++) SystemClock.sleep(200);
                 if (over.isCancelled()) return;
                 Clip c = clip(key);
-                byte[] pcm = Render.cabin(c, Render.gain(level()));
+                byte[] pcm = Render.cut(Render.cabin(c, Render.gain(level())), c.rate, Fuse.ONE_MS);
                 speaking = key;
                 try {
+                    int n = 0;
                     do {
                         LocalSpeaker.remind(app, pcm, c.rate, over);
                         for (int i = 0; again && i < 30 && !over.isCancelled(); i++) SystemClock.sleep(100);
-                    } while (again && !over.isCancelled());
+                    } while (again && ++n < CABIN_MOST && !over.isCancelled());
                 } finally { speaking = ""; }
                 note(key, why == null ? "在车里响过了" : why, why == null);
             }
@@ -299,9 +327,9 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         final int n = LASTING.contains(key) && loops(key) && c.ms() < 4000
                 ? Math.max(1, 4000 / (c.ms() + GAP_MS)) : 0;
         return new ExtPlayer.Pcm() {
-            @Override public int ms() { return n == 0 ? c.ms() : n * (c.ms() + GAP_MS); }
+            @Override public int ms() { return n == 0 ? Math.min(c.ms(), Fuse.ONE_MS) : n * (c.ms() + GAP_MS); }
             @Override public byte[] get(int rate) {
-                byte[] one = Render.out(c, Render.gain(level()), 1, rate);
+                byte[] one = Render.cut(Render.out(c, Render.gain(level()), 1, rate), rate, Fuse.ONE_MS);
                 if (n == 0) return one;
                 int step = one.length + rate * GAP_MS / 1000 * 2;
                 byte[] all = new byte[n * step];
@@ -343,6 +371,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         if (b.has("out")) e.putBoolean("scene_out_" + k, b.optBoolean("out"));
         if (b.has("at")) e.putInt("scene_low_at", Math.max(5, Math.min(50, b.optInt("at", 20))));
         e.apply();
+        if (b.has("on")) often.clear(k);
         logic.low = lowAt();
         if (k.equals(speaking) && (b.has("out") || b.has("on") && !b.optBoolean("on"))) hush();
         if (b.has("on") && !b.optBoolean("on")) {
@@ -401,6 +430,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     JSONObject learn(JSONObject b) throws JSONException {
         String op = b.optString("op", ""), topic = SignalLearn.topicOf(b.optString("topic"));
         synchronized (this) { aiNo++; ai = aiSay = ""; }          // 重新来过，上一次 AI 说的就不算了
+        often.clear();                                            // 换了信号，响得太勤的重新数
         if ("start".equals(op)) {
             int n = b.optInt("n");
             if (Topic.of(topic).number() && (n < 1 || n > 100)) return json();

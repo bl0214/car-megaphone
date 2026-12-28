@@ -59,41 +59,48 @@ final class FactorySound {
         new Thread(new Runnable() {
             @Override public void run() {
                 String r;
+                QnxClient q = new QnxClient();
                 try {
-                    int n = putBack();
-                    sp.edit().putBoolean(DONE, true).apply();
-                    r = n == 0 ? "车里没有这个文件，不用换" : "已经换回原厂的，下次启动车辆后生效";
+                    q.connect();
+                    q.drainInput();
+                    r = swap(q);
                 } catch (Exception e) {
                     r = "没换成：" + (e.getMessage() == null ? e.toString() : e.getMessage());
-                }
+                } finally { q.close(); }
                 Log.w(TAG, r);
                 synchronized (FactorySound.this) { busy = false; msg = r; }
             }
         }, "factory-sound").start();
     }
 
-    private int putBack() throws IOException {
+    /** 紧急恢复时用，换完才返回。@return 做成了什么；没换过原厂的文件就是空 */
+    String now(QnxClient q) throws IOException {
+        if (sp.getBoolean(DONE, false)) return "";
+        for (String[] f : FILES) if (backup(f[0]) != null) return swap(q);
+        return "";
+    }
+
+    private String swap(QnxClient q) throws IOException {
+        int n = putBack(q);
+        sp.edit().putBoolean(DONE, true).commit();
+        return n == 0 ? "车里没有这个文件，不用换" : "已经换回原厂的，下次启动车辆后生效";
+    }
+
+    private int putBack(QnxClient q) throws IOException {
         int n = 0;
         String tmp = ChannelConfig.shareDir() + "ct_factory.bin";
-        QnxClient q = new QnxClient();
-        try {
-            q.connect();
-            q.drainInput();
-            for (String[] f : FILES) {
-                byte[] b = backup(f[0]);
-                /* 车里本来没有的文件绝不新建 */
-                if (b == null || !q.run("[ -f " + f[1] + " ] && echo CT\"\"HAS_", 3000).contains("CTHAS_")) continue;
-                if (n == 0) q.run("mount -uw /", 5000);
-                q.writeBlocks(b, tmp, -1, Math.max(6000, b.length / 8));
-                if (!same(q, tmp, b)) throw new IOException("传到车外时出错，原来的文件没有动，请再试一次");
-                q.run("cp -f " + tmp + " " + f[1] + "; sync", 8000);
-                if (!same(q, f[1], b)) throw new IOException("写入后核对不一致，请再试一次");
-                n++;
-            }
-            q.run("rm -f " + tmp, 3000);
-        } finally {
-            q.close();
+        for (String[] f : FILES) {
+            byte[] b = backup(f[0]);
+            /* 车里本来没有的文件绝不新建 */
+            if (b == null || !q.run("[ -f " + f[1] + " ] && echo CT\"\"HAS_", 3000).contains("CTHAS_")) continue;
+            if (n == 0) q.run("mount -uw /", 5000);
+            q.writeBlocks(b, tmp, -1, Math.max(6000, b.length / 8));
+            if (!same(q, tmp, b)) throw new IOException("传到车外时出错，原来的文件没有动，请再试一次");
+            q.run("cp -f " + tmp + " " + f[1] + "; sync", 8000);
+            if (!same(q, f[1], b)) throw new IOException("写入后核对不一致，请再试一次");
+            n++;
         }
+        q.run("rm -f " + tmp, 3000);
         return n;
     }
 

@@ -2,10 +2,13 @@ package com.car.talk;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
@@ -47,6 +50,7 @@ public class BoardActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        Rescue.back(this);
         host = TalkHost.get(this);
         store = canRead();
         askPermissions();
@@ -196,6 +200,8 @@ public class BoardActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        beat = SystemClock.elapsedRealtime();
+        web.postDelayed(eye, 3000);
         checkStore();
         /* 从系统的悬浮窗授权页回来时，球在这里补上 */
         host.applyBall();
@@ -205,8 +211,45 @@ public class BoardActivity extends Activity {
 
     @Override protected void onPause() {
         foreground = false;
+        web.removeCallbacks(eye);
+        host.away();
         FloatBallService.setBallVisible(true);
         super.onPause();
+    }
+
+    /** 页面最近一次应声是什么时候 */
+    private long beat;
+    private AlertDialog stuck;
+    /** 这么久没应声，就是卡死了，页面上的按钮都没用了 */
+    private static final long STUCK_MS = 12000;
+
+    /** 隔一会儿叫页面一声。没人应，就用系统的弹窗问要不要退出，不自作主张 */
+    private final Runnable eye = new Runnable() {
+        @Override public void run() {
+            long now = SystemClock.elapsedRealtime();
+            if (now - beat > STUCK_MS && (stuck == null || !stuck.isShowing())) askQuit(now - beat);
+            web.evaluateJavascript("1", new ValueCallback<String>() {
+                @Override public void onReceiveValue(String v) {
+                    beat = SystemClock.elapsedRealtime();
+                    if (stuck != null) stuck.dismiss();
+                    stuck = null;
+                }
+            });
+            web.postDelayed(this, 3000);
+        }
+    };
+
+    private void askQuit(long ms) {
+        Log.w(TAG, "页面 " + ms + " 毫秒没应声了");
+        final DialogInterface.OnClickListener l = new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int which) {
+                if (which == DialogInterface.BUTTON_NEUTRAL) { beat = SystemClock.elapsedRealtime(); return; }
+                boolean factory = which == DialogInterface.BUTTON_NEGATIVE;
+                Rescue.go(BoardActivity.this, factory, factory);
+            }
+        };
+        stuck = new AlertDialog.Builder(this).setTitle("软件卡住了").setMessage("点什么都没反应的话，退出再打开就好。\n一直乱响、怎么都停不下来，就用紧急恢复原厂：自动响的全部关掉，录音都留着。")
+                .setPositiveButton("退出", l).setNegativeButton("紧急恢复原厂", l).setNeutralButton("再等等", l).setCancelable(false).show();
     }
 
     /** 返回键先关页面里开着的弹层；没有就退到后台，音乐和喊话不断 */
@@ -219,6 +262,7 @@ public class BoardActivity extends Activity {
     @Override protected void onDestroy() {
         host.detach(this);
         host.back.drop(under);
+        if (stuck != null) stuck.dismiss();
         WebView w = web;
         web = null;
         w.destroy();

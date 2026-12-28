@@ -206,7 +206,7 @@ final class PhoneFiles {
                 size = wav.length;
                 name = s.name + ".wav";
             } else if ("log".equals(kind)) {
-                File f = LogPack.make(c);
+                File f = LogPack.make(c, "");
                 in = new FileInputStream(f);
                 size = f.length();
                 name = f.getName();

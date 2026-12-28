@@ -141,7 +141,7 @@ public class MindCheck {
         y.merge(x.json());
         x.seed(seeds);
         JSONObject now = x.get("lock", kl);
-        check(now.optString("on").equals("1") && now.optString("off").equals("2") && now.optString("state").isEmpty() && now.optInt("n") == 1, "自带的读数改正了，照着错的标的「不对」就不算了");
+        check(now.optString("on").equals("1") && now.optString("off").equals(seeds.getJSONObject(0).getString("off")) && now.optString("state").isEmpty() && now.optInt("n") == 1, "自带的读数改正了，照着错的标的「不对」就不算了");
         check(!x.merge(y.json()) && y.merge(x.json()) && y.get("lock", kl).optString("on").equals("1") && y.get("lock", kl).optString("state").isEmpty(), "手机上旧的那份不会带回来，还会跟着换成新的");
         rev = x.rev();
         x.seed(seeds);

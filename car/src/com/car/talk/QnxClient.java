@@ -97,9 +97,21 @@ public class QnxClient {
         Full() { super("车外系统同时登录的数量满了，关掉别的用车外喇叭的软件再试"); }
     }
 
+    /** 现在开着的连接。完全退出时只留下收拾用的那一条，见 Rescue */
+    private static final java.util.Set<Socket> OPEN = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Socket, Boolean>());
+    static volatile QnxClient last;
+
+    /** 除了这一条，别的全断开，也不许再连 */
+    static void only(QnxClient q) {
+        last = q;
+        for (Socket s : OPEN) if (s != q.sock) try { s.close(); } catch (IOException ignore) { }
+    }
+
     private void connectOnce() throws IOException {
         varsSet = false;
+        if (last != null && last != this) throw new IOException("软件正在退出");
         sock = new Socket();
+        OPEN.add(sock);
         sock.connect(new InetSocketAddress(host, port), 3000);
         sock.setSoTimeout(20000);
         in = sock.getInputStream();
@@ -625,7 +637,7 @@ public class QnxClient {
     /** 只关不置空：别的线程可能正用着这条连接，让它收到「已关闭」的 IOException，而不是空指针崩溃 */
     public void close() {
         Socket s = sock;
-        if (s != null) { try { s.close(); } catch (IOException e) {} }
+        if (s != null) { OPEN.remove(s); try { s.close(); } catch (IOException e) {} }
         plain.reset();
     }
 }

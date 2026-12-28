@@ -67,6 +67,7 @@ public class FloatBallService extends Service {
     private SharedPreferences sp;
     private WindowManager wm;
     private Orb orb;
+    private Touch touch;
     private WindowManager.LayoutParams lp;
     private View panel;
     /** 喊话键的直径；窗口的宽和高（外圈要留地方）；喊话键的圆心在窗口里的位置 */
@@ -114,13 +115,18 @@ public class FloatBallService extends Service {
     /** @param intent boot = 开机拉起的：没开「开机显示悬浮球」就只跑场景音 */
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
+        if (Rescue.away(this)) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
         boolean boot = intent != null && intent.getBooleanExtra("boot", false);
         boolean ball = sp.getBoolean("ball", true) && (!boot || sp.getBoolean("autostart", false));
         boolean scenes = Scenes.get(this).anyOn();
         if (scenes) Scenes.get(this).start();
         boolean phone = PhoneLink.wanted(this);
         PhoneLink.get(this).sync();
-        if (ball && orb == null && canDraw(this)) addBall();
+        /* 刚开机时桌面还没铺好，立刻加悬浮窗偶尔会失败；场景音不等它 */
+        if (ball && orb == null && canDraw(this)) {
+            if (boot) ui.postDelayed(new Runnable() { @Override public void run() { if (orb == null && sp.getBoolean("ball", true)) addBall(); } }, 1500);
+            else addBall();
+        }
         if (!sp.getBoolean("ball", true)) removeBall();
         if (!ball && !scenes && !phone) { stopForeground(true); stopSelf(); }
         else TalkHost.get(this).standby();
@@ -203,7 +209,7 @@ public class FloatBallService extends Service {
     private void addBall() {
         measure();
         Orb o = new Orb(this);
-        o.setOnTouchListener(new Touch());
+        o.setOnTouchListener(touch = new Touch());
         lp = overlay(winW, winH);
         SharedPreferences pos = getSharedPreferences("cartalk_ball_pos", MODE_PRIVATE);
         boolean known = pos.getInt("screen_w", 0) == screenW() && pos.getInt("screen_h", 0) == screenH();
@@ -225,6 +231,8 @@ public class FloatBallService extends Service {
 
     private void removeBall() {
         running = false;
+        if (touch != null) touch.gone();
+        touch = null;
         ui.removeCallbacks(tick);
         closePanel();
         pop.run();
@@ -271,6 +279,7 @@ public class FloatBallService extends Service {
         if (s != null) s.ui.post(new Runnable() {
             @Override public void run() {
                 if (s.orb == null) return;
+                if (!show && s.touch != null) s.touch.gone();
                 s.orb.setVisibility(show ? View.VISIBLE : View.GONE);
                 if (show) s.redraw(); else s.closePanel();
             }
@@ -447,6 +456,16 @@ public class FloatBallService extends Service {
         };
         private final Runnable tap = new Runnable() { @Override public void run() { onTap(); redraw(); } };
 
+        /** 球收起来了，手指按着的那一下不会再有松手：按松手算 */
+        void gone() {
+            ui.removeCallbacks(hold);
+            ui.removeCallbacks(tap);
+            orb.pressed = NONE;
+            if (held) endHold();
+            held = false;
+            moved = true;           // 万一松手还是来了，别再当成点了一下
+        }
+
         @Override public boolean onTouch(View v, MotionEvent e) {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -526,7 +545,8 @@ public class FloatBallService extends Service {
 
     private void onTap() {
         int s = state();
-        if (s == TALK || s == WAIT) { BallTalk.endCurrent(); return; }
+        BallTalk t = BallTalk.CURRENT;
+        if (BallTalk.isLive() && t != null && "phone".equals(t.src()) || s == TALK || s == WAIT) { TalkHost.get(this).stopTalk(); return; }
         if (s == SOUND) { TalkHost.get(this).stopSound(); return; }
         if (s == REC) { endHold(); return; }
         TalkHost h = TalkHost.get(this);

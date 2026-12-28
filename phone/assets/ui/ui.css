@@ -323,7 +323,7 @@ body.light .job.bad .d{color:#B8340F}
 #sheet .body{overflow-y:auto}
 #sheet .body::-webkit-scrollbar{display:none}
 #sheet .para{color:var(--t2);font-size:.15rem;margin-bottom:.12rem}
-.row+.para{margin-top:.12rem}
+.row+.para,.stack+.para,.field+.para{margin-top:.12rem}
 #sheet .para.big{display:flex;align-items:center;color:var(--t1);font-size:.17rem}
 #sheet .para.big svg{flex:none;width:.44rem;height:.44rem;margin-right:.14rem;color:#FFC53D}
 #sheet .foot{display:flex;margin-top:.14rem}

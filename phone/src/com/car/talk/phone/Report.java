@@ -16,6 +16,8 @@ import com.car.talk.link.Give;
 import com.car.talk.link.Log;
 import com.car.talk.link.Update;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -38,13 +40,17 @@ import java.util.zip.ZipOutputStream;
 final class Report {
     private Report() { }
 
-    /** @param car 车机给的那一包，没有就是 null；why 写明为什么没有 */
-    static File make(Context c, CarLink link, String name, File car, String why) throws IOException {
+    /** @param car 车机给的那一包，没有就是 null；why 写明为什么没有。say 上报问题时用户写的，没有就是 null */
+    static File make(Context c, CarLink link, String name, File car, String why, JSONObject say) throws IOException {
         File dir = Give.dir(c);
         File[] old = dir.listFiles();
         for (File f : old == null ? new File[0] : old) if (f.getName().endsWith(".zip")) f.delete();       // 只留最近一份，「下载」里的不动
         File out = new File(dir, name);
         try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(out))) {
+            if (say != null) {
+                z.putNextEntry(new ZipEntry("哪里不对.txt"));
+                z.write((say.optString("what") + "\n" + say.optString("text") + "\n\n联系方式：" + say.optString("reach") + "\n").getBytes("UTF-8"));
+            }
             z.putNextEntry(new ZipEntry("手机/手机情况.txt"));
             z.write(about(c, link, why).getBytes("UTF-8"));
             z.putNextEntry(new ZipEntry("手机/运行记录.txt"));

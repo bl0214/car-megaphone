@@ -10,7 +10,7 @@ NODE=${NODE:-node}; rc=0; T="$(cygpath -m "$(mktemp -d)")"; trap 'rm -rf "$T"' E
 logic() {
   local jb="$(cygpath -u "$JAVA_HOME")/bin"
   "$NODE" test/contract_test.js || rc=1
-  "$jb/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -d "$T/obj" src/com/car/talk/phone/Gate.java test/GateCheck.java \
+  "$jb/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -d "$T/obj" src/com/car/talk/phone/{Gate,Round,Idle}.java test/GateCheck.java \
     && twice 喊话判断 "$jb/java" -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$T/obj" com.car.talk.phone.GateCheck ../car/test || rc=1
 }
 

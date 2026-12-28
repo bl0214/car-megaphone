@@ -14,7 +14,9 @@ ver() { grep -oE 'versionName="[^"]+' "$1/AndroidManifest.xml" | cut -d'"' -f2; 
 num() { grep -oE 'versionCode="[0-9]+' | cut -d'"' -f2; }
 released() { gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$1" > /dev/null 2>&1; }
 
-V=$(ver car); CAR=CarTalk-car-$V.apk PHONE=CarTalk-phone-$V.apk
+V=$(ver car); CAR=car-megaphone-car-$V.apk PHONE=car-megaphone-phone-$V.apk
+# 1.8.0 pre1 和更早的软件只认这两个名字，不带上的话，他们再也收不到新版。内容和上面两个一样，等大家都更新上来了再去掉
+OLD_CAR=CarTalk-car-$V.apk OLD_PHONE=CarTalk-phone-$V.apk
 [ "$V" = "$(ver phone)" ] || die "车机端和手机端的版本号不一样"
 [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+(\.[1-9][0-9]*)?$ ]] || die "版本号要写成 1.2.3 这样，重新发布的加上 pre 号，写成 1.2.3.1：$V"
 
@@ -58,12 +60,25 @@ check "$DIR/$PHONE" com.car.talk.phone phone/AndroidManifest.xml
 
 N=$(notes "$V" CHANGELOG.md)
 [ -n "$N" ] || die "CHANGELOG.md 里没写 $(show "$V")"
-# GitHub 的接口连不上时，App 会改取这个文件，里面有大小和哈希
-python3 -I - "$V" "$N" "$DIR/$CAR" "$DIR/$PHONE" > "$DIR/update.json" <<'PY'
+cp "$DIR/$CAR" "$DIR/$OLD_CAR"; cp "$DIR/$PHONE" "$DIR/$OLD_PHONE"
+# GitHub 的接口连不上时，App 会改取这个文件，里面有大小和哈希。旧版也要看，所以写旧名字，新版两种都认
+python3 -I - "$V" "$N" "$DIR/$OLD_CAR" "$DIR/$OLD_PHONE" > "$DIR/update.json" <<'PY'
 import sys, json, os, hashlib
 one = lambda p: {'name': os.path.basename(p), 'size': os.path.getsize(p), 'sha': hashlib.sha256(open(p, 'rb').read()).hexdigest()}
 ver, notes, car, phone = sys.argv[1:]
 print(json.dumps({'ver': ver, 'notes': notes, 'car': one(car), 'phone': one(phone)}, ensure_ascii=False, indent=1))
 PY
 cat "$DIR/update.json"
-gh release create "v$V" "$DIR/$CAR" "$DIR/$PHONE" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --latest --title "车外喊话 $(show "$V")" --notes "$N"
+gh release create "v$V" "$DIR/$CAR" "$DIR/$PHONE" "$DIR/$OLD_CAR" "$DIR/$OLD_PHONE" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --latest --title "车外喊话 $(show "$V")" --notes "$N"
+
+# 发布页上不显示文件名，显示这几句话，一看就知道该下哪个。没标成也不碍事，已经发出去了
+label() {
+  local id
+  id=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$V" --jq ".assets[] | select(.name == \"$1\") | .id") &&
+    gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" -f label="$2" > /dev/null || echo "::warning::$1 没标上说明"
+}
+label "$CAR" "车机装这个：$CAR"
+label "$PHONE" "手机装这个：$PHONE"
+label "$OLD_CAR" "不用下载：给 1.8.0 和更早的版本自动更新用（车机）"
+label "$OLD_PHONE" "不用下载：给 1.8.0 和更早的版本自动更新用（手机）"
+label update.json "不用下载：软件查新版用"

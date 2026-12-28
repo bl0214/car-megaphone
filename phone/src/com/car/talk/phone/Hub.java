@@ -117,6 +117,25 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
         @Override public Activity ui() { return ui; }
     };
 
+    /** 完全退出：先把话筒、连接、后台服务都收了，再结束自己 */
+    void leave() {
+        Log.w("Hub", "完全退出");
+        quit();
+        MicService.quit(app);
+        main.post(new Runnable() {
+            @Override public void run() {
+                for (android.app.ActivityManager.AppTask t : app.getSystemService(android.app.ActivityManager.class).getAppTasks()) t.finishAndRemoveTask();
+            }
+        });
+        new Thread(new Runnable() {
+            @Override public void run() {
+                SystemClock.sleep(900);
+                Log.flush(500);
+                android.os.Process.killProcess(android.os.Process.myPid());
+            }
+        }, "leave").start();
+    }
+
     /** 从最近任务里划掉了 */
     void quit() {
         talker.always(false);
@@ -167,8 +186,8 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
         if (a != null) a.js("window.__logs&&__logs()"); else toast("正在取车机的日志，好了在手机的「下载」里");
     }
 
-    @Override public void stopAll() {
-        if (talker.on()) toast("车机上点了停止");
+    @Override public void stopAll(String why) {
+        if (talker.on()) { if (why.length() > 0) warn(why); else toast("车机上点了停止"); }
         talker.always(false);
         talker.hold(false, true);
     }

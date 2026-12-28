@@ -56,7 +56,7 @@ final class Diag {
         } catch (Throwable ignore) { }
         s.append("权限：麦克风").append(has(c, android.Manifest.permission.RECORD_AUDIO)).append(" 存储").append(has(c, android.Manifest.permission.WRITE_EXTERNAL_STORAGE))
                 .append(" 悬浮窗").append(Settings.canDrawOverlays(c) ? "有" : "没有").append('\n');
-        s.append("局域网地址：").append(UploadServer.allLanIps()).append('\n');
+        s.append("局域网地址：").append(UploadServer.nics()).append("，二维码用 ").append(UploadServer.ips(c)).append('\n');
 
         s.append("\n== 车外系统 ").append(ChannelConfig.host()).append(':').append(ChannelConfig.port()).append('\n');
         s.append("播放参数 ").append(QnxClient.activeWaveArgs()).append("，高清方式 ").append(ExtPlayer.hdWay).append("，能自己取文件 ").append(ExtPlayer.get().canPull() ? "能" : "不能或没试过").append('\n');

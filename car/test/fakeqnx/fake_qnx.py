@@ -77,7 +77,7 @@ slog2info() {
   echo - >> "$FAKE_SHARE/slog_live.txt"
 }
 mkdir -p "$FAKE_SHARE/.run"
-pidin() { for f in "$FAKE_SHARE"/.run/*; do p=${f##*/}; kill -0 "$p" 2>/dev/null && echo "   $p $(cat "$f")"; done; }
+pidin() { for f in "$FAKE_SHARE"/.run/*; do p=${f##*/}; kill -0 "$p" 2>/dev/null && echo "   $p $(sed "s#$FAKE_SHARE/#/usr/nfs_share/common/#g" "$f")"; done; }
 runwave() { case "$FAKE_NO_N $*" in "1 "*" -n "*) echo "wave: unknown option -- n"; exit 1;; esac; echo "/bin/wave $*" > "$FAKE_SHARE/.run/$BASHPID"; exec "$FAKE_PY" -I "$FAKE_WAVE" "$FAKE_SHARE_WIN" "$@"; }
 fakewave() { if [ "$BASHPID" = "$$" ]; then (runwave "$@"); else runwave "$@"; fi; }
 """.strip()

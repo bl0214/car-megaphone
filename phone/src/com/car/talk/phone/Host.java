@@ -10,6 +10,7 @@ import com.car.talk.link.Again;
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 import com.car.talk.link.Own;
+import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
 
@@ -45,7 +46,7 @@ final class Host {
     /** 定时来拉的不记，别的都记一笔，排查时好对时间 */
     private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "me/bg", "car/state", "car/setup", "car/scene", "car/music", "car/say", "car/takes", "car/bg"),
             /* 打的字、密钥在里面，只记是哪一种操作；光是来看看的不记 */
-            SHY = Arrays.asList("me/tts", "me/mind", "car/book");
+            SHY = Arrays.asList("me/tts", "me/mind", "car/book", "me/logs");
 
     @JavascriptInterface public String call(String s) {
         try {
@@ -110,7 +111,7 @@ final class Host {
             }
             case "me/set": {
                 SharedPreferences.Editor e = sp.edit();
-                for (String k : new String[]{"defer", "nr", "awake"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
+                for (String k : new String[]{"defer", "nr", "awake", "opened"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
                 if (b.has("sense")) e.putInt("sense", Math.max(0, Math.min(2, b.optInt("sense"))));
                 if (b.has("mode")) e.putString("mode", "open".equals(b.optString("mode")) ? "open" : "hold");
                 e.apply();
@@ -144,10 +145,11 @@ final class Host {
             case "me/up": return up(b.optString("op"), "car".equals(b.optString("who")) ? hub.cars : hub.mine);
             case "me/logs": {
                 ui.canSave();                // 老手机要问一次。不允许也照样导，只是存不进「下载」
-                hub.files.logs();
+                if (b.optBoolean("again")) hub.files.again(); else hub.files.logs(b.optJSONObject("say"));
                 return ok();
             }
             case "me/share": return done(ui.view(hub.files.share()));
+            case "me/quit": hub.leave(); return ok();
             case "me/issues": return done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/shimmerjordan/car-megaphone/issues"))));
             case "me/bg": return ok().put("bg", hub.back.json());
             /* AI 助手，op 见 Mind.handle；look 看看会发什么、give 也给车机用，要等一会儿 */
@@ -249,9 +251,9 @@ final class Host {
         return ok().put("phase", l.phase).put("why", l.why).put("code", l.code).put("car", l.carName).put("host", c == null ? "" : c.host).put("version", AppVersion.show(l.version))
                 .put("found", found).put("cars", cars).put("lan", CarLink.ON.equals(l.phase) || Finder.anyLan(ui))
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
-                .put("mode", sp.getString("mode", "hold")).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
+                .put("mode", sp.getString("mode", "hold")).put("opened", sp.getBoolean("opened", false)).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
-                .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on())
+                .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on()).put("tell", Tell.on())
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }

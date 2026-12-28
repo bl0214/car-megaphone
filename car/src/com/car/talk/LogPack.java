@@ -14,15 +14,19 @@ import java.util.List;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-/** 排查问题用的一包：现在的检查结果、最近几天的运行记录、识别信号和试车时的黑匣子、信号记忆库。手机来取时才现做 */
+/** 排查问题用的一包：现在的检查结果、最近几天的运行记录、识别信号、试车、开机、车门锁动了时的黑匣子、信号记忆库。手机来取时才现做 */
 final class LogPack {
     private LogPack() { }
 
-    /** 要十来秒，车外系统要一条条问 */
-    static synchronized File make(Context c) throws IOException {
+    /** 要十来秒，车外系统要一条条问。@param say 上报问题时写的哪里不对，没有就是空 */
+    static synchronized File make(Context c, String say) throws IOException {
         File f = new File(c.getCacheDir(), "logs.zip");
         ZipOutputStream z = new ZipOutputStream(new FileOutputStream(f));
         try {
+            if (say.length() > 0) {
+                z.putNextEntry(new ZipEntry("哪里不对.txt"));
+                z.write((say + "\n").getBytes("UTF-8"));
+            }
             z.putNextEntry(new ZipEntry("车机/检查结果.txt"));
             z.write(Diag.text(c).getBytes("UTF-8"));
             z.putNextEntry(new ZipEntry("车机/运行记录.txt"));
@@ -31,6 +35,8 @@ final class LogPack {
             z.write(Scenes.get(c).book().text().getBytes("UTF-8"));
             List<File> all = new ArrayList<File>(BlackBox.list(BlackBox.LEARN));
             all.addAll(BlackBox.list(BlackBox.TRIAL));
+            all.addAll(BlackBox.list(BlackBox.BOOT));
+            all.addAll(BlackBox.list(BlackBox.LOCK));
             for (File s : all) {
                 z.putNextEntry(new ZipEntry("车机/" + s.getName()));
                 InputStream in = new FileInputStream(s);

@@ -1,5 +1,5 @@
 [
-  {"topic": "lock", "key": "log:avasSvr slog # [signalAdapter][#]BCM#_DoorLockSts value:#@3", "on": "1", "off": "2", "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "1 是锁着，实车确认过；开着时是 2 还没在实车日志里录到"},
+  {"topic": "lock", "key": "log:avasSvr slog # [signalAdapter][#]BCM#_DoorLockSts value:#@3", "on": "1", "off": "3", "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "1 是锁着，3 是开着，实车日志里都有"},
   {"topic": "belt", "key": "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@3", "on": "0", "off": "1", "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "仪表的安全带警告灯，只在变的时候打一行"},
   {"topic": "door", "key": "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@2", "on": "1", "off": "0", "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "仪表的车门警告灯"},
   {"topic": "power", "key": "log:avasSvr slog # [signalAdapter][#]PEPS#_SysPowerMod value:#@3", "on": "0", "off": "2", "from": "built", "car": "noch sa8155_v35_p02", "name": "坦克 400 Hi4-T 2024", "note": "0 断电，2 通电"},

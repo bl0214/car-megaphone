@@ -63,4 +63,20 @@ final class Render {
     }
 
     private static void scale(double[] x, double k) { for (int i = 0; i < x.length; i++) x[i] *= k; }
+
+    /**
+     * 太长的只留前面 ms 毫秒，最后半秒收小。场景音用：自己选了一首歌、一段长录音，也不会没完没了地放；
+     * 文件本身就这么长，软件这时候死了它也会自己停。
+     */
+    static byte[] cut(byte[] pcm, int rate, int ms) {
+        int most = (int) ((long) rate * ms / 1000) * 2, fade = rate / 2;
+        if (pcm.length <= most) return pcm;
+        byte[] b = java.util.Arrays.copyOf(pcm, most);
+        for (int i = 0; i < fade; i++) {
+            int at = most - (fade - i) * 2, v = (short) (b[at] & 255 | b[at + 1] << 8) * (fade - i) / fade;
+            b[at] = (byte) v;
+            b[at + 1] = (byte) (v >> 8);
+        }
+        return b;
+    }
 }

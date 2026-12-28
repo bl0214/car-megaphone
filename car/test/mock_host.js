@@ -42,8 +42,8 @@
   if (window.document) setTimeout(under, 50);
   var songs = [['晴朗的一天', '山野乐队', 243000, 'U 盘'], ['公路向西', '沿途', 218000, 'U 盘'], ['篝火旁边', '老友记', 256000, '手机传来'], ['落日飞车去看海', '海岸线', 231000, '手机传来'], ['十二月', '', 198000, '车机本地'],
     ['露营节拍', '', 176000, '自带'], ['慢歌和弦', '', 176000, '自带']].map(function (x, i) { return {id: 'm' + i, title: x[0], artist: x[1], dur: x[2], from: x[3]}; });
-  var KEYS = [['lock', '锁车', '锁车时响一次', true, 'chime:b18.pcm', '蜡笔小新·车门锁了', null, 'ok', '能读到车门锁，现在开着'],
-    ['unlock', '解锁', '解锁时响一次', true, 'default', '默认提示音', null, 'ok', '能读到车门锁，现在开着'],
+  var KEYS = [['lock', '锁车', '下车锁车时响一次，行车自动落锁不响', true, 'chime:b18.pcm', '蜡笔小新·车门锁了', null, 'ok', '能读到车门锁，现在开着'],
+    ['unlock', '解锁', '解锁时响一次。锁久了车机会断电，开好机后头一次开门时补响', true, 'default', '默认提示音', null, 'ok', '能读到车门锁，现在开着'],
     ['reverse', '倒车', '挂进 R 挡就响，退出立刻停', true, 'default', '默认提示音', true, 'learn', '还不知道哪个是倒挡，要识别一次'],
     ['belt', '安全带', '挂上 D 或 R 挡，主驾还没系安全带时响', true, 'default', '默认提示音', false, 'guess', '读不到安全带，先改成每次开车头一回挂挡时提醒一次'],
     ['low', '低电量', '电量掉到下面这个数时响，一趟只响一次', true, 'default', '默认提示音', null, 'ask', '车机还没允许读电量'],
@@ -273,11 +273,12 @@
       if (b.op === 'forget') p.list = p.list.filter(function (x) { return x.id !== b.id; });
     },
     diag: function () { return {text: '车外喊话 1.8.0\n车机 Android 9，2880×1080\n车外系统 193.18.1.200:23 已接通\nQNX qnx 7.0.0 aarch64le', file: '/sdcard/CarTalk/诊断_1226_211500.txt'}; },
-    reset: function () { d.set.loud = 2; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
+    report: function (b) { d.told = b.what; return d.offline ? {ok: false, error: '连不上网，换个网络再试'} : {no: 'R1228-7KQM'}; },
+    reset: function () { d.set.loud = 2; }, quit: function (b) { d.quit = b; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
     hd: function (b) { if (b.set) d.set.hd = b.way; else sound('clip', 'hd' + b.way, b.way ? '高清音质' : '普通音质', 2600); },
     files: function (b) { if (b.pic) return {pics: [{path: '/sdcard/Download/猫.jpg', name: '猫.jpg', dir: 'Download'}]}; return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}]}; },
     'import': function (b) { return {name: b.path.split('/').pop()}; },
-    upload: function (b) { d.up.on = b.on !== false; if ('keep' in b) d.up.keep = b.keep; return {on: d.up.on, url: 'http://192.168.43.1:8088', qr: QR, keep: d.up.keep, got: 0, last: ''}; },
+    upload: function (b) { d.up.on = b.on !== false; if ('keep' in b) d.up.keep = b.keep; if (b.next) d.up.way = (d.up.way || 0) + 1; return {on: d.up.on, url: q.get('lan') === '0' ? '' : 'http://' + ['192.168.43.1', '172.16.11.99'][(d.up.way || 0) % 2] + ':8088', ways: 2, qr: QR, get: q.get('lan') === '0' ? '' : QR, web: QR, ver: '1.8.0', keep: d.up.keep, got: 0, last: ''}; },
     music: function (b) {
       var m = d.music, r = {play: {track: m.track, playing: m.playing, loading: false, pos: pos(), dur: m.track ? m.track.dur : 0, error: '', out: m.playing ? 'on' : 'off', out_error: '', lag: m.playing ? 2400 : 0, level: m.level, align: m.align, aligned: true, scanning: m.scanning}, scanned: true};
       if (b.list !== false) r.list = songs;
@@ -342,7 +343,7 @@
       if (b.op === 'now') { api.stop({}); d.rec.state = 'idle'; swap(); }
       if (b.op === 'shown') d.shown = true;
       if (b.op === 'install') d.installed = true;
-      if (b.op === 'keep') return {file: '/storage/emulated/0/Download/车外喊话_CarTalk-car-1.9.0.apk'};
+      if (b.op === 'keep') return {file: '/storage/emulated/0/Download/car-megaphone-car-1.9.0.apk'};
       return {up: up};
     },
     logs: function () { d.logs = (d.logs || 0) + 1; },
@@ -370,7 +371,7 @@
     },
     setup: function () {
       var s = d.set;
-      return {version: up.now, up: up, ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
+      return {version: up.now, tell: !!d.tell, up: up, ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
         loud: s.loud, hd: {way: s.hd, can: true}, wake: {ms: d.wake.ms, step: d.wake.step, said: d.wake.said}, ext_play: s.ext_play, phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, list: d.phone.list}, autostart: s.autostart, nr: s.nr, vb: s.vb,
         vrkey: s.vrkey, vrkey_link: 'direct', iccoa: true,
         channel: {host: '193.18.1.200', port: 23, user: 'root', has_pass: false, device: '0:4', hw_vol: 100, frag: 768, share_dir: '/usr/nfs_share/common/', car: '坦克 400', wave_args: '', hint: '', is_default: true},
@@ -382,7 +383,7 @@
     'channel/test': function () { sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
   };
   d.wake = {ms: 1000, step: '', said: ''};
-  var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'bg/list', 'bg/pick', 'mind?look'], QR = '';
+  var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'report', 'bg/list', 'bg/pick', 'mind?look'], QR = '';
   window.__mock = {d: d, api: api, scene: scene, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
   window.CarTalkHost = {
     call: function (s) {
@@ -390,7 +391,7 @@
       if (!f) throw new Error('没有这个接口 ' + r.path);
       var out = Object.assign({ok: true}, f(r.body) || {});
       if (SLOW.indexOf(r.path.replace('/api/', '')) < 0 && SLOW.indexOf(r.path.replace('/api/', '') + '?' + (r.body || {}).op) < 0) return JSON.stringify({sync: true, data: out});
-      setTimeout(function () { window.__carTalkResolve(r.id, JSON.stringify(out)); }, 200);
+      setTimeout(function () { window.__carTalkResolve(r.id, JSON.stringify(out)); }, r.path === '/api/report' ? 900 : 200);
       return JSON.stringify({sync: false, id: r.id});
     },
     live: function (since) {

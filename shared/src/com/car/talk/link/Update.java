@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -27,6 +28,8 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -48,7 +51,8 @@ public final class Update {
     private static final String REPO = "shimmerjordan/car-megaphone";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String WEB = "https://github.com/" + REPO + "/releases/latest/download/";
-    private static final Pattern NAME = Pattern.compile("CarTalk-(car|phone)-(\\d+(?:\\.\\d+)+)\\.apk");
+    /** 1.8.0 pre1 和更早的只认 CarTalk- 开头的，发布时照旧带一份给它们，见 tools/publish.sh。两份内容一样 */
+    private static final Pattern NAME = Pattern.compile("(?:car-megaphone|CarTalk)-(car|phone)-(\\d+(?:\\.\\d+)+)\\.apk");
 
     public interface Ear {
         /** 开始查、开始下、有了结果时叫一声；进度让界面自己来问 */
@@ -62,6 +66,9 @@ public final class Update {
 
     /** 从「安装未知应用」那一页回来时的编号 */
     public static final int ASK = 71;
+
+    /** 安装包叫什么。@param who car / phone */
+    public static String apk(String who, String ver) { return "car-megaphone-" + who + "-" + ver + ".apk"; }
 
     private final Context app;
     private final SharedPreferences sp;
@@ -300,7 +307,7 @@ public final class Update {
         for (int i = 0; a != null && i < a.length(); i++) {
             JSONObject x = a.getJSONObject(i);
             Matcher m = NAME.matcher(x.optString("name"));
-            if (!m.matches()) continue;
+            if (!m.matches() || o.has(m.group(1)) && m.group().startsWith("CarTalk")) continue;
             String d = x.optString("digest");
             o.put(m.group(1), new JSONObject().put("name", m.group()).put("size", x.optLong("size")).put("sha", d.startsWith("sha256:") ? d.substring(7) : "")
                     .put("api", x.optString("url")));
@@ -463,7 +470,7 @@ public final class Update {
     /** 别处拿来的安装包（手机传给车机的）：核对好，当成已经下好的新版 */
     public String take(File part) throws IOException {
         PackageInfo i = verify(part, null);
-        String name = "CarTalk-" + who + "-" + i.versionName + ".apk";
+        String name = apk(who, i.versionName);
         if (!NAME.matcher(name).matches()) { part.delete(); throw new Bad("看不懂这个安装包的版本"); }
         cancel();
         Thread j = job;
@@ -502,15 +509,31 @@ public final class Update {
         try {
             Uri u = Give.uri(a, f);
             Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, TYPE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            /* 有的系统不认上面那个标志，再点名给安装器一次 */
-            try { a.grantUriPermission("com.android.packageinstaller", u, Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch (RuntimeException ignore) { }
+            String who = hand(a, i, u);
             a.startActivity(i);
-            Log.i(TAG, "交给安装器了 " + f.getName());
+            Log.i(TAG, "交给安装器了 " + f.getName() + "，能接的：" + who);
             return null;
         } catch (Exception e) {
             Log.w(TAG, "安装器打不开: " + e);
             return "系统的安装器打不开";
         }
+    }
+
+    /**
+     * 有的系统不认 Intent 上的那个标志，再点名把这个文件给安装器一次。各家的安装器包名不一样，所以能打开安装包的都给：
+     * 只给这一个文件，只能读，本来就是公开发布的。
+     * @return 给了谁，写进日志
+     */
+    private static String hand(Activity a, Intent i, Uri u) {
+        Set<String> all = new LinkedHashSet<>(Arrays.asList("com.android.packageinstaller", "com.google.android.packageinstaller"));
+        StringBuilder got = new StringBuilder();
+        try { for (ResolveInfo r : a.getPackageManager().queryIntentActivities(i, 0)) if (r.activityInfo != null) all.add(r.activityInfo.packageName); }
+        catch (RuntimeException e) { Log.w(TAG, "查不到谁是安装器: " + e); }
+        for (String p : all) {
+            try { a.grantUriPermission(p, u, Intent.FLAG_GRANT_READ_URI_PERMISSION); got.append(got.length() > 0 ? " " : "").append(p); }
+            catch (RuntimeException ignore) { }             // 没有装这一个
+        }
+        return got.length() == 0 ? "一个也没有" : got.toString();
     }
 
     /** 用不着的安装包删掉：换上了的、不是最新那一版的。下好了还没换的留着 */

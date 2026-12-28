@@ -11,7 +11,8 @@ import com.car.talk.link.Wire;
 import java.util.*;
 
 /**
- * 纯计算部分的检查：人声对齐、转采样、场景判断、锁车和安全带信号识别、运行记录、换版本和退回、叠歌时的人声处理、WAV 读取、发到车外的命令。
+ * 纯计算部分的检查：人声对齐、转采样、场景判断、锁车和安全带信号识别、运行记录、换版本和退回、叠歌时的人声处理、WAV 读取、发到车外的命令、
+ * 没人来停时怎么自己停（车外响多久、麦克风开多久、场景音响得多勤）。
  * 用法: java -cp <classes> com.car.talk.PureCheck
  */
 public class PureCheck {
@@ -27,7 +28,7 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("align")) align();
         if (only.isEmpty() || only.equals("down")) down();
         if (only.isEmpty() || only.equals("loud")) loud();
-        if (only.isEmpty() || only.equals("scene")) scene();
+        if (only.isEmpty() || only.equals("scene")) { scene(); whoLocked(); manySignals(); lateUnlock(); stuck(); }
         if (only.isEmpty() || only.equals("signal")) { signal(); carLog(); guided(); topics(); learned(); sceneLog(); }
         if (only.isEmpty() || only.equals("dsp")) dsp();
         if (only.isEmpty() || only.equals("wav")) wav();
@@ -38,6 +39,7 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("long")) tooLong();
         if (only.isEmpty() || only.equals("fit")) fit();
         if (only.isEmpty() || only.equals("said")) said();
+        if (only.isEmpty() || only.equals("fuse")) { fuse(); autoOff(); often(); }
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
     }
@@ -62,6 +64,254 @@ public class PureCheck {
             n++;
         }
         check(n == 16 && bad.isEmpty(), "图放在哪里，和对照表一样 " + bad);
+    }
+
+    // ---------------------------------------------------------------- 没人来停，也要自己停
+
+    static void fuse() {
+        System.out.println("---- 车外喇叭连着响了多久 ----");
+        Fuse.reset();
+        long t = 1000000;
+        Fuse.ring(10000, t);
+        check(Fuse.heat(t + 4000) == 4000 && Fuse.heat(t + 10000) == 10000, "响着的时候一秒记一秒");
+        check(Fuse.heat(t + 20000) == 5000 && Fuse.heat(t + 40000) == 0, "安静两秒抵掉一秒，抵完就是零");
+        t += 100000;
+        Fuse.ring(10000, t);
+        Fuse.ring(3000, t + 1000);
+        check(Fuse.heat(t + 10000) == 10000, "两段叠着响，不重复记");
+        t += 100000;
+        Fuse.ring(60000, t);
+        Fuse.quiet(t + 5000);
+        check(Fuse.heat(t + 5000) == 5000 && Fuse.heat(t + 15000) == 0, "中途停下的，没响的那段不算");
+        check(Fuse.heat(t) == 0, "拿到一个早一点的时间也不会倒着算");
+
+        t += 100000;
+        Fuse.ring(60000, t);
+        t += 60000;
+        check(Fuse.rest(20000, t) == 0 && Fuse.rest(300000, t) == 60000, "响了一分钟：短的还能放，长的要先歇一分钟");
+        check(Fuse.restOpen(t) == 60000 && Fuse.restOpen(t + 60000) == 0, "点开就不管的麦克风，歇一分钟才让开");
+        check(Fuse.later(1500).equals("车外喇叭连着响太久了，歇 2 秒再放"), Fuse.later(1500));
+
+        /* 照播放器的样子走一遍：放一遍、问隔多久、再放 */
+        int[] user = loop(0, 4000, 800), beep = loop(0, 300, 800), rev = loop(Fuse.REVERSE_MS, 4000, 0), longer = loop(Fuse.REVERSE_MS, 20000, 0), turn = loop(Fuse.REPEAT_MS, 4000, 0);
+        check(user[2] <= 60 && user[2] >= 50 && user[1] >= 40, String.format("点了循环没人管：%d 秒后停，响了 %d 秒", user[2], user[1]));
+        check(beep[2] <= 60 && beep[2] >= 55, String.format("很短的一声循环，停顿也算在里面，一样是一分钟停：%d 秒", beep[2]));
+        check(rev[2] <= 90 && rev[2] >= 75 && rev[1] <= 45 && rev[3] <= 30, String.format("倒车信号卡住：%d 秒后停，一共只响 %d 秒，最多记到 %d 秒", rev[2], rev[1], rev[3]));
+        check(longer[2] <= 90 && longer[1] <= 45, String.format("倒车音挑了一首歌，信号卡住：%d 秒后停，一共响 %d 秒", longer[2], longer[1]));
+        check(turn[2] <= 20 && turn[1] <= 20, String.format("转向灯一直开着：%d 秒后停，响了 %d 秒", turn[2], turn[1]));
+        check(Fuse.gap(Fuse.REVERSE_MS, 8000, 9000, 4000, 0) == 0, "平常倒车，一遍接一遍不打折");
+        Fuse.reset();
+    }
+
+    /** @return {放了几遍, 一共响了几秒, 几秒后停, 最多记到几秒} */
+    private static int[] loop(int most, int dur, int gap) {
+        Fuse.reset();
+        long t = 5000000, first = t, rang = 0, top = 0;
+        for (int n = 1; ; n++) {
+            Fuse.ring(dur, t);
+            t += dur;
+            rang += dur;
+            top = Math.max(top, Fuse.heat(t));
+            long g = Fuse.gap(most, rang, t - first, dur, gap);
+            if (g < 0) return new int[]{n, (int) (rang / 1000), (int) ((t - first) / 1000), (int) (top / 1000)};
+            t += g;
+        }
+    }
+
+    /** 一场麦克风：每 0.2 秒看一次，每 960 毫秒听完一片。@return {为什么关, 开了多久} */
+    private static final class Mike {
+        final AutoOff o;
+        final boolean live;
+        /** 说到什么时候、键报到什么时候、歌放到什么时候（按下以后多少毫秒） */
+        long talk, beat, song;
+        /** 说一阵停一阵：停多久。0 = 不停 */
+        int breath;
+        Mike(int kind, boolean live, boolean key, boolean sure) { this.live = live; o = new AutoOff(kind, !live, key, sure, 777000); }
+        long[] run(long most) {
+            long heat = 0;
+            for (long ms = 0; ms <= most; ms += 40) {
+                long now = 777000 + ms;
+                boolean on = ms < talk && (breath == 0 || ms % 5000 < 5000 - breath), sing = ms < song;
+                if (ms >= 500 && ms < beat) o.beat(now);
+                if (live && !sing) heat = on ? heat + 40 : Math.max(0, heat - 20);
+                if (on && ms % 960 == 0) o.loud(now);
+                int w = ms % 960 == 0 ? o.look(now, true, sing, heat) : ms % 200 == 0 ? o.look(now, false, sing, heat) : 0;
+                if (w != 0) return new long[]{w, ms};
+            }
+            return new long[]{0, most};
+        }
+    }
+
+    private static void ends(Mike m, long most, int why, long from, long to, String what) {
+        long[] r = m.run(most);
+        check(r[0] == why && r[1] >= from && r[1] <= to, String.format("%s（%s，%.1f 秒）", what, r[0] == 0 ? "没关" : AutoOff.NAMES[(int) r[0]], r[1] / 1000.0));
+    }
+
+    static void autoOff() {
+        System.out.println("---- 麦克风没人来关 ----");
+        final long FOREVER = 7200000;
+        Mike m = new Mike(AutoOff.HOLD, false, false, false);
+        m.talk = 30000; m.breath = 3000;
+        ends(m, 30000, AutoOff.NO, 30000, 30000, "按住说半分钟，中间停顿 3 秒，不会误关");
+        for (boolean live : new boolean[]{false, true}) {
+            String w = live ? "边说边播" : "松手才播";
+            m = new Mike(AutoOff.HOLD, live, false, false);
+            m.talk = FOREVER;
+            ends(m, FOREVER, AutoOff.LONG, 60000, 60200, "屏幕上按住的，松手丢了，" + w);
+            m = new Mike(AutoOff.LATCH, live, false, false);
+            m.talk = 8000;
+            ends(m, FOREVER, AutoOff.IDLE, 32000, 34500, "点开以后忘了，" + w);
+            m = new Mike(AutoOff.LATCH, live, false, false);
+            m.talk = FOREVER;
+            ends(m, FOREVER, live ? AutoOff.HOT : AutoOff.LONG, 60000, 61000, "点开以后车里一直有声音（广播、聊天），" + w);
+        }
+        m = new Mike(AutoOff.LATCH, true, false, false);
+        m.talk = FOREVER; m.breath = 3500;
+        ends(m, FOREVER, AutoOff.LONG, 600000, 600200, "点开着说说停停，喇叭歇得过来，最多 10 分钟");
+
+        /* 方向盘键：按着时每 80 毫秒报一次 */
+        m = new Mike(AutoOff.HOLD, false, true, true);
+        m.talk = 40000; m.breath = 4000; m.beat = 40000;
+        ends(m, 40000, AutoOff.NO, 40000, 40000, "方向盘键一直按着，中间停顿 4 秒，不会误关");
+        m = new Mike(AutoOff.HOLD, true, true, true);
+        m.talk = 3000; m.beat = 3100;
+        ends(m, FOREVER, AutoOff.PAUSE, 4300, 5900, "松手没收到，不说了就关");
+        m = new Mike(AutoOff.HOLD, true, true, true);
+        m.talk = FOREVER; m.beat = 3100;
+        ends(m, FOREVER, AutoOff.LOST, 11000, 11400, "松手没收到，车里还一直有声音");
+        m = new Mike(AutoOff.HOLD, false, true, false);
+        m.talk = 5000;
+        ends(m, FOREVER, AutoOff.PAUSE, 6500, 7800, "从来不报「还按着」、松手也收不到的车，说完 1.6 秒就关");
+        m = new Mike(AutoOff.HOLD, false, true, true);
+        m.talk = 5000;
+        ends(m, FOREVER, AutoOff.PAUSE, 10900, 12500, "不报「还按着」、但松手收得到的车，多等几秒才关");
+        m = new Mike(AutoOff.HOLD, false, false, false);
+        m.talk = 5000;
+        ends(m, 20000, AutoOff.NO, 20000, 20000, "屏幕上按住的，停着不说也不会关，等松手");
+
+        m = new Mike(AutoOff.SING, true, false, false);
+        m.talk = FOREVER; m.song = 200000;
+        ends(m, FOREVER, AutoOff.NOSONG, 205000, 205400, "跟着唱的歌停了");
+        m = new Mike(AutoOff.SING, true, false, false);
+        m.talk = m.song = FOREVER;
+        ends(m, FOREVER, AutoOff.LONG, 1800000, 1800200, "一直跟着唱，最多半小时");
+        m = new Mike(AutoOff.SING, true, false, false);
+        m.talk = FOREVER;
+        ends(m, FOREVER, AutoOff.HOT, 60000, 61000, "没在放歌就点了唱歌，和开着麦说一样，响满就关");
+
+        AutoOff o = new AutoOff(AutoOff.HOLD, true, false, false, 0);
+        o.kind = AutoOff.LATCH;
+        check(o.look(26000, true, false, 0) == AutoOff.IDLE, "按住很快松开，变成一直开着，也会因为没人说话关掉");
+        check(AutoOff.plays(AutoOff.NO) && AutoOff.plays(AutoOff.PAUSE) && AutoOff.plays(AutoOff.LOST)
+                && !AutoOff.plays(AutoOff.IDLE) && !AutoOff.plays(AutoOff.LONG) && !AutoOff.plays(AutoOff.HOT), "没松手、自己停下来的，录到的不会自己播出去");
+        check(o.say(AutoOff.LONG, true).equals("录满 1 分钟，自动停了。刚才说的没有播，在「最近说过的」里") && o.say(AutoOff.IDLE, false).equals("一直没人说话，麦克风自动关了")
+                && o.say(AutoOff.PAUSE, true).isEmpty(), "关掉时说清楚为什么、刚才说的在哪");
+        AutoOff l = new AutoOff(AutoOff.LATCH, false, false, false, 0);
+        check(l.say(AutoOff.LONG, false).equals("麦克风开满 10 分钟，自动关了") && l.say(AutoOff.HOT, false).startsWith(Fuse.HOT), l.say(AutoOff.HOT, false));
+        for (int i = 1; i < AutoOff.NAMES.length; i++) check(AutoOff.NAMES[i].length() > 0, "运行记录里写得出原因：" + AutoOff.NAMES[i]);
+    }
+
+    static void often() {
+        System.out.println("---- 场景音响得太勤 ----");
+        Often o = new Often();
+        int n = 0;
+        for (int i = 0; i < 12; i++) if (o.ring("reverse", i * 8000).isEmpty()) n++;
+        check(n == 12, "来回倒车十几把，每次都响");
+        for (int gap : new int[]{3500, 20000}) {
+            o = new Often();
+            int rang = 0, told = 0;
+            String said = "";
+            for (long t = 0; t < 86400000; t += gap) { String r = o.ring("lock", t); if (r.isEmpty()) rang++; if (r.length() > 1) { told++; said += r.replaceAll(".*先停 ", "") + "，"; } }
+            check(rang <= 90 && told <= 7, String.format("锁车信号每 %.1f 秒跳一次，跳了一整天：只响 %d 次（不拦要响 %d 次），提醒 %d 次，歇 %s", gap / 1000.0, rang, 86400000 / gap, told, said));
+        }
+        o = new Often();
+        for (int i = 0; i <= Often.BUSY; i++) o.ring("left", i * 1000);
+        check(o.ring("left", 22000).equals("-") && o.ring("right", 22000).isEmpty(), "停的只是这一个场景，别的照响");
+        o.clear("left");
+        check(o.ring("left", 23000).isEmpty(), "重新打开这个场景，马上又能响");
+        o = new Often();
+        for (int i = 0; i <= Often.BUSY; i++) o.ring("left", i * 1000);
+        check(o.ring("left", 20000 + 599999).equals("-") && o.ring("left", 20000 + 600000).isEmpty(), "停 10 分钟，到点自己恢复");
+        /* 几个场景轮着来，哪一个都没到次数 */
+        o = new Often();
+        long sum = 0;
+        String said = "";
+        for (long t = 0; t < 3600000; t += 15000) {
+            String r = o.ring(new String[]{"lock", "unlock", "door", "start", "off", "charge"}[(int) (t / 15000 % 6)], t);
+            if (r.isEmpty()) { o.loud(12000, t); sum += 12000; } else if (r.length() > 1) said += r;
+        }
+        check(sum <= 6 * 190000 && said.contains("10 分钟里已经响了 3 分钟"), "几个场景轮着响，加起来 10 分钟最多 3 分钟：一小时响了 " + sum / 1000 + " 秒（不拦是 2880 秒）");
+    }
+
+    /** 这时候再问一次：持续响的还要不要继续。手里的样子是半秒前的 */
+    static boolean holds(SceneLogic l, String key) { return l.holds(key, seenAt(l) + 500); }
+    static long seenAt(SceneLogic l) {
+        try {
+            java.lang.reflect.Field f = SceneLogic.class.getDeclaredField("prev");
+            f.setAccessible(true);
+            return ((SceneLogic.Snap) f.get(l)).now;
+        } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
+    }
+
+    /** 实车上有人反馈「自己不停地响」：条件没了、信号卡住了、没人来看车的样子了，都得停 */
+    static void stuck() {
+        System.out.println("== 场景音不会没完没了");
+        SceneLogic l = new SceneLogic();
+        SceneLogic.Snap a = snap(0, "", 10, 4, true), b = snap(1, "", 10, 4, true);
+        a.turn = 0; b.turn = 2;
+        play(l, a, b);
+        check(l.holds("left", b.now + 1500) && !l.holds("left", b.now + 6000), "转向灯开着就接着响；软件里看车的那一头卡住了，几秒后就停，不会照着旧样子一直响");
+
+        /* 打着左转灯就熄火，灭的那一行再也没来 */
+        CarLog c = new CarLog();
+        String R = "[signalAdapter][75]R_PBOX1_RTurnLmpSts_R_PBox value:", L = "[signalAdapter][68]R_PBOX1_LTurnLmpSts_R_PBox value:";
+        long t = 1000000;
+        for (int i = 0; i < 5; i++) for (int on = 1; on >= 0; on--) c.line(raw("14:10:00.000", AVAS, L + on), t + i * 700 + (on == 1 ? 0 : 350));
+        c.line(raw("14:10:00.000", AVAS, L + 1), t + 3500);
+        check(c.turn(t + 3800) == 2 && c.turn(t + 5900) == 2 && c.turn(t + 6100) == 0 && !c.flashing(t + 6100), "闪着闪着没了下文（熄火、日志断了）：2.5 秒后就当灭了，不会一直算开着");
+        c = new CarLog();
+        c.line(raw("14:10:00.000", AVAS, L + 1), t);
+        check(c.turn(t + 9000) == 2, "打着灯就一直报 1、从来不闪的车，照样认");
+        /* 解锁时两边闪两下，紧接着又锁车：2026-12-28 实车日志里被当成了双闪 */
+        c = new CarLog();
+        boolean any = false;
+        c.line(raw("14:51:32.000", AVAS, DOOR_LOCK + 1), t - 9000);
+        for (long x = 0; x <= 8000; x += 10) {
+            if (x == 0) c.line(raw("14:51:33.000", AVAS, DOOR_LOCK + 3), t);
+            if (x == 1200) c.line(raw("14:51:34.200", AVAS, DOOR_LOCK + 1), t + x);
+            boolean on = x % 700 < 350 && x < 1400 || x >= 1300 && x < 2300;
+            if (x % 700 == 0 || x % 700 == 350 || x == 1300 || x == 2300) for (String k : new String[]{L, R}) c.line(raw("14:51:34.000", AVAS, k + (on ? 1 : 0)), t + x);
+            any |= c.hazard(t + x);
+        }
+        check(!any, "解锁、锁车连着来，两边灯闪了好几下，不当成双闪");
+        c = new CarLog();
+        String hz = "";
+        for (long x = 0; x < 12000; x += 350) {
+            for (String k : new String[]{L, R}) c.line(raw("14:51:34.000", AVAS, k + (x % 700 == 0 ? 1 : 0)), t + x);
+            if (x == 5250) c.line(raw("14:51:39.000", AVAS, DOOR_LOCK + 1), t + x);
+            hz += c.hazard(t + x) ? "1" : "0";
+        }
+        check(hz.matches("0+1+"), "开着双闪锁车，双闪不会断一下又算一次：" + hz);
+
+        /* 仪表刷新警告灯，车门那一位灭一下又亮：2026-12-27 实车日志里隔了 19 毫秒 */
+        l = new SceneLogic();
+        SceneLogic.Snap[] d = {snap(0, "", 0, 4, true), snap(5, "", 0, 4, true), snap(20, "", 0, 4, true), snap(20, "", 0, 4, true), snap(40, "", 0, 4, true), snap(50, "", 0, 4, true)};
+        d[3].now += 19;
+        for (int i = 0; i < d.length; i++) d[i].door = i != 0 && i != 2 && i != 4;
+        String r = play(l, d);
+        check(r.equals("door@5 door@50"), "车门开着，警告灯刷新一下不算又开了一次门：" + r);
+
+        /* 自己选了一首歌当场景音 */
+        byte[] song = tone(180000, 440, 20000, 24000), cut = Render.cut(song, 24000, Fuse.ONE_MS), small = tone(3000, 440, 20000, 24000);
+        int end = 0, mid = 0;
+        for (int i = cut.length - 200; i < cut.length; i += 2) end = Math.max(end, Math.abs((short) (cut[i] & 255 | cut[i + 1] << 8)));
+        for (int i = cut.length / 2; i < cut.length / 2 + 2000; i += 2) mid = Math.max(mid, Math.abs((short) (cut[i] & 255 | cut[i + 1] << 8)));
+        check(cut.length == 24000 * 2 * 20 && end < 400 && mid > 19000 && Render.cut(small, 24000, Fuse.ONE_MS) == small, "选了 3 分钟的歌，只传前 20 秒出去，收尾是渐渐小下去的；短的原样不动");
+    }
+    static byte[] tone(int ms, int hz, int amp, int rate) {
+        byte[] b = new byte[rate / 1000 * ms * 2];
+        for (int i = 0; i < b.length / 2; i++) { int v = (int) (amp * Math.sin(2 * Math.PI * hz * i / rate)); b[2 * i] = (byte) v; b[2 * i + 1] = (byte) (v >> 8); }
+        return b;
     }
 
     // ---------------------------------------------------------------- 最近说过的：一句句分开
@@ -278,7 +528,19 @@ public class PureCheck {
         ss.close();
     }
 
+    static List<Lan.Nic> nics(String... a) { List<Lan.Nic> l = new ArrayList<Lan.Nic>(); for (String s : a) l.add(new Lan.Nic(s.substring(0, s.indexOf('=')), s.substring(s.indexOf('=') + 1))); return l; }
+
     static void link() throws Exception {
+        System.out.println("== 二维码写哪个地址");
+        /* 实车上的那一串（2026-12-27）：只有 192.168.143.166 是手机连得上的，以前写成了头一个 */
+        String[] real = {"a=172.16.11.99", "b=192.168.143.166", "c=172.16.13.99", "d=172.16.12.99", "e=172.16.3.99", "f=172.16.4.99", "g=172.16.2.99"};
+        check(Lan.order(nics(real), "", "").get(0).equals("192.168.143.166") && Lan.order(nics(real), "", "").size() == 7, "实车上的七个地址，挑中手机连得上的那个，别的留着换");
+        real[0] = "wlan0=172.16.11.99";
+        check(Lan.order(nics(real), "", "").get(0).equals("192.168.143.166"), "车里自己用的那一串，网卡名字像 Wi-Fi 也不挑");
+        check(Lan.order(nics("eth0=192.168.1.5", "wlan1=192.168.43.1"), "", "").get(0).equals("192.168.43.1"), "平常的车机：先挑热点、Wi-Fi 的");
+        check(Lan.order(nics("wlan0=192.168.1.5", "ap0=192.168.43.1"), "192.168.1.5", "192.168.43.1").get(0).equals("192.168.1.5"), "手机正连着：就用它连进来的那个");
+        check(Lan.order(nics("wlan0=192.168.1.5", "ap0=192.168.43.7"), "", "192.168.43.1").get(0).equals("192.168.43.7"), "没连着：用上次那个网段的，热点换了尾数也认得");
+        check(Lan.order(nics("wlan0=172.20.10.3"), "", "").get(0).equals("172.20.10.3") && Lan.order(nics(), "", "").isEmpty(), "只有一个就用它，一个都没有就不写");
         System.out.println("== 手机连接");
         Side car = new Side(1, 600), phone = new Side(0, 0);
         meet(car, phone, null);
@@ -423,7 +685,9 @@ public class PureCheck {
                 QnxClient.withMark(QnxClient.buildLaunch("-a0:4 -p100 -f 768 -n 12", big), 99999),
                 QnxClient.withMark(QnxClient.buildLaunchAfter(123456789, false, "-a0:4 -p100 -f 4608 -n 12", big), 99999),
                 QnxClient.withMark(QnxClient.buildStop(123456789), 99999), LiveTalk.buildHum("-a0:4 -p100 -f 768", big), LiveTalk.END_HUM + ";" + LiveTalk.buildPlayCommandBg(99),
-                LiveTalk.buildSetup(31049, d + "live_99.wav", 99, false), LiveTalk.buildPlayCommandBg(99)};
+                LiveTalk.buildSetup(31049, d + "live_99.wav", 99, false), LiveTalk.buildPlayCommandBg(99),
+                QnxClient.withMark(CarLog.BOOT_ASK[0], 99999), QnxClient.withMark(CarLog.BOOT_ASK[1], 99999), QnxClient.withMark(CarLog.LOCK_ASK[0], 99999),
+                QnxClient.withMark(LogTail.find(CarLog.SOURCES, CarLog.PAST[0], 40), 99999), QnxClient.withMark(LogTail.find(CarLog.SOURCES, CarLog.PAST[1], 40), 99999)};
         int most = 0;
         boolean syntax = true;
         for (String s : all) {
@@ -432,6 +696,13 @@ public class PureCheck {
         }
         check(most <= QnxClient.LINE_MAX, "发到车外的命令一行最长 " + most + " 字节，没超过终端上限 " + QnxClient.LINE_MAX);
         check(syntax, "命令语法都对");
+        check(LogTail.find(CarLog.SOURCES, CarLog.PAST[0], 40).contains(CarLog.PAST[0]) && LogTail.find(CarLog.SOURCES, CarLog.PAST[1], 40).contains(CarLog.PAST[1]), "刚接上时要找的那几种，一条命令写得下，没有被截掉");
+
+        String ps = "     pid Arguments\n 4419611 /bin/wave -a0:4 -p100 -f 768 " + d + "ct_a1b2c3_44044.wav\n 4419612 wave -a0:4 /etc/nobo_audio/sound/chargeShut/Shut_mono.wav\n"
+                + " 4419613 /bin/wave -a0:4 -p100 -f 768 " + d + "ctsong_2.wav\n 4419614 /bin/wave -a0:4 " + d + "chime.wav\n 77 /bin/wave -a0:4 -p100 " + d + "live_12.wav\n 5 grep -E /(ct_|live_)\n";
+        check(Sweep.ours(ps).toString().equals("[4419611, 4419613, 77]"), "完全退出时只结束放我们自己文件的，原厂正在放的不碰：" + Sweep.ours(ps));
+        String ls = " 81 slog2info -b avasSvr,HMI,WARNING -W\n 82 slog2info -W\n 83 /usr/bin/slog2info -b avasSvr,HMI,WARNING,BcmSvr -W\n 84 slog2info -b HMI -W\n 85 slogger2 -s 4096\n";
+        check(Sweep.readers(ls).toString().equals("[81, 83]"), "留在车外听日志的，只认我们那几个来源：" + Sweep.readers(ls));
 
         byte[] pcm = new byte[64 * 40];
         new Random(3).nextBytes(pcm);
@@ -891,11 +1162,11 @@ public class PureCheck {
 
         l = new SceneLogic();
         play(l, snap(0, "D", 0, 4, true), snap(5, "R", 0, 4, true));
-        boolean in = l.holds("reverse");
+        boolean in = holds(l, "reverse");
         l.step(snap(9, "", 0, 4, true));
-        boolean still = l.holds("reverse");
+        boolean still = holds(l, "reverse");
         l.step(snap(12, "D", 0, 4, true));
-        check(in && still && !l.holds("reverse"), "倒车音在 R 挡期间一直有效，偶尔读空不断，退出就停");
+        check(in && still && !holds(l, "reverse"), "倒车音在 R 挡期间一直有效，偶尔读空不断，退出就停");
 
         a = snap(0, "P", 0, 4, true); b = snap(5, "P", 0, 4, true); c = snap(8, "D", 50, 4, true); d = snap(9, "D", 50, 4, true);
         a.door = false; b.door = true; c.door = false; d.door = true;
@@ -906,11 +1177,11 @@ public class PureCheck {
         a = snap(0, "D", 20, 4, true); b = snap(5, "D", 20, 4, true); c = snap(9, "D", 20, 4, true); d = snap(12, "D", 60, 4, true);
         a.turn = 0; b.turn = 2; c.turn = 1; d.turn = 1;
         r = play(l, a, b);
-        boolean left = l.holds("left") && !l.holds("right");
+        boolean left = holds(l, "left") && !holds(l, "right");
         r += " " + play(l, c);
-        boolean right = l.holds("right") && !l.holds("left");
+        boolean right = holds(l, "right") && !holds(l, "left");
         l.step(d);
-        check(r.equals("left@5 right@9") && left && right && !l.holds("right"), "左转、右转分开响，开快了就停：" + r);
+        check(r.equals("left@5 right@9") && left && right && !holds(l, "right"), "左转、右转分开响，开快了就停：" + r);
         a = snap(0, "P", 0, 4, true); a.fresh = true;
         b = snap(200, "N", 0, 4, true); b.hazard = false; c = snap(210, "N", 0, 4, true); c.hazard = true;
         r = play(new SceneLogic(), a, b, c);
@@ -937,9 +1208,9 @@ public class PureCheck {
         Boolean no = false, yes = true, dunno = null;
         SceneLogic l = new SceneLogic();
         String r = play(l, hold(0, 9, "P", 4, true, no, -1)) + " " + play(l, hold(10, 30, "D", 4, true, no, -1));
-        boolean ring = l.holds("belt");
+        boolean ring = holds(l, "belt");
         r += " " + play(l, hold(31, 60, "D", 4, true, yes, -1));
-        check(only("belt", r).equals("belt@14") && ring && !l.holds("belt"), "没系安全带就挂 D 挡：过 4 秒提醒，只提醒一次，系上就停：" + only("belt", r));
+        check(only("belt", r).equals("belt@14") && ring && !holds(l, "belt"), "没系安全带就挂 D 挡：过 4 秒提醒，只提醒一次，系上就停：" + only("belt", r));
         r = play(l, hold(61, 80, "D", 4, true, no, -1));
         check(only("belt", r).equals("belt@65"), "路上解开了再提醒：" + only("belt", r));
         r = play(l, hold(81, 90, "P", 4, true, no, -1)) + " " + play(l, hold(91, 100, "R", 4, true, no, -1));
@@ -951,7 +1222,7 @@ public class PureCheck {
         l = new SceneLogic();
         r = play(l, hold(0, 9, "P", 4, true, dunno, -1)) + " " + play(l, hold(10, 20, "R", 4, true, dunno, -1)) + " " + play(l, hold(21, 40, "D", 4, true, dunno, -1))
                 + " " + play(l, hold(41, 50, "P", 4, true, dunno, -1)) + " " + play(l, hold(51, 60, "D", 4, true, dunno, -1));
-        check(only("belt", r).equals("belt@11") && !l.holds("belt"), "读不到安全带：一趟只在头一回挂挡时提醒一次：" + only("belt", r));
+        check(only("belt", r).equals("belt@11") && !holds(l, "belt"), "读不到安全带：一趟只在头一回挂挡时提醒一次：" + only("belt", r));
         r = play(l, hold(61, 70, "P", 4, true, dunno, -1)) + " " + play(l, hold(71, 80, "P", 1, true, dunno, -1)) + " " + play(l, hold(81, 90, "P", 4, true, dunno, -1)) + " " + play(l, hold(91, 99, "D", 4, true, dunno, -1));
         check(only("belt", r).equals("belt@92"), "熄火再开，算新的一趟：" + only("belt", r));
         l = new SceneLogic();
@@ -1098,7 +1369,10 @@ public class PureCheck {
     /** 照 2026-12-27 坦克 400 实车日志的样子打一行 */
     static String raw(String time, String from, String text) { return "Dec 27 " + time + "             " + from + "                 " + (from.startsWith("HMI") ? "HMI " : "slog") + "      0  " + text; }
     static final String AVAS = "avasSvr.1749122", HMI = "HMI.1163337", DOOR_LOCK = "[signalAdapter][1662]BCM3_DoorLockSts value:", HMI_LOCK = "[PowerManager.cpp][102] lock cur=";
-    static String avas(int gear, double kmh) { return String.format("[writeData][358][AVAS-OTHER]receive mode:2, gear:%d, speed:%.3f, speedValid:1, engineRuning:1, power mode:2,", gear, kmh); }
+    static String avas(int gear, double kmh) { return avas(gear, kmh, 2); }
+    /** 2026-12-28 录到的完整一行，后面还有电源 */
+    static String avas(int gear, double kmh, int power) { return String.format("[writeData][358][AVAS-OTHER]receive mode:2, gear:%d, speed:%.3f, speedValid:1, engineRuning:1, power mode:%d, powermodValid:1", gear, kmh, power); }
+    static final String POWER = "[signalAdapter][1032]PEPS2_SysPowerMod value:";
     static String warn(int door, int seat, int door0, int seat0, int v) { return "[WarningPageCtr.cpp][364] doorWarn=" + door + " seatWarn=" + seat + " m_doorWarn=" + door0 + " m_seatWarn=" + seat0 + " value=" + v; }
 
     static void carLog() {
@@ -1216,7 +1490,7 @@ public class PureCheck {
         for (int i = 0; i < 4; i++) {
             boolean on = i % 2 == 0;
             long at = CUE[i] + 3000;
-            e.add(ev(at, raw("14:08:43.290", AVAS, "[writeData][358][AVAS-OTHER]receive mode:" + (on ? 4 : 2) + ", gear:" + (on ? 1 : 0) + ", speed:0.000, speedValid:1, engineRuning:1, power mode:2,")));
+            e.add(ev(at, raw("14:08:43.290", AVAS, "[writeData][358][AVAS-OTHER]receive mode:" + (on ? 4 : 2) + ", gear:" + (on ? 1 : 0) + ", speed:0.000, speedValid:1, engineRuning:1, power mode:2, powermodValid:1")));
             e.add(ev(at + 200, raw("14:08:43.400", "vt_avm.421944..0", on ? "[avm]start preview" : "[avm]stop preview")));
             e.add(ev(at + 210, raw("14:08:43.400", "vt_avm.421944..0", "[avm] view id " + (on ? 5 : 9))));
         }
@@ -1481,9 +1755,207 @@ public class PureCheck {
         l = new SceneLogic();
         a = snap(0, "P", 0, 4, true); b = snap(9, "R", 0, 4, true); c = snap(12, "-", 0, 4, true); d = snap(20, "R", 0, 4, true);
         r = play(l, a, b);
-        boolean ring = l.holds("reverse");
+        boolean ring = holds(l, "reverse");
         r += "|" + play(l, c);
-        check(only("reverse", r).startsWith("reverse@9") && ring && !l.holds("reverse") && play(l, d).contains("reverse@20"), "只认得倒挡的车：挂上就响，换成别的挡就停");
+        check(only("reverse", r).startsWith("reverse@9") && ring && !holds(l, "reverse") && play(l, d).contains("reverse@20"), "只认得倒挡的车：挂上就响，换成别的挡就停");
+    }
+
+    /** 照 CarState 的样子听一辆车：一行行喂进去，中间每秒看一次。时间都是秒 */
+    private static final class Ride {
+        final CarLog c = new CarLog();
+        final SceneLogic l = new SceneLogic();
+        final StringBuilder out = new StringBuilder();
+        long t;
+        Ride(boolean powerSure) { l.explicitLock = true; l.powerSure = powerSure; look(0); }
+        private SceneLogic.Snap now(long old) {
+            SceneLogic.Snap s = new SceneLogic.Snap();
+            s.now = t;
+            s.old = old;
+            s.gear = c.prnd ? CarLog.letter(c.gear, "1", "0") : "";
+            s.kmh = Math.max(0, c.kmh);
+            s.ignition = c.ignition();
+            s.locked = c.locked;
+            s.guard = c.guard;
+            s.guardAt = c.guardAt;
+            s.door = Boolean.TRUE.equals(c.door);
+            s.belted = c.belted == null ? Boolean.TRUE : c.belted;
+            s.turn = 0;
+            return s;
+        }
+        private void look(long old) {
+            for (String k : l.step(now(old))) out.append(out.length() > 0 ? " " : "").append(k).append('@').append(t / 1000);
+            if (c.kmh > 5) c.locked = null;
+        }
+        Ride to(double sec) {
+            while (t + 1000 <= sec * 1000) { t += 1000; look(0); }
+            t = Math.max(t, (long) (sec * 1000));
+            return this;
+        }
+        /** 刚打的一行 */
+        Ride at(double sec, String from, String text) {
+            to(sec);
+            Boolean was = c.locked;
+            c.line(raw("14:00:00.000", from, text), t);
+            l.guarded(c.heard.contains("guard"));
+            if (was == null && c.locked != null) l.before(!c.locked, -1);
+            look(0);
+            return this;
+        }
+        /** 刚接上时翻出来的一行，是 ago 秒前打的 */
+        Ride old(double ago, String from, String text) {
+            c.line(raw("14:00:00.000", from, text), t - (long) (ago * 1000));
+            l.guarded(c.heard.contains("guard"));
+            if (ago > 8) l.settle(now(0)); else look((long) (ago * 1000));
+            return this;
+        }
+        String got(String... keys) { StringBuilder b = new StringBuilder(); for (String k : keys) { String s = only(k, out.toString()); b.append(b.length() > 0 && s.length() > 0 ? " " : "").append(s); } return b.toString(); }
+    }
+
+    /** 2026-12-28 有人反馈：开起来自动落锁，车外也响锁车音。那时手里的车速、挡位还是半分钟前停着的样子 */
+    static void whoLocked() {
+        System.out.println("== 是人在锁车，还是车自己落的锁");
+        Ride r = new Ride(true).old(60, AVAS, DOOR_LOCK + 3).at(2, AVAS, POWER + 2).at(5, AVAS, avas(0, 0)).at(21, AVAS, DOOR_LOCK + 1).to(30);
+        check(r.got("lock").isEmpty() && r.got("auto:lock").equals("auto:lock@25"), "起步十几秒自动落锁，车速还是半分钟前的 0：不响，记一笔「车自己落的锁」：" + r.out);
+        r.at(35, AVAS, avas(7, 42)).at(65, AVAS, avas(7, 60)).at(95, AVAS, avas(0, 0)).at(100, AVAS, DOOR_LOCK + 3);
+        check(r.got("lock", "unlock").isEmpty(), "停好车自动开锁，也不响：" + r.out);
+        r.at(103, AVAS, POWER + 0).at(112, HMI, HMI_LOCK + "0,pre=1").at(112.14, AVAS, DOOR_LOCK + 1).to(130);
+        check(r.got("lock").equals("lock@112") && r.got("unlock").isEmpty(), "熄火、下车、锁车：马上响，只响一次：" + r.out);
+        r.at(140, AVAS, DOOR_LOCK + 3);
+        check(r.got("unlock").equals("unlock@140"), "回来解锁也响：" + r.out);
+
+        r = new Ride(true).at(1, AVAS, DOOR_LOCK + 3).at(2, AVAS, POWER + 2).at(40, AVAS, DOOR_LOCK + 1).at(41.6, AVAS, POWER + 0).to(50);
+        check(r.got("lock").equals("lock@41") && r.got("auto:lock").isEmpty(), "上了锁才自己断电的车：断电那一下就响：" + r.out);
+        r = new Ride(true).old(60, AVAS, DOOR_LOCK + 3).at(2, AVAS, POWER + 2).at(40, AVAS, DOOR_LOCK + 1).at(42, AVAS, DOOR_LOCK + 3).at(43, AVAS, POWER + 0).to(60);
+        check(r.got("lock", "unlock").isEmpty(), "坐在车里按上锁、又按开，再熄火：都不响：" + r.out);
+        r = new Ride(true).at(1, AVAS, POWER + 2).at(40, AVAS, DOOR_LOCK + 1).to(300).at(301, AVAS, POWER + 0).to(320);
+        check(r.got("lock").isEmpty(), "落锁很久以后才熄火，不会这时候突然响：" + r.out);
+
+        r = new Ride(true).at(21, AVAS, avas(0, 0)).at(33, AVAS, DOOR_LOCK + 1).to(40);
+        check(r.got("lock").isEmpty() && r.c.ignition() == 4, "软件是更新完重开的，没赶上通电那一行：从 30 秒一次的那行里也知道通着电：" + r.out);
+        r = new Ride(true).at(21, AVAS, avas(0, 0, 0)).at(33, AVAS, DOOR_LOCK + 1).to(40);
+        check(r.got("lock").equals("lock@33") && r.c.ignition() == 1, "那行里写着断了电，锁车照响：" + r.out);
+        r = new Ride(false);
+        r.c.power = 2;
+        r.to(30).at(33, AVAS, DOOR_LOCK + 1).to(40);
+        check(r.got("lock").equals("lock@33"), "从来不报断电的车，不拿电源判断，照旧响：" + r.out);
+    }
+
+    /** 防盗那一行，实车上是这样打的 */
+    static String theft(int v) { return "[callbackchimeData][597]CChimeClient:BCM3_345 CAN timeoutflag:0, AntitheftSts_flag:0, AntitheftSts:" + v + " !"; }
+    static final String WARN = "WARNING.1163310";
+
+    /** 光看车门锁会认错，要和防盗对得上。时间都照 2026-12-27 实车日志，那几次原厂的锁车音也响了 */
+    static void manySignals() {
+        System.out.println("== 几个信号对得上才算锁车、解锁");
+        Ride r = new Ride(true).old(60, WARN, theft(0)).old(60, AVAS, DOOR_LOCK + 3).old(60, AVAS, POWER + 2);
+        r.at(4.70, AVAS, POWER + 0).at(4.79, WARN, theft(0)).at(4.92, AVAS, DOOR_LOCK + 3).at(4.96, WARN, theft(0))
+                .at(8.94, WARN, theft(2)).at(8.99, WARN, theft(2)).at(9.00, HMI, HMI_LOCK + "0,pre=1").at(9.14, AVAS, DOOR_LOCK + 1).at(9.16, WARN, theft(2))
+                .at(10.87, WARN, theft(0)).at(10.89, AVAS, POWER + 2).at(11.98, WARN, theft(0)).at(12.10, WARN, theft(0)).at(12.12, AVAS, DOOR_LOCK + 3).to(30);
+        check(r.got("lock").equals("lock@9") && r.got("unlock").equals("unlock@12") && !r.out.toString().contains("auto"), "14:05 那次锁车、解锁：各响一次，车门锁一到就响：" + r.out);
+        r.at(140, AVAS, POWER + 0).at(143.07, WARN, theft(2)).at(143.14, HMI, HMI_LOCK + "0,pre=1").at(143.35, AVAS, DOOR_LOCK + 1).at(143.37, WARN, theft(2)).to(146).at(146.23, WARN, theft(0)).at(146.24, AVAS, POWER + 2).at(148.24, AVAS, DOOR_LOCK + 3).to(200);
+        check(r.got("lock").equals("lock@9 lock@143") && r.got("unlock").equals("unlock@12 unlock@148"), "14:06 那次也是：" + r.out);
+
+        /* 开起来自动落锁、停下自动开锁：防盗一直是 0 */
+        r = new Ride(true).old(60, WARN, theft(2)).old(50, WARN, theft(0)).old(50, AVAS, DOOR_LOCK + 3).at(2, AVAS, POWER + 2);
+        r.at(21, AVAS, DOOR_LOCK + 1).at(21.03, WARN, theft(0)).to(30).at(35, AVAS, avas(7, 42)).at(65, AVAS, avas(7, 3)).at(70, AVAS, DOOR_LOCK + 1).at(80, AVAS, DOOR_LOCK + 3).at(80.02, WARN, theft(0)).to(90);
+        check(r.got("lock", "unlock").isEmpty() && r.out.toString().contains("auto:lock@23") && r.l.why().contains("没有响"), "行车自动落锁、停好自动开锁：都不响，记下为什么：" + r.out + "（" + r.l.why() + "）");
+        r.at(100, AVAS, POWER + 0).at(103.1, WARN, theft(2)).at(103.3, AVAS, DOOR_LOCK + 1).to(120);
+        check(r.got("lock").equals("lock@103"), "接着下车锁车：响：" + r.out);
+
+        /* 已经知道车在走的时候才落的锁：车一走就不记锁的样子了，原因也不能写成「解锁」 */
+        r = new Ride(true).old(60, WARN, theft(2)).old(50, WARN, theft(0)).old(50, AVAS, DOOR_LOCK + 3).at(2, AVAS, POWER + 2).at(10, AVAS, avas(7, 22)).at(12, AVAS, DOOR_LOCK + 1).at(12.03, WARN, theft(0)).to(20);
+        check(r.got("lock", "unlock").isEmpty() && r.got("auto:lock").equals("auto:lock@14") && r.got("auto:unlock").isEmpty() && r.l.why().startsWith("落了锁"), "车已经在走，这时落的锁：不响，记的是落锁：" + r.out + "（" + r.l.why() + "）");
+        r.at(40, AVAS, avas(0, 0)).at(41, AVAS, DOOR_LOCK + 3).at(41.03, WARN, theft(0)).to(50).at(100, AVAS, POWER + 0).at(103.1, WARN, theft(2)).at(103.3, AVAS, DOOR_LOCK + 1).to(120);
+        check(r.got("lock").equals("lock@103") && r.got("unlock").isEmpty(), "停下自动开锁不响，下车锁车响一次：" + r.out);
+
+        /* 锁着充电：车门锁那一位来回跳，防盗一直设着 */
+        r.at(200, AVAS, DOOR_LOCK + 2).at(200.05, WARN, theft(2)).at(203, AVAS, DOOR_LOCK + 1).at(203.05, WARN, theft(2)).at(260, AVAS, DOOR_LOCK + 3).at(260.02, WARN, theft(2)).at(290, AVAS, DOOR_LOCK + 1).at(290.02, WARN, theft(2)).to(400);
+        check(r.got("lock").equals("lock@103") && r.got("unlock").isEmpty(), "插着充电枪，尾部的锁让车门锁那一位来回跳：一声不响：" + r.out + "（" + r.l.why() + "）");
+        r.at(400, WARN, theft(0)).at(401.25, AVAS, DOOR_LOCK + 3).at(401.27, WARN, theft(0)).to(410);
+        check(r.got("unlock").equals("unlock@401"), "充完电真的解锁：响一次：" + r.out);
+        /* 没断电就充电，车门锁自己跳：防盗一直是 0 */
+        r = new Ride(true).old(60, WARN, theft(2)).old(50, WARN, theft(0)).old(50, AVAS, DOOR_LOCK + 3).at(1, AVAS, POWER + 0);
+        for (int i = 0; i < 6; i++) r.at(10 + i * 20, AVAS, DOOR_LOCK + 1).at(10.03 + i * 20, WARN, theft(0)).at(20 + i * 20, AVAS, DOOR_LOCK + 3).at(20.03 + i * 20, WARN, theft(0));
+        r.to(200);
+        check(r.got("lock", "unlock").isEmpty(), "没锁车就插枪、拔枪，锁自己开关了 6 回：一声不响：" + r.out);
+
+        /* 开后备厢：防盗解除，车门还锁着；关上又设上 */
+        r = new Ride(true).old(60, WARN, theft(2)).old(60, AVAS, DOOR_LOCK + 1).at(1, AVAS, POWER + 0);
+        r.at(10, WARN, theft(0)).at(12, HMI, warn(1, 0, 0, 0, 3)).at(40, HMI, warn(0, 0, 1, 0, 3)).at(45, WARN, theft(2)).to(60);
+        check(r.got("lock", "unlock").isEmpty(), "车门锁着，只开了一下后备厢：不响：" + r.out);
+        /* 按了解锁没开门，半分钟后车自己又锁上：原厂也会响 */
+        r.at(100, WARN, theft(0)).at(101.2, AVAS, DOOR_LOCK + 3).at(131, WARN, theft(2)).at(131.2, AVAS, DOOR_LOCK + 1).to(140);
+        check(r.got("unlock").equals("unlock@101") && r.got("lock").equals("lock@131"), "解锁没开门，车自己又锁上、设上防盗：和原厂一样各响一次：" + r.out);
+
+        /* 听不到防盗：那个程序比我们晚起来，日志工具要过几分钟换一条连接才听得到 */
+        r = new Ride(true);
+        r.l.guarded(true);
+        r.old(50, AVAS, DOOR_LOCK + 3).old(50, AVAS, POWER + 2).at(100, AVAS, POWER + 0);
+        r.l.guarded(true);
+        r.c.heard.add("guard");
+        r.at(110, AVAS, DOOR_LOCK + 1).to(120).at(200, AVAS, DOOR_LOCK + 3).to(210);
+        check(r.got("lock").equals("lock@112") && r.got("unlock").equals("unlock@202"), "平时报得出防盗、这会儿听不到：等一秒半，照老办法看电源，不会变成哑巴：" + r.out);
+        r.at(300, AVAS, POWER + 2).at(330, AVAS, DOOR_LOCK + 1).to(340);
+        check(r.got("lock").equals("lock@112"), "这时行车落锁也不响：" + r.out);
+
+        /* 刚装好，头一回听到防盗就是在锁车 */
+        r = new Ride(true).at(1, AVAS, DOOR_LOCK + 3).at(2, AVAS, POWER + 0).at(10, WARN, theft(2)).at(10.2, AVAS, DOOR_LOCK + 1).to(20);
+        check(r.got("lock").equals("lock@10"), "刚装好，头一次锁车就响：" + r.out);
+        r = new Ride(true).old(600, AVAS, DOOR_LOCK + 1).at(5, WARN, theft(2)).to(20);
+        check(r.out.length() == 0, "锁着车时重开软件，只听到防盗设着：不响：" + r.out);
+        /* 车机睡着时解的锁，醒来接上，从旧日志里补 */
+        r = new Ride(true).old(600, WARN, theft(2)).old(600, AVAS, DOOR_LOCK + 1).to(5).old(4.0, WARN, theft(0)).old(3.9, AVAS, POWER + 2).old(2.7, AVAS, DOOR_LOCK + 3).to(20);
+        check(r.got("unlock").equals("unlock@5"), "车机睡着时解的锁，醒来补响：" + r.out);
+        r = new Ride(true).old(600, WARN, theft(2)).old(600, AVAS, DOOR_LOCK + 1).old(300, WARN, theft(0)).old(299, AVAS, DOOR_LOCK + 3).to(20);
+        check(r.out.length() == 0, "几分钟以前的锁车、解锁，只当成现在的样子：" + r.out);
+        /* 信号断了的那种行不能信 */
+        CarLog c = new CarLog();
+        check(c.line(raw("14:00:00.000", WARN, theft(2)), 5) && c.guard && !c.line(raw("14:00:01.000", WARN, theft(0).replace("timeoutflag:0", "timeoutflag:1")), 6) && c.guard
+                && !c.line(raw("14:00:01.000", WARN, theft(0).replace("Sts_flag:0", "Sts_flag:1")), 6) && c.guard && !c.line(raw("14:00:01.000", WARN, theft(1)), 6) && c.guard && c.guardAt == 5 && c.line(raw("14:00:02.000", WARN, theft(0)), 7) && !c.guard,
+                "标着信号断了的、没见过的数字，都不当数");
+        check(c.line(raw("14:00:03.000", AVAS, POWER + 0), 8) && c.line(raw("14:00:04.000", AVAS, avas(0, 0, 2)), 9) && c.ignition() == 1, "电源自己报过，就不听 30 秒一次的那一行，不会一会儿通电一会儿断电");
+    }
+
+    /** 锁久了整台车都断电。两次开机都照 2026-12-28 实车日志的时间放 */
+    static void lateUnlock() {
+        System.out.println("== 开机以后补响解锁音");
+        Ride r = new Ride(true);
+        r.l.boot(0);
+        r.to(2.9).old(20, HMI, HMI_LOCK + "0,pre=1").old(9, AVAS, POWER + 2).at(3.9, AVAS, avas(0, 0)).at(4.24, HMI, warn(1, 1, 0, 0, 3)).to(20);
+        check(r.got("unlock").equals("unlock@4") && r.l.filled && r.got("lock").isEmpty(), "13:12 那次：接上 1 秒后开的门，这时补响：" + r.out);
+        r.at(30, HMI, warn(0, 1, 1, 1, 3)).at(200, HMI, warn(1, 1, 0, 1, 3));
+        check(r.got("unlock").equals("unlock@4"), "补过一次就不再补：" + r.out);
+
+        r = new Ride(true);
+        r.l.boot(0);
+        r.to(3.2).old(25, HMI, warn(1, 1, 0, 0, 3)).old(15, HMI, warn(0, 1, 1, 1, 3)).at(60, HMI, warn(1, 1, 0, 1, 3)).to(70);
+        check(r.got("unlock").isEmpty(), "14:48 那次：接上时人已经坐进去了，之后再开门也不响：" + r.out);
+        r = new Ride(true);
+        r.l.boot(0);
+        r.to(3.2).old(15, HMI, warn(0, 1, 1, 1, 3)).at(60, HMI, warn(1, 1, 0, 1, 3)).to(70);
+        check(r.got("unlock").isEmpty(), "开门那一行没赶上，只看到门关着、安全带没系：也算人在车里：" + r.out);
+        r = new Ride(true);
+        r.l.boot(0);
+        r.to(3.2).old(3, HMI, warn(1, 1, 0, 0, 3)).to(10);
+        check(r.got("unlock").equals("unlock@3"), "接上前 3 秒刚开的门，马上补：" + r.out);
+        r = new Ride(true);
+        r.l.boot(0);
+        r.to(3.2).old(7, HMI, warn(1, 1, 0, 0, 3)).to(10).at(12, HMI, warn(0, 1, 1, 1, 3)).at(20, HMI, warn(1, 1, 0, 1, 3));
+        check(r.got("unlock").isEmpty(), "门开了 7 秒才接上，太迟了，不响：" + r.out);
+
+        r = new Ride(true);
+        r.l.boot(0);
+        r.to(5).at(5, AVAS, POWER + 2).to(3000);
+        check(r.out.indexOf("lock@") < 0, "半夜自己醒来（充电、远程启动、升级），没有人开门：一声不响：" + r.out);
+        r.at(3001, HMI, warn(1, 1, 0, 0, 3));
+        check(r.got("unlock").isEmpty(), "开机很久以后才开门，不算：" + r.out);
+        r = new Ride(true);
+        r.l.boot(0);
+        r.at(4, AVAS, DOOR_LOCK + 1).at(9, AVAS, DOOR_LOCK + 3).at(12, HMI, warn(1, 1, 0, 0, 3)).to(20);
+        check(r.got("unlock").equals("unlock@9") && !r.l.filled, "赶上了解锁那一行，照常响，开门时不再补一遍：" + r.out);
+        r = new Ride(true);
+        r.at(4, AVAS, POWER + 2).at(30, HMI, warn(1, 1, 0, 0, 3)).to(40);
+        check(r.got("unlock").isEmpty(), "不是刚开机（软件更新完重开），开门不响解锁音：" + r.out);
     }
 
     // ---------------------------------------------------------------- 运行记录、版本号
@@ -1527,6 +1999,21 @@ public class PureCheck {
             ok &= i == 0 || Update.newer(up[i], up[i - 1]) && !Update.newer(up[i - 1], up[i]);
         }
         check(ok && said.equals("1.8.0 1.8.0 pre1 1.8.0 pre9 1.8.0 pre10 1.8.0 pre123 1.8.1 1.8.10 1.8.10 pre2 1.9.0 1.10.0 1.100.0 2.0.0 "), "从旧到新，哪一段都没有上限，pre 号给人看时写明：" + said.trim());
+
+        /* 安装包改过名字，发布时新旧两种名字各带一份 */
+        String C = "car-megaphone-car-1.9.0.apk", P = "car-megaphone-phone-1.9.0.apk", c = "CarTalk-car-1.9.0.apk", p = "CarTalk-phone-1.9.0.apk";
+        String got = assets(c, p, "update.json") + assets(c, p, C, P) + assets(C, P, c, p) + assets(P, "car-megaphone-car-1.9.0-testkey.apk", "my-car-megaphone-car-1.9.0.apk", "car-megaphone-1.9.0.apk");
+        check(got.equals(c + " " + p + "；" + C + " " + P + "；" + C + " " + P + "； " + P + "；"), "安装包新旧两种名字都认，都有时下新名字的 " + got);
+    }
+
+    /** 发布页上有这几个文件时，软件会下哪两个 */
+    private static String assets(String... names) throws Exception {
+        org.json.JSONArray a = new org.json.JSONArray();
+        for (String n : names) a.put(new org.json.JSONObject().put("name", n).put("size", 1).put("url", "u"));
+        java.lang.reflect.Method m = Update.class.getDeclaredMethod("fromApi", org.json.JSONObject.class);
+        m.setAccessible(true);
+        org.json.JSONObject o = (org.json.JSONObject) m.invoke(null, new org.json.JSONObject().put("tag_name", "v1.9.0").put("assets", a)), none = new org.json.JSONObject();
+        return (o.has("car") ? o.getJSONObject("car") : none).optString("name") + " " + (o.has("phone") ? o.getJSONObject("phone") : none).optString("name") + "；";
     }
 
     // ---------------------------------------------------------------- 叠歌时的人声

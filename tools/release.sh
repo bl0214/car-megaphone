@@ -25,13 +25,13 @@ git fetch -q origin main
 [ "$(ask "actions/runs?head_sha=$H" "[r['conclusion'] for r in d['workflow_runs'] if r['path'].startswith('.github/workflows/build.yml')][:1]")" = "['success']" ] || die "这次提交的 Actions 还没有全绿"
 
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-bash tools/build-phone.sh "$(cygpath -m "$T")/CarTalk-phone-$V.apk"          # 先打手机端，它会被带进车机端里
-bash tools/build-car.sh "$(cygpath -m "$T")/CarTalk-car-$V.apk"
+bash tools/build-phone.sh "$(cygpath -m "$T")/car-megaphone-phone-$V.apk"          # 先打手机端，它会被带进车机端里
+bash tools/build-car.sh "$(cygpath -m "$T")/car-megaphone-car-$V.apk"
 
 # 不动工作区和 main：借一个临时的暂存区，做出「main 加两个安装包」这样一个提交
 C=$(export GIT_INDEX_FILE="$T/index"
   git read-tree "$H"
-  for f in "CarTalk-car-$V.apk" "CarTalk-phone-$V.apk"; do git update-index --add --cacheinfo "100644,$(git hash-object -w --no-filters "$T/$f"),release/$f"; done
+  for f in "car-megaphone-car-$V.apk" "car-megaphone-phone-$V.apk"; do git update-index --add --cacheinfo "100644,$(git hash-object -w --no-filters "$T/$f"),release/$f"; done
   git commit-tree "$(git write-tree)" -p "$H" -m "${MSG:-$V 的安装包，发布完就删}")
 git push -q origin "$C:refs/heads/$B"
 (cd "$T" && sha256sum *.apk)

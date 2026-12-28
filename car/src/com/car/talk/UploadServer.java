@@ -3,8 +3,10 @@ package com.car.talk;
 import android.content.Context;
 import android.os.Environment;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 import com.car.talk.link.Own;
+import com.car.talk.link.Update;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -24,9 +26,7 @@ import java.net.Socket;
 import java.net.URLDecoder;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -34,6 +34,7 @@ import java.util.concurrent.Executors;
  * 手机传音频：手机连上车机热点（或同一个 Wi-Fi），扫码打开网页就能传。
  *
  *   GET  /                 网页（assets/ui/upload.html）
+ *   GET  /get              同一个网页，打开就下载手机端
  *   GET  /api/list         已有的音效和传来的歌
  *   POST /up?name=         传一段音效，进音效库
  *   POST /up_song?name=    传一首歌，按原文件保存
@@ -84,7 +85,7 @@ public class UploadServer {
             }, "cartalk-upload");
             t.setDaemon(true);
             t.start();
-            Log.w(TAG, "手机传音频已打开 " + url());
+            Log.w(TAG, "手机传音频已打开 " + ips(ctx));
         } catch (Exception e) {
             running = false;
             Log.w(TAG, "手机传音频打不开: " + e);
@@ -149,7 +150,7 @@ public class UploadServer {
         if (origin.length() > 0 && !origin.equals("http://" + host)) { fail(out, 403, "拒绝访问"); return; }
 
         if (!post) {
-            if (path.equals("/")) send(out, 200, "text/html; charset=utf-8", asset("ui/upload.html"));
+            if (path.equals("/") || path.equals("/get")) send(out, 200, "text/html; charset=utf-8", asset("ui/upload.html"));
             else if (path.equals("/api/list")) json(out, list());
             else if (path.equals("/app.apk")) app(out);
             else if (path.equals("/dl")) download(out, param(query, "id"));
@@ -208,7 +209,7 @@ public class UploadServer {
             if (!f.isFile() || !MusicLib.playable(f.getName())) continue;
             b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0));
         }
-        return TalkHost.ok().put("sounds", a).put("songs", b).put("music", TalkHost.get(ctx).musicOn()).put("app", Own.size(APP));
+        return TalkHost.ok().put("sounds", a).put("songs", b).put("music", TalkHost.get(ctx).musicOn()).put("app", Own.size(APP)).put("ver", AppVersion.TEXT);
     }
 
     /** 手机端安装包跟着车机端一起打包，手机扫码就能装，不用上网 */
@@ -217,7 +218,7 @@ public class UploadServer {
     private void app(OutputStream out) throws Exception {
         if (Own.size(APP) == 0) { fail(out, 404, "这个版本里没有带手机端"); return; }
         byte[] b = asset(APP);
-        head(out, 200, "application/vnd.android.package-archive", b.length, "Content-Disposition: attachment; filename=CarTalkPhone.apk\r\n");
+        head(out, 200, "application/vnd.android.package-archive", b.length, "Content-Disposition: attachment; filename=" + Update.apk("phone", AppVersion.NAME) + "\r\n");
         out.write(b);
         out.flush();
     }
@@ -303,44 +304,24 @@ public class UploadServer {
     // 地址与二维码
     // ================================================================
 
-    /** 返回所有可达的局域网私有 IPv4 地址（优先 wlan/ap/swlan 热点接口） */
-    public static List<String> allLanIps() {
-        List<String> preferred = new ArrayList<String>();
-        List<String> others = new ArrayList<String>();
+    /** 开着的网卡和它们的局域网地址 */
+    static List<Lan.Nic> nics() {
+        List<Lan.Nic> r = new ArrayList<Lan.Nic>();
         try {
-            List<NetworkInterface> nis = Collections.list(NetworkInterface.getNetworkInterfaces());
-            for (NetworkInterface ni : nis) {
+            for (NetworkInterface ni : Collections.list(NetworkInterface.getNetworkInterfaces())) {
                 if (!ni.isUp() || ni.isLoopback()) continue;
-                String nm = ni.getName() == null ? "" : ni.getName().toLowerCase();
-                for (InetAddress a : Collections.list(ni.getInetAddresses())) {
-                    if (!(a instanceof Inet4Address) || a.isLoopbackAddress()) continue;
-                    String ip = a.getHostAddress();
-                    if (ip.startsWith("192.168.") || ip.startsWith("10.") || ip.startsWith("172.")) {
-                        if (nm.startsWith("wlan") || nm.startsWith("ap") || nm.startsWith("swlan")) {
-                            preferred.add(ip);
-                        } else {
-                            others.add(ip);
-                        }
-                    }
-                }
+                for (InetAddress a : Collections.list(ni.getInetAddresses())) if (a instanceof Inet4Address && a.isSiteLocalAddress()) r.add(new Lan.Nic(ni.getName(), a.getHostAddress()));
             }
         } catch (Exception e) {
             Log.w(TAG, "取局域网地址失败: " + e);
         }
-        Set<String> all = new LinkedHashSet<String>();
-        all.addAll(preferred);
-        all.addAll(others);
-        return new ArrayList<String>(all);
+        return r;
     }
 
-    public static String bestIp() {
-        List<String> ips = allLanIps();
-        return ips.isEmpty() ? "" : ips.get(0);
-    }
-
-    public static String url() {
-        String ip = bestIp();
-        return ip.length() == 0 ? "" : "http://" + ip + ":" + PORT;
+    /** 手机可能连得上的地址，最像的在前 */
+    static List<String> ips(Context c) {
+        PhoneLink p = PhoneLink.get(c);
+        return Lan.order(nics(), p.via(), p.lastVia());
     }
 
     public static byte[] qrPng(String text, int scale) {

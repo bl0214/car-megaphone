@@ -68,9 +68,28 @@ public final class HardKeyBinderMonitor {
     private static Context app;
     private static IBinder svc;
     private static Runnable fallback;
-    private static boolean longPressStarted;
+    /** 事件在好几条线程里来，看不到对方刚写的就会开两次，第二次等于「再按一次结束」 */
+    private static volatile boolean longPressStarted;
+    /** 键现在怎样：0 不知道 / 1 按着 / 2 松开了；上一次松开是什么时候 */
+    private static volatile int key;
+    private static volatile long upAt = -10000;
 
     private HardKeyBinderMonitor() { }
+
+    /** 确实知道键已经松开了 */
+    static boolean released() { return ready && key == 2; }
+
+    /**
+     * 两条通道各在各的线程里报，会有先后颠倒：松开已经到了，前面的「还按着」才来。
+     * 拿它来开麦，就再也等不到松开了。@return 这一下「还按着」算不算数
+     */
+    private static boolean held() {
+        if (key == 2 && Fuse.now() - upAt < 400) return false;
+        key = 1;
+        BallTalk.beat();
+        return true;
+    }
+    private static void up() { key = 2; upAt = Fuse.now(); }
 
     /** Binder 通道是否已注册成功（页面状态显示用） */
     static boolean isReady() { return ready; }
@@ -130,6 +149,7 @@ public final class HardKeyBinderMonitor {
                     ready = false;
                     swallowReady = false;
                     longPressStarted = false;
+                    key = 0;
                     binding = false;
                     if (fallback != null) { MAIN.removeCallbacks(fallback); fallback = null; }
                     if (svc != null && app != null) {
@@ -179,6 +199,7 @@ public final class HardKeyBinderMonitor {
             synchronized (LOCK) {
                 ready = false;
                 swallowReady = false;
+                key = 0;
                 svc = null;
                 Log.w(TAG, "服务断开 → 回退 ADB");
                 fallbackToAdb(gen);
@@ -275,8 +296,14 @@ public final class HardKeyBinderMonitor {
                 if (ev[1] == VR_KEY && myGen == gen) {
                     if (ev[0] == 0) {
                         longPressStarted = false;
+                        key = 1;
                         reclaimDefault(myGen);
+                    } else if (ev[0] == 1) {
+                        up();
+                    } else if (ev[0] == 2) {
+                        held();
                     } else if (ev[0] == 3) {
+                        up();
                         Log.w(TAG, "Binder 收到语音键松开 → 结束喊话");
                         MAIN.post(new Runnable() {
                             @Override public void run() { VrKeyReceiver.onKeyUp(); }
@@ -311,10 +338,11 @@ public final class HardKeyBinderMonitor {
                 int action = ev[0];
                 if (action == 0 || action == 1) {
                     longPressStarted = false;
+                    if (action == 0) key = 1; else up();
                     /* 短按放行，原车语音助手照常工作 */
                 } else if (action == 2) {
                     eat = true;              // 长按重复：吞掉，挡住 Carlink / 原车 VR
-                    if (!longPressStarted) {
+                    if (held() && !longPressStarted) {
                         longPressStarted = true;
                         Log.w(TAG, "Binder 长按成立 → 起喊并吞键 repeat=" + ev[2]);
                         MAIN.post(new Runnable() {
@@ -323,6 +351,7 @@ public final class HardKeyBinderMonitor {
                     }
                 } else if (action == 3) {
                     longPressStarted = false;
+                    up();
                     eat = true;              // 长按松开：吞掉并完成收尾
                     MAIN.post(new Runnable() {
                         @Override public void run() { VrKeyReceiver.onKeyUp(); }

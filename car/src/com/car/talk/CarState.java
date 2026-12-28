@@ -60,6 +60,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private final SceneLogic logic;
     private final Listener to;
     private final Book book;
+    private final BootLog boot;
     private final CarLog car = new CarLog();
     /** 这台车的日志里报过哪几种，记着，下次一开机就知道 */
     private final Set<String> known;
@@ -72,8 +73,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private SignalWatch watch;
     private LogTail tail;
     private boolean soon;
+    /** 正在听的这一行是多久以前打的 */
+    private long old;
     private long darkAt;
-    private String seen = "";
+    private volatile String seen = "";
 
     CarState(Context c, SharedPreferences sp, SceneLogic logic, Book book, Listener to) {
         app = c;
@@ -81,6 +84,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         this.book = book;
         this.logic = logic;
         this.to = to;
+        boot = new BootLog(c);
         known = new TreeSet<String>(Arrays.asList(sp.getString("log_heard", "").split(",")));
         known.remove("");
         car.prnd = sp.getBoolean("log_prnd", false);
@@ -92,6 +96,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     }
 
     void start() {
+        if (justBooted()) {
+            logic.boot(System.currentTimeMillis());
+            boot.booted();
+        }
         VehicleMonitor.setSignalListener(this);
         VehicleMonitor.getShared(app).start();
         look();                 // 先记下现在的样子；不然什么都读不到时，第一次熄屏会被当成「初始状态」漏掉
@@ -100,8 +108,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         for (Sig x : sigs.values()) if (book.get(x.topic, x.key) == null) jot(x.topic, "learn");
         clock.scheduleWithFixedDelay(new Runnable() {
             @Override public void run() {
-                try { look(); }
-                catch (RuntimeException e) { Log.w(TAG, "这一次没看成: " + e); }        // 抛出去的话，以后就再也不看了
+                try {
+                    look();
+                    boot.beat(Boolean.TRUE.equals(locked()) && ignition() < 4, System.currentTimeMillis());
+                } catch (RuntimeException e) { Log.w(TAG, "这一次没看成: " + e); }        // 抛出去的话，以后就再也不看了
             }
         }, 1, 1, TimeUnit.SECONDS);
     }
@@ -256,6 +266,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         }
         sigs = m;
         logic.explicitLock = m.containsKey(SignalMatch.LOCK) || known.contains("lock");
+        logic.powerSure = m.containsKey("power") || known.contains("power") || sp.getBoolean("saw_off", false);
+        logic.guarded(known.contains("guard"));
     }
 
     private synchronized void bind() {
@@ -266,7 +278,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         load();
         recall();
         List<String> logs = new ArrayList<String>(), rest = new ArrayList<String>();
-        StringBuilder past = new StringBuilder(CarLog.PAST);
+        StringBuilder past = new StringBuilder(CarLog.PAST[1]);
         for (Sig x : sigs.values()) for (String k : x.part) {
             (k.startsWith("log:") ? logs : rest).add(k);
             /* 刚接上时也找找它以前打的那几行，知道现在是什么样。车外一条命令不能太长 */
@@ -277,7 +289,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             watch = new SignalWatch(app, rest.toArray(new String[0]), this);
             watch.start();
         }
-        tail = new LogTail(sources(logs), past.toString(), 40, !logs.isEmpty() || !known.isEmpty(), this);
+        tail = new LogTail(sources(logs), new String[]{CarLog.PAST[0], past.toString()}, 40, !logs.isEmpty() || !known.isEmpty(), this);
         tail.start();
     }
 
@@ -347,7 +359,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
                 sp.edit().putBoolean("log_prnd", true).apply();
             }
             if (age < 0 || age > JUST_NOW_MS) { logic.settle(snap()); return; }
+            old = age;
             hits = step(was, power);
+            old = 0;
         }
         to.fired(hits);
     }
@@ -357,6 +371,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         for (String k : known) b.append(b.length() > 0 ? "," : "").append(k);
         sp.edit().putString("log_heard", b.toString()).apply();
         logic.explicitLock |= known.contains("lock");
+        logic.powerSure |= known.contains("power");
+        logic.guarded(known.contains("guard"));
         recall();
         Log.i(TAG, "车外日志里报得出的：" + b);
     }
@@ -380,6 +396,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private List<String> step() {
         SceneLogic.Snap s = snap();
         record(s);
+        if (!logic.powerSure && s.ignition > 0 && s.ignition < 4) {      // 有的车机一直报通着电；报过断电的才信得过
+            logic.powerSure = true;
+            sp.edit().putBoolean("saw_off", true).apply();
+        }
         List<String> hits = logic.step(s);
         /* 车开走过，上一次锁车就翻篇了。锁车时车外日志可能断过，不清掉的话下次锁车会被当成重复的 */
         if (s.kmh > 5) {
@@ -429,17 +449,27 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
 
     /** 车机刚开机 */
     private static boolean fresh() { return SystemClock.elapsedRealtime() < 180000; }
+    /** 这次开机以后头一回跑起来。更新完重开的不算，那时人在车里 */
+    private boolean justBooted() {
+        int n = Settings.Global.getInt(app.getContentResolver(), Settings.Global.BOOT_COUNT, 0);
+        if (!fresh() || n > 0 && n == sp.getInt("boot_seen", 0)) return false;
+        sp.edit().putInt("boot_seen", n).apply();
+        return true;
+    }
 
     // ---------------------------------------------------------------- 现在的样子
 
     private SceneLogic.Snap snap() {
         SceneLogic.Snap s = new SceneLogic.Snap();
         s.now = System.currentTimeMillis();
+        s.old = old;
         s.gear = gear();
         float v = VehicleMonitor.speedKmh();
         s.kmh = Math.max(0, v >= 0 ? v : car.kmh);
         s.ignition = ignition();
         s.locked = locked();
+        s.guard = car.guard;
+        s.guardAt = car.guardAt;
         s.door = door(s.now);
         s.turn = turn(s.now);
         s.hazard = hazard(s.now);
@@ -521,12 +551,14 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 车辆状态一变就记一行，事后才查得出「那一下为什么没响」。车速只记停着、慢、快 */
     private void record(SceneLogic.Snap s) {
         String now = "挡位 " + (s.gear.length() == 0 ? "?" : s.gear) + (car.gear.length() > 0 ? "(" + car.gear + ")" : "") + (s.kmh < 1 ? "" : s.kmh <= SceneLogic.TURN_KMH ? " 慢" : " 快") + "，电源 " + s.ignition + "，屏幕 " + (s.screen ? "亮" : "黑")
-                + "，锁 " + tell(s.locked) + "，门 " + tell(s.door) + "，转向 " + s.turn + "，双闪 " + tell(s.hazard) + "，充电枪 " + tell(s.charge) + "，安全带 " + tell(s.belted) + "，电量 " + s.battery;
+                + "，锁 " + tell(s.locked) + "，防盗 " + tell(s.guard) + "，门 " + tell(s.door) + "，转向 " + s.turn + "，双闪 " + tell(s.hazard) + "，充电枪 " + tell(s.charge) + "，安全带 " + tell(s.belted) + "，电量 " + s.battery;
         if (now.equals(seen)) return;
         seen = now;
         Log.i(TAG, now);
     }
     private static String tell(Boolean b) { return b == null ? "?" : b ? "1" : "0"; }
+    /** 最近记下的样子 */
+    String seen() { return seen; }
 
     // ---------------------------------------------------------------- 给人看
 
@@ -538,6 +570,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         String g = gear();
         JSONArray a = new JSONArray();
         a.put(row("车门锁", l == null ? "" : l ? "锁着" : "开着", known.contains("lock")));
+        a.put(row("防盗", car.guard == null ? "" : car.guard ? "设着" : "没设", known.contains("guard")));
         a.put(row("电源", ig < 0 ? "" : ig >= 4 ? "通电" : ig == 3 ? "ACC" : "断电", known.contains("power")));
         a.put(row("挡位", g.equals("-") ? "不是 P 也不是 R" : g.length() > 0 ? g + " 挡" : car.gear.length() > 0 ? "数字 " + car.gear + "，还不知道是哪个挡" : "", known.contains("gear")));
         a.put(row("车速", kmh() < 0 ? "" : kmh() + " km/h", known.contains("speed")));
@@ -574,7 +607,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if (SignalMatch.LOCK.equals(topic)) {
             Boolean l = locked();
             if (by.length() > 0) return new String[]{"ok", learned};
-            if (l != null || known.contains("lock")) return new String[]{"ok", "能读到车门锁" + (l == null ? "" : l ? "，现在锁着" : "，现在开着")};
+            if (l != null || known.contains("lock")) return new String[]{"ok", (known.contains("guard") ? "车门锁和防盗对得上才响" : "能读到车门锁") + (l == null ? "" : l ? "，现在锁着" : "，现在开着")};
             return new String[]{"guess", "还没读到过车门锁，暂时按“停车断电后中控熄屏”判断"};
         }
         if (Topic.gear(topic)) {

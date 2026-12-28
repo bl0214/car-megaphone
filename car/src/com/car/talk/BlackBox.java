@@ -21,12 +21,12 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 黑匣子：识别信号、试车的时候，把车外系统的日志（去掉刷屏的）一行行原样存成文件，
+ * 黑匣子：识别信号、试车、刚开机、车门锁动了的时候，把车外系统的日志（去掉刷屏的）一行行原样存成文件，
  * 中间插上提示过什么、认出了什么。认不出信号时全靠它分析，所以不改写、不归类。
  */
 final class BlackBox {
-    /** 识别信号、试车 */
-    static final String LEARN = "signal_log_", TRIAL = "car_log_";
+    /** 识别信号、试车、刚开机、车门锁动了一下 */
+    static final String LEARN = "signal_log_", TRIAL = "car_log_", BOOT = "boot_log_", LOCK = "lock_log_";
     private static final long MAX = 3 << 20;
     private static final int KEEP = 5;
 

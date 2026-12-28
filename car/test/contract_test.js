@@ -105,6 +105,8 @@ const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fi
 check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
 console.log('== 页面');
+const twin = require('../../tools/dups.js')({back, learn, mind, ui});
+check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
 const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*:").test(DoBody));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
@@ -138,7 +140,12 @@ const old = Object.keys(mine).filter(k => k !== 'Own' && /getAssets\(|(?<![\w.])
 check(!old.length, '没有从系统给的旧资源里取东西', old.join(' '));
 /* 给人看的写「1.8.0 pre1」，比大小的、连上时报给手机的要留着 1.8.0.1 */
 const HI = /put\("t", "hi"\)[^;]*put\("version", AppVersion\.NAME\)/;
-const bare = Object.keys(mine).filter(k => !['AppVersion', 'Update'].includes(k) && /AppVersion\.NAME/.test(mine[k].replace(/json\(AppVersion\.NAME\)/g, '').replace(HI, '')));
+/* 二维码里手机端的下载地址：标签和文件名要和 publish.sh 上传的一样 */
+const APK = 'Update.apk("phone", AppVersion.NAME)', WEB = 'https://github.com/shimmerjordan/car-megaphone/releases/download/v" + AppVersion.NAME + "/" + ' + APK, pub = read('../tools/publish.sh');
+check(java.TalkHost.includes(WEB) && link.Update.includes('return "car-megaphone-" + who + "-" + ver + ".apk";') && /CAR=car-megaphone-car-\$V\.apk PHONE=car-megaphone-phone-\$V\.apk/.test(pub) && /"v\$V" "\$DIR\/\$CAR" "\$DIR\/\$PHONE"/.test(pub), '扫码从 GitHub 下载的，就是发布时上传的那个文件');
+/* 装着 1.8.0 pre1 和更早版本的，只认 CarTalk- 开头的名字：不带上这一份，他们再也收不到新版 */
+check(/OLD_CAR=CarTalk-car-\$V\.apk OLD_PHONE=CarTalk-phone-\$V\.apk/.test(pub) && /gh release create [^\n]*"\$DIR\/\$OLD_CAR" "\$DIR\/\$OLD_PHONE" "\$DIR\/update\.json"/.test(pub), '发布时给旧版的软件也带一份旧名字的安装包');
+const bare = Object.keys(mine).filter(k => !['AppVersion', 'Update'].includes(k) && /AppVersion\.NAME/.test(mine[k].replace(/json\(AppVersion\.NAME\)/g, '').replace(HI, '').replace(WEB, '').replace(APK, '')));
 check(HI.test(java.PhoneLink) && !bare.length, '版本号给人看的写明 pre 号，报给手机的能比大小', bare.join(' '));
 /* 外壳的编号：只改版本号和注释不变，动了别的就变 */
 const py = require('child_process').spawnSync('python', ['-I', '-B', '-c', 'import sys,json,importlib.util as u\ns=u.spec_from_file_location("pack",sys.argv[1]);p=u.module_from_spec(s);s.loader.exec_module(p)\nprint(json.dumps([p.shell(x) for x in json.load(sys.stdin)]))', path.join(ROOT, '../tools/pack.py')],

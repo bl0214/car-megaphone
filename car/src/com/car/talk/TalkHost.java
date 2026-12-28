@@ -21,6 +21,7 @@ import com.car.talk.link.Backdrop;
 import com.car.talk.link.Log;
 import com.car.talk.link.Mind;
 import com.car.talk.link.Own;
+import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
 
 import org.json.JSONArray;
@@ -31,6 +32,8 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -82,7 +85,10 @@ public class TalkHost {
     private volatile String noticeText = "";
     private volatile boolean noticeWarn;
 
-    private String qrUrl = "", qrData = "";
+    /** 地址 → 画好的二维码。地址不变就不重画 */
+    private final java.util.Map<String, String> qrs = new java.util.concurrent.ConcurrentHashMap<String, String>();
+    /** 第一个地址手机打不开，换到第几个了 */
+    private int way;
     private volatile int callSeq = 0;
     private JSONArray chimeList;
 
@@ -308,12 +314,28 @@ public class TalkHost {
 
     boolean talk(int kind, String src) {
         BallTalk.Listener l = new BallTalk.Listener() {
-            @Override public void onTalkState(boolean on, String msg) { if (!on) notice(msg); }
+            @Override public void onTalkState(boolean on, String msg) { if (!on) tell(msg, msg.startsWith(Fuse.HOT)); }
         };
         stopCabin();
         watch();
-        /* 方向盘键的松手事件有的车拿不到：说完停 1.6 秒就自动收尾，监视在线时这个数不起作用 */
-        return BallTalk.begin(app, l, kind, "key".equals(src) ? 1600 : 0, src, null, !"live".equals(shoutMode())) != null;
+        return BallTalk.begin(app, l, kind, src, null, !"live".equals(shoutMode())) != null;
+    }
+
+    /** 关掉正在用的麦克风。是手机在说的，手机那边也停下来，不然它下一句又打开了 */
+    void stopTalk() {
+        BallTalk t = BallTalk.CURRENT;
+        if (t == null || !"phone".equals(t.src())) { BallTalk.endCurrent(); return; }
+        PhoneLink.get(app).pause("");
+        BallTalk.dropCurrent();
+    }
+
+    /** 界面不在前面了。手指按着的那一下跟着界面一起没了，松手不会再来，就当松手了 */
+    void away() {
+        BallTalk t = BallTalk.CURRENT;
+        if (BallTalk.isLive() && t != null && "page".equals(t.src()) && t.kind() == BallTalk.HOLD) {
+            Log.i(TAG, "按着说的时候离开了界面，当作松手");
+            BallTalk.endCurrent();
+        }
     }
 
     /** 车机自己的麦克风正在用 */
@@ -348,7 +370,7 @@ public class TalkHost {
             @Override public void onTalkState(boolean on, String msg) {
                 if (up[0]) real.onTalkState(on, msg); else if (!on) why[0] = msg;
             }
-        }, k, 0, "phone", mic, defer);
+        }, k, "phone", mic, defer);
         up[0] = true;
         return t != null ? null : why[0] == null ? "没开成" : why[0];
     }
@@ -451,8 +473,10 @@ public class TalkHost {
         watch();
         new Thread(new Runnable() {
             @Override public void run() {
-                try { ExtPlayer.get().play(j, pcm); }
-                catch (IOException e) { notice(plain(e, "和车外的连接断了，再点一次试试")); }
+                try {
+                    ExtPlayer.get().play(j, pcm);
+                    if (j.over.length() > 0) warn(j.over);
+                } catch (IOException e) { notice(plain(e, "和车外的连接断了，再点一次试试")); }
             }
         }, "ext-play").start();
     }
@@ -466,7 +490,7 @@ public class TalkHost {
     /** 车外立刻安静。松手播出时录到一半的也不播；手机那边的常开跟着关掉 */
     void stopAll() {
         BallTalk.dropCurrent();
-        PhoneLink.get(app).pause();
+        PhoneLink.get(app).pause("");
         stopSound();
         music.pause();
         rec.stopPreview();
@@ -485,8 +509,13 @@ public class TalkHost {
         if (!r.optBoolean("ok")) notice(r.optString("error"));
     }
 
-    /** 别的软件发广播来放：按名字找，自己的声音优先，再找行车语 */
+    private final Often asked = new Often();
+
+    /** 别的软件发广播来放：按名字找，自己的声音优先，再找行车语。没完没了地发，就先不理它 */
     void playNamed(String name) {
+        String many = asked.ring("", Fuse.now());
+        if (many.length() > 1) warn("别的软件一直在让车外响，" + many + "。检查一下它的设置");
+        if (many.length() > 0) return;
         SoundLib.Sound s = lib.findByName(name);
         String ref = s == null ? "" : "lib:" + s.id;
         JSONArray a = Phrases.list(app);
@@ -567,7 +596,7 @@ public class TalkHost {
             /* 打的字、密钥都在里面，只记是哪一种操作；光是来看看的不记 */
             SHY = java.util.Arrays.asList("/api/mind", "/api/book"),
             TELL = java.util.Arrays.asList("/api/settings", "/api/volume", "/api/play", "/api/stop", "/api/shout_mode", "/api/fx", "/api/hd", "/api/talk/start", "/api/talk/stop",
-                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/scene/trial", "/api/music/level", "/api/music/align", "/api/update", "/api/wake");
+                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/scene/trial", "/api/music/level", "/api/music/align", "/api/update", "/api/wake", "/api/quit", "/api/report");
 
     private void trace(String path, JSONObject b) {
         String op = b.optString("op"), more = TELL.contains(path) ? " " + b : "";
@@ -672,7 +701,7 @@ public class TalkHost {
             case "/api/upload":
                 if (b.optBoolean("on", true)) uploader.start(); else uploader.stop();
                 if (b.has("keep")) sp.edit().putBoolean("upload_on", b.optBoolean("keep")).apply();
-                qrUrl = "";
+                if (b.optBoolean("next")) way++;
                 return sync(uploadJson());
 
             /* ---- 放歌和唱歌，默认关着 ---- */
@@ -730,6 +759,16 @@ public class TalkHost {
             case "/api/hd": return sync(hd(b));
             case "/api/wake": return sync(wake(b));
             case "/api/diag": return async(new Task() { @Override public JSONObject run() throws Exception { return Diag.run(app); } }, id);
+            /* 上报问题：现打一包，连同哪里不对发给作者，换回编号 */
+            case "/api/report": return async(new Task() {
+                @Override public JSONObject run() throws Exception {
+                    String what = b.optString("what");
+                    File f = LogPack.make(app, what);
+                    String no = Tell.send(f, new JSONObject().put("what", what).put("app", "车机端").put("ver", AppVersion.TEXT).put("car", android.os.Build.MODEL + "，Android " + android.os.Build.VERSION.RELEASE));
+                    Log.i(TAG, "问题上报好了 " + no);
+                    return ok().put("no", no);
+                }
+            }, id);
             case "/api/ball_pic": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
                     if (b.optString("path").length() == 0) BallPic.clear(app);
@@ -749,6 +788,7 @@ public class TalkHost {
             case "/api/bg/set": back.set(b); return sync(ok().put("bg", back.json()));
             case "/api/bg/clear": back.clear(); return sync(ok().put("bg", back.json()));
             case "/api/reset": reset(); return sync(ok());
+            case "/api/quit": return sync(Rescue.ask(app, b));
             case "/api/factory/restore": factory.restore(); return sync(ok());
             default: return sync(errObj("未知接口：" + path));
         }
@@ -996,7 +1036,7 @@ public class TalkHost {
     private JSONObject keepUpdate() throws Exception {
         File f = update.ready();
         if (f == null) return errObj("安装包还没下好");
-        File dir = PhoneFiles.downloads(), to = new File(dir, "车外喊话_" + f.getName());
+        File dir = PhoneFiles.downloads(), to = new File(dir, f.getName());
         if (!granted(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) || !dir.isDirectory() && !dir.mkdirs()) return errObj("还没允许读写存储，放不进 Download");
         try (InputStream in = new FileInputStream(f); FileOutputStream o = new FileOutputStream(to)) {
             byte[] b = new byte[65536];
@@ -1017,12 +1057,19 @@ public class TalkHost {
         return ok().put("name", v).put("tap", tap);
     }
 
-    /** 回到刚装好的样子。录音、音效、歌、配对过的手机、识别好的信号、AI 的设置都不动 */
+    /** 恢复默认设置时要留着的：识别好的信号，和量出来的、记下来的这些，都不是用户调的 */
+    static java.util.Set<String> kept() {
+        java.util.Set<String> keep = new java.util.HashSet<String>(CarState.kept());
+        java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "lock_turned", "log_heard", "log_prnd", "saw_off", "boot_seen", "low_seen",
+                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said");
+        java.util.Collections.addAll(keep, ChannelStore.KEYS);
+        return keep;
+    }
+
+    /** 回到刚装好的样子。录音、音效、歌、配对过的手机、识别好的信号、AI 的设置、连接参数都不动 */
     private void reset() {
         stopAll();
-        java.util.Set<String> keep = new java.util.HashSet<String>(CarState.kept());
-        java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "lock_turned", "log_heard", "log_prnd", "low_seen",
-                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said");
+        java.util.Set<String> keep = kept();
         SharedPreferences.Editor e = sp.edit();
         for (String k : sp.getAll().keySet()) if (!keep.contains(k)) e.remove(k);
         e.commit();
@@ -1031,7 +1078,6 @@ public class TalkHost {
         back.clear();
         music.setLevel(6);
         music.setAlign(0);
-        VrKeyReceiver.stopCurrent();
         HardKeyBinderMonitor.stop();
         Scenes.get(app).defaults();
         PhoneLink.get(app).sync();
@@ -1082,7 +1128,7 @@ public class TalkHost {
             e.putBoolean(VrKeyReceiver.PREF_KEY, on);
             /* 开启时先连上松手监视（不碰 ADB、不弹授权），连不上才回退到老办法 */
             if (on) HardKeyBinderMonitor.start(app);
-            else { VrKeyReceiver.stopCurrent(); HardKeyBinderMonitor.stop(); }
+            else { BallTalk.endCurrent(); HardKeyBinderMonitor.stop(); }
         }
         e.apply();
         if (b.has("phone")) PhoneLink.get(app).sync();
@@ -1192,6 +1238,7 @@ public class TalkHost {
     private JSONObject setupJson() throws Exception {
         JSONObject o = ok();
         o.put("version", AppVersion.TEXT);
+        o.put("tell", Tell.on());
         o.put("up", update.json(AppVersion.NAME));
         o.put("ball", new JSONObject().put("on", sp.getBoolean("ball", true))
                 .put("showing", FloatBallService.running).put("allowed", FloatBallService.canDraw(app))
@@ -1217,20 +1264,30 @@ public class TalkHost {
         return o;
     }
 
+    /** 手机端安装包在网上的地址，和车机是同一版 */
+    private static final String WEB = "https://github.com/shimmerjordan/car-megaphone/releases/download/v" + AppVersion.NAME + "/" + Update.apk("phone", AppVersion.NAME);
+
     /**
-     * 二维码转成 data URL 直接给页面：车机 WebView 是 Chromium 66，也不能引外网 CDN，
-     * 原生这边反正有编码器。地址不变就不重编。
+     * 手机传文件、装手机端：url 是网页的地址，qr 打开网页，get 打开网页并且马上下载手机端，web 从 GitHub 下载。
+     * 车机有好几个地址时 ways 大于 1，可以换着试。
      */
     private JSONObject uploadJson() throws Exception {
         boolean on = uploader.isRunning();
-        String url = on ? UploadServer.url() : "";
-        if (url.length() > 0 && !url.equals(qrUrl)) {
-            byte[] png = UploadServer.qrPng(url, 8);
-            qrUrl = url;
-            qrData = png == null ? "" : "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP);
-        }
-        return ok().put("on", on).put("url", url).put("qr", url.length() > 0 ? qrData : "")
+        List<String> ips = on ? UploadServer.ips(app) : new ArrayList<String>();
+        String url = ips.isEmpty() ? "" : "http://" + ips.get(way % ips.size()) + ":" + UploadServer.PORT;
+        return ok().put("on", on).put("url", url).put("ways", ips.size()).put("qr", qr(url)).put("get", url.length() == 0 ? "" : qr(url + "/get")).put("web", on ? qr(WEB) : "").put("ver", AppVersion.TEXT)
                 .put("keep", sp.getBoolean("upload_on", false)).put("got", uploader.got()).put("last", uploader.last());
+    }
+
+    /** 二维码转成 data URL 直接给页面：车机 WebView 是 Chromium 66，也不能引外网 CDN，原生这边反正有编码器 */
+    private String qr(String text) {
+        if (text.length() == 0) return "";
+        String s = qrs.get(text);
+        if (s != null) return s;
+        byte[] png = UploadServer.qrPng(text, 8);
+        if (png == null) return "";
+        qrs.put(text, s = "data:image/png;base64," + Base64.encodeToString(png, Base64.NO_WRAP));
+        return s;
     }
 
     private boolean granted(String perm) {

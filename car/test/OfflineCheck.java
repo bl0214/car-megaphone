@@ -1314,21 +1314,93 @@ public class OfflineCheck {
         compareQr("http://a.b:8088", QR_V1, "V1 21×21");
         compareQr("http://192.168.143.74:8088", QR_V2, "V2 25×25");
 
-        /* 版本自动选：8~70 字节都要能编出来，且版本随长度单调不减。
-           车机热点的地址长度会变（10.x 短、192.168.x 长），不能只认一种。 */
+        /* 版本自动选：12~134 字节都要能编出来、解得回原文，且版本随长度单调不减。
+           车机热点的地址长度会变（10.x 短、192.168.x 长），GitHub 上安装包的地址有 100 多个字节。 */
         boolean allOk = true;
         int lastVer = 0;
         StringBuilder vers = new StringBuilder();
-        for (int n = 12; n <= 70; n += 1) {
+        String wrong = "";
+        for (int n = 12; n <= 134; n += 1) {
             StringBuilder sb = new StringBuilder("http://10.0.0.1:8088/");
-            while (sb.length() < n) sb.append('a');
+            while (sb.length() < n) sb.append((char) ('a' + sb.length() * 7 % 26));
+            if (n <= 20) sb.setLength(n);
             boolean[][] m = QrCode.encode(sb.toString());
             int ver = (m.length - 17) / 4;
-            if (ver < 1 || ver > 4 || m.length != 17 + 4 * ver || ver < lastVer) allOk = false;
+            if (ver < 1 || ver > 6 || m.length != 17 + 4 * ver || ver < lastVer) allOk = false;
+            String back = readQr(m);
+            if (!back.equals(sb.toString())) wrong += n + ":" + back + " ";
             if (ver != lastVer) { vers.append(lastVer).append("→").append(ver).append(' '); lastVer = ver; }
         }
-        check(allOk, "12~70 字节的地址都能编码，版本随长度单调上升", vers.toString().trim());
+        check(allOk && lastVer == 6, "12~134 字节的地址都能编码，版本随长度单调上升", vers.toString().trim());
+        check(wrong.length() == 0, "每一种长度编出来的，按标准读回来都是原文", wrong);
+        String web = "https://github.com/shimmerjordan/car-megaphone/releases/download/v1.10.10.12/car-megaphone-phone-1.10.10.12.apk";
+        check(web.length() <= 134 && readQr(QrCode.encode(web)).equals(web), "GitHub 上安装包的地址放得下", web.length() + " 字节");
     }
+
+    /** 另写的一份读码，不用编码那边的任何东西：功能图形的位置、纠错码的个数都照标准重新列一遍 */
+    private static String readQr(boolean[][] m) {
+        int n = m.length, v = (n - 17) / 4;
+        int[] all = {26, 44, 70, 100, 134, 172}, ecc = {7, 10, 15, 20, 26, 18};
+        boolean[][] f = new boolean[n][n];
+        for (int r = 0; r < n; r++) for (int c = 0; c < n; c++)
+            f[r][c] = r < 9 && c < 9 || r < 9 && c >= n - 8 || r >= n - 8 && c < 9 || r == 6 || c == 6 || v > 1 && Math.abs(r - (n - 7)) <= 2 && Math.abs(c - (n - 7)) <= 2;
+        /* 三个角和校正图形画对了没有 */
+        String finder = "#######.#.....#.#.###.#.#.###.#.#.###.#.#.....#.#######.";
+        for (int i = 0; i < 56; i++) {
+            boolean on = finder.charAt(i) == '#';
+            int r = i / 8, c = i % 8;
+            if (m[r][c] != on || m[r][n - 1 - c] != on || m[n - 1 - r][c] != on) return "寻像图形不对";
+        }
+        if (v > 1) for (int r = -2; r <= 2; r++) for (int c = -2; c <= 2; c++) if (m[n - 7 + r][n - 7 + c] != (Math.max(Math.abs(r), Math.abs(c)) != 1)) return "校正图形不对";
+        int form = 0;
+        for (int i = 0; i < 15; i++) if (i < 6 ? m[i][8] : i == 6 ? m[7][8] : i == 7 ? m[8][8] : i == 8 ? m[8][7] : m[8][14 - i]) form |= 1 << i;
+        form ^= 0x5412;
+        if (form >> 13 != 1) return "纠错等级不对";
+        int mask = form >> 10 & 7, len = all[v - 1], k = 0;
+        int[] cw = new int[len];
+        boolean up = true;
+        for (int right = n - 1; right > 0; right -= 2, up = !up) {
+            if (right == 6) right--;
+            for (int i = 0; i < n; i++) for (int c = right; c > right - 2; c--) {
+                int r = up ? n - 1 - i : i;
+                if (f[r][c]) continue;
+                boolean x;
+                switch (mask) {
+                    case 0: x = (r + c) % 2 == 0; break;
+                    case 1: x = r % 2 == 0; break;
+                    case 2: x = c % 3 == 0; break;
+                    case 3: x = (r + c) % 3 == 0; break;
+                    case 4: x = (r / 2 + c / 3) % 2 == 0; break;
+                    case 5: x = r * c % 2 + r * c % 3 == 0; break;
+                    case 6: x = (r * c % 2 + r * c % 3) % 2 == 0; break;
+                    default: x = ((r + c) % 2 + r * c % 3) % 2 == 0;
+                }
+                if (k < len * 8 && (m[r][c] ^ x)) cw[k / 8] |= 128 >> k % 8;
+                k++;
+            }
+        }
+        /* 第 6 版分成两块，单数位置是一块、双数位置是另一块：先拆开，数据再接起来 */
+        int parts = v == 6 ? 2 : 1, each = len / parts, data = each - ecc[v - 1];
+        int[] flat = new int[data * parts];
+        for (int p = 0; p < parts; p++) {
+            for (int i = 0; i < data; i++) flat[p * data + i] = cw[i * parts + p];
+            /* 没有错码的话，把整块当多项式代入 α^0…α^(纠错码个数-1)，每个都得零 */
+            for (int e = 0, a = 1; e < ecc[v - 1]; e++) {
+                int s = 0;
+                for (int i = 0; i < each; i++) s = times(s, a) ^ cw[i * parts + p];
+                if (s != 0) return "纠错码不对";
+                a = times(a, 2);
+            }
+        }
+        cw = flat;
+        if (cw[0] >> 4 != 4) return "不是字节模式";
+        int size = (cw[0] & 15) << 4 | cw[1] >> 4;
+        if (size + 2 > cw.length) return "长度不对 " + size;
+        byte[] b = new byte[size];
+        for (int i = 0; i < size; i++) b[i] = (byte) ((cw[i + 1] & 15) << 4 | cw[i + 2] >> 4);
+        return new String(b);
+    }
+    private static int times(int a, int b) { int r = 0; for (; b > 0; b >>= 1) { if ((b & 1) != 0) r ^= a; a = a << 1 ^ (a > 127 ? 0x11D : 0); } return r; }
 
     private static void compareQr(String text, String[] expect, String label) {
         boolean[][] m = QrCode.encode(text);

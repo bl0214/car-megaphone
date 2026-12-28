@@ -31,8 +31,12 @@ li a,li button{flex:none;font:inherit;font-size:15px;color:var(--t2);background:
 <section id="app" hidden>
   <h1>手机当话筒</h1>
   <p>装上手机端，坐在车里拿着手机就能对外喊话，也能放音效、传文件、改车机上的设置。</p>
-  <a class="pick" href="/app.apk" download>安装手机端</a>
+  <a class="pick" id="appgo" href="/app.apk" download>安装手机端</a>
   <p id="appnote"></p>
+</section>
+<section id="iphone" hidden>
+  <h1>手机当话筒</h1>
+  <p>手机端只有安卓版，苹果手机装不了。下面这些用网页就能传。</p>
 </section>
 <section>
   <h1>音效</h1>
@@ -48,7 +52,7 @@ li a,li button{flex:none;font:inherit;font-size:15px;color:var(--t2);background:
 </section>
 <script>
 'use strict';
-var MAX = {up: 40, up_song: 400}, queue = [], busy = null;
+var MAX = {up: 40, up_song: 400}, queue = [], busy = null, got = false;
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 
@@ -70,7 +74,12 @@ function list() {
     if (!d.ok) return;
     /* 苹果手机装不了；微信里点下载没有反应 */
     $('app').hidden = !d.app || /iPhone|iPad/.test(navigator.userAgent);
-    $('appnote').textContent = (/MicroMessenger/.test(navigator.userAgent) ? '微信里下载不了：点右上角的 ··· ，选「在浏览器打开」。' : '安卓 8 以上能装，') + (d.app / 1048576).toFixed(1) + ' MB，从车机上下载，不用流量。';
+    var chat = /MicroMessenger/.test(navigator.userAgent), phone = /Android/.test(navigator.userAgent);
+    $('appnote').textContent = (chat ? '微信里下载不了：点右上角的 ··· ，选「在浏览器打开」。' : '安卓 8 以上能装，') + (d.app / 1048576).toFixed(1) + ' MB，从车机上下载，不用流量。';
+    $('appgo').textContent = '安装手机端 ' + (d.ver || '');
+    $('iphone').hidden = !d.app || !/iPhone|iPad/.test(navigator.userAgent);
+    /* 扫的是装手机端的码：不用再点一次，直接开始下载 */
+    if (location.pathname === '/get' && d.app && phone && !chat && !got) { got = true; $('appnote').textContent = '已经开始下载，下完点开安装。没反应的话，再点一下上面的按钮。'; location.href = '/app.apk'; }
     $('sounds').innerHTML = d.sounds.map(function (s) {
       return '<li><div><b>' + esc(s.name) + '</b><small>' + s.sec + ' 秒</small></div><a href="/dl?id=' + encodeURIComponent(s.id) + '" download>存回手机</a><button data-del="/del?id=' + encodeURIComponent(s.id) + '" data-name="' + esc(s.name) + '">删除</button></li>';
     }).join('');

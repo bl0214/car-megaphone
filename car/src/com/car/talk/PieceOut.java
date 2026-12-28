@@ -18,7 +18,7 @@ final class PieceOut implements MusicOut {
 
     private final MixTrack track;
     private final int startByte;
-    private final LiveTalk live = new LiveTalk();
+    private final LiveTalk live = new LiveTalk(false);        // 响了多久由放的那边记
     private volatile long launchAt = 0;
     private volatile int next;
     private volatile boolean stopped, dead;

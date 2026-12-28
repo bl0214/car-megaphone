@@ -100,7 +100,7 @@ final class RecShout {
             rec.startRecording();
             startAt = System.currentTimeMillis();
             byte[] buf = new byte[REC_RATE / 50 * 2];
-            while (recording && System.currentTimeMillis() - startAt < MAX_MS) {
+            while (recording && all.size() < MAX_MS / 1000 * REC_RATE * 2) {
                 int n = rec.read(buf, 0, buf.length);
                 if (n < 0) throw new Exception("麦克风中断了");
                 if (n == 0) continue;

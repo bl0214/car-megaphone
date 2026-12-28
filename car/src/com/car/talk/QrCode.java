@@ -1,23 +1,24 @@
 package com.car.talk;
 
 /**
- * 最小 QR 码生成器（字节模式、纠错等级 L、版本 1~4）。
+ * 最小 QR 码生成器（字节模式、纠错等级 L、版本 1~6）。
  *
  * 为什么自己写：车机上没有网络、没有 ZIP 依赖，也不引第三方 jar（构建脚本是纯 javac）。
- * 需求又极小 —— 只需把一个像 `http://192.168.43.1:8088` 这样的短地址编成二维码，
- * 长度不超过 78 字节。所以只实现 L 级的 V1~V4，恰好**每个版本都是单块交织**，
- * 省掉多块交错那段最容易写错的分支。
+ * 需求又极小 —— 只需把像 `http://192.168.43.1:8088` 这样的短地址、GitHub 上安装包的地址编成二维码，
+ * 长度不超过 134 字节。所以只实现 L 级的 V1~V6：再往上要画版本信息，还不止一个校正图形。
  *
  * 参考 ISO/IEC 18004 的公开结构：功能图形（寻像/定时/校正/暗模块）、
  * 8 种掩码按惩罚分择优、格式信息用 BCH(15,5)。
  */
 public final class QrCode {
-    /** 纠错等级 L 的单块参数：{数据码字数, 纠错码字数} */
+    /** 纠错等级 L：{数据码字一共多少, 每块纠错码字多少, 分几块}。分了块的，各块轮流一个一个放 */
     private static final int[][] EC_L = {
-            {19, 7},    // V1
-            {34, 10},   // V2
-            {55, 15},   // V3
-            {80, 20},   // V4
+            {19, 7, 1},    // V1
+            {34, 10, 1},   // V2
+            {55, 15, 1},   // V3
+            {80, 20, 1},   // V4
+            {108, 26, 1},  // V5
+            {136, 18, 2},  // V6
     };
 
     private final int version;
@@ -39,11 +40,11 @@ public final class QrCode {
     public static boolean[][] encode(String text) {
         byte[] data = text.getBytes();
         int ver = 1;
-        for (int v = 1; v <= 4; v++) {
+        for (int v = 1; v <= EC_L.length; v++) {
             /* 字节模式开销：4 bit 模式 + 8 bit 长度 = 12 bit，即 1.5 字节，
                再留一格给终止符，容量取整后减 2 是安全值 */
             if (data.length <= EC_L[v - 1][0] - 2) { ver = v; break; }
-            ver = 4;
+            ver = EC_L.length;
         }
         QrCode q = new QrCode(ver);
         q.drawFunctionPatterns();
@@ -81,10 +82,13 @@ public final class QrCode {
            解出来就是一条尾部乱码的地址。34 字节的地址恰好凑成偶数，所以之前没暴露。 */
         for (int i = (p + 7) / 8, k = 0; i < dataLen; i++, k++) cw[i] = ((k & 1) == 0) ? 0xEC : 0x11;
 
-        int[] ecc = rs(cw, eccLen);
-        int[] out = new int[dataLen + eccLen];
-        System.arraycopy(cw, 0, out, 0, dataLen);
-        System.arraycopy(ecc, 0, out, dataLen, eccLen);
+        int blocks = EC_L[version - 1][2], each = dataLen / blocks;
+        int[] out = new int[dataLen + eccLen * blocks];
+        for (int b = 0; b < blocks; b++) {
+            int[] one = java.util.Arrays.copyOfRange(cw, b * each, (b + 1) * each), ecc = rs(one, eccLen);
+            for (int i = 0; i < each; i++) out[i * blocks + b] = one[i];
+            for (int i = 0; i < eccLen; i++) out[dataLen + i * blocks + b] = ecc[i];
+        }
         return out;
     }
 
@@ -150,7 +154,7 @@ public final class QrCode {
         finder(0, 0);
         finder(size - 7, 0);
         finder(0, size - 7);
-        /* 校正图形：V2~V4 只有一个，位置 (size-7, size-7) */
+        /* 校正图形：V2~V6 只有一个，位置 (size-7, size-7) */
         if (version >= 2) alignment(size - 7, size - 7);
         /* 预占格式信息区（值稍后填）。第 6 行/列是定时图形，不能被抹掉，
            否则 (8,6) 与 (6,8) 两个模块会从黑变白，解码器看到的定时线断一格。 */

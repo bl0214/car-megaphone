@@ -81,6 +81,48 @@ public class GateCheck {
         return r;
     }
 
+    /** 再说一遍：快慢不一样，中间也时快时慢，音高跟着变。人学不来两遍一模一样的 */
+    static double[] again(double[] x, Random rnd) {
+        double k = 0.86 + rnd.nextDouble() * 0.3, sway = 0.04 + rnd.nextDouble() * 0.04, turn = RATE * (0.3 + rnd.nextDouble() * 0.4), at = rnd.nextDouble() * 6.28;
+        double[] r = new double[(int) (x.length / k * 1.1)];
+        int n = 0;
+        for (double p = 0; p < x.length - 1 && n < r.length; p += k * (1 + sway * Math.sin(at + n / turn * 6.28))) { int j = (int) p; r[n++] = x[j] + (x[j + 1] - x[j]) * (p - j); }
+        return Arrays.copyOf(r, n);
+    }
+
+    /**
+     * 手机和车外喇叭绕成一圈：送出去的过 delay 秒从喇叭里出来，传回手机里比说话声大 db 分贝。
+     * @param rule 车外在响的时候门槛抬高
+     * @param stop 0 = 一直送；1 = 认出绕圈就不再送；2 = 声音变得认不出来，只看车外响了多久
+     * @return 开了几次、最后一次往外送在第几秒、第几秒认出绕圈（没有是 -1）
+     */
+    static double[] circle(double[] say, double at, double sec, double db, double delay, boolean rule, int stop) {
+        double[] mic = road(sec, -58, 6), back = new double[mic.length + RATE * 7];
+        mix(mic, say, at);
+        Gate g = new Gate(Gate.AUTO, 1, rule, 800);
+        Round round = new Round();
+        double begins = 0, lastOut = 0, hit = -1, env = 1e-3;
+        for (int f = 0; f < mic.length / F; f++) {
+            for (int i = 0; i < F; i++) mic[f * F + i] += back[f * F + i];
+            byte[] in = frame(mic, f);
+            int s = g.step(in, rule && f * 0.02 > at + 0.5);
+            boolean out = s == Gate.BEGIN || s == Gate.TALK;
+            if (stop > 0 && round.busy(out) || stop == 1 && round.step(in, g.level, g.noise(), out)) { hit = f * 0.02; break; }
+            if (s == Gate.BEGIN) begins++;
+            byte[] b = g.out();
+            int m = b.length / 2, base = f * F + F - m;
+            for (int i = 0; i < m; i++) {
+                double v = (short) (b[i * 2] & 255 | b[i * 2 + 1] << 8) / 32768.0;
+                env = Math.max(Math.abs(v), env * 0.99995);
+                double loud = v / Math.max(env, 0.03) * 0.5;       // 车机的自动音量：推到差不多响，最多放大 30 分贝
+                int o = base + i + (int) (delay * RATE);
+                if (o >= 0 && o < back.length) back[o] += loud * Math.pow(10, (-24 + db + 6) / 20.0);
+            }
+            if (m > 0 && rms(b, 0, m) > -50) lastOut = f * 0.02;
+        }
+        return new double[]{begins, lastOut, hit};
+    }
+
     public static void main(String[] a) throws Exception {
         String dir = a[0];
         double[] say = speech(dir, -24);
@@ -136,31 +178,71 @@ public class GateCheck {
         check(r.begins <= 1 && r.sent < 5, String.format("加速时路噪越来越大，误开 %d 次、一共 %.1f 秒", r.begins, r.sent));
 
         /* 声音绕一圈回来：车外 1.2 秒后响，传回手机里比说话声小 12 分贝，车机又会把小声推大一些 */
-        for (int rule = 1; rule >= 0; rule--) {
-            double[] mic = road(30, -58, 6);
-            mix(mic, say, 3);
-            double[] back = new double[mic.length + RATE * 3];
-            g = new Gate(Gate.AUTO, 1, rule == 1, 800);
-            int begins = 0; double lastOut = 0; int sentAt = 0;
-            double env = 1e-3;
-            for (int f = 0; f < mic.length / F; f++) {
-                for (int i = 0; i < F; i++) mic[f * F + i] += back[f * F + i];
-                int s = g.step(frame(mic, f), rule == 1 && f * 0.02 > 3.5);
-                if (s == Gate.BEGIN) begins++;
-                byte[] b = g.out();
-                int m = b.length / 2, base = f * F + F - m;
-                for (int i = 0; i < m; i++) {
-                    double v = (short) (b[i * 2] & 255 | b[i * 2 + 1] << 8) / 32768.0;
-                    env = Math.max(Math.abs(v), env * 0.99995);
-                    double loud = v / Math.max(env, 0.03) * 0.5;       // 车机的自动音量：推到差不多响，最多放大 30 分贝
-                    int at = base + i + (int) (1.2 * RATE);
-                    if (at >= 0 && at < back.length) back[at] += loud * Math.pow(10, (-24 - 12 + 6) / 20.0);
-                }
-                if (m > 0 && rms(b, 0, m) > -50) lastOut = f * 0.02;
-            }
-            if (rule == 1) check(begins == 1 && lastOut < 3 + len + 1.6, String.format("车外的声音传回来不会被当成有人说话：说完 %.1f 秒后就安静了", lastOut - 3 - len));
-            else System.out.println(String.format("        （不加这条规矩的话：开了 %d 次，说完 %.1f 秒后还有声音）", begins, lastOut - 3 - len));
+        double[] k = circle(say, 3, 30, -12, 1.2, true, 0);
+        check(k[0] == 1 && k[1] < 3 + len + 1.6, String.format("车外的声音传回来不会被当成有人说话：说完 %.1f 秒后就安静了", k[1] - 3 - len));
+        k = circle(say, 3, 30, -12, 1.2, false, 0);
+        System.out.println(String.format("        （不加这条规矩的话：开了 %.0f 次，说完 %.1f 秒后还有声音）", k[0], k[1] - 3 - len));
+
+        /* 手机就在车外喇叭旁边：传回来的和说话声差不多响、甚至更响，那条规矩拦不住，会一直绕下去 */
+        int loops = 0, caught = 0, blind = 0;
+        double slow = 0, late = 0;
+        for (double db : new double[]{-4, 0, 6, 12}) for (double delay : new double[]{0.9, 1.3, 1.8, 2.4, 3.5, 5.0}) {
+            k = circle(say, 3, 60, db, delay, true, 0);
+            if (k[1] < 3 + len + 20) continue;          // 自己停下来的不算
+            loops++;
+            k = circle(say, 3, 40, db, delay, true, 1);
+            if (delay < 4 && k[2] > 0 && k[1] <= k[2]) { caught++; slow = Math.max(slow, k[2] - 3 - len); }
+            k = circle(say, 3, 60, db, delay, true, delay < 4 ? 2 : 1);
+            if (db > 0 && k[2] > 0) { blind++; late = Math.max(late, k[2] - 3 - len); }
         }
+        check(loops >= 6 && caught >= 8 && slow < 9, String.format("手机贴着车外喇叭，放出来的又被听见：%d 次绕起圈来，认出 %d 次，最慢说完 %.1f 秒后停下", loops, caught, slow));
+        check(blind == 11 && late < 32, String.format("隔 5 秒才传回来的、声音变得认不出来的，只要一直响：%d 次都停下，最慢说完 %.1f 秒", blind, late));
+
+        /* 只看车外响了多久：一直响的半分钟就停；人说话有停顿，说多久都不算 */
+        Round only = new Round();
+        int f0 = 1;
+        while (!only.busy(true)) f0++;
+        check(f0 == 1500, "一口气往外送满半分钟，认不出来也停");
+        only.reset();
+        boolean cut = false;
+        for (int f = 0; f < 50 * 600; f++) cut |= only.busy(f % 1400 < 1000);
+        double[] chat = road(600, -58, 21), three = Arrays.copyOf(say, RATE * 3);
+        for (double t = 2; t < 595; t += 5) mix(chat, three, t);
+        g = new Gate(Gate.AUTO, 1, true, 800);
+        for (int f = 0; f < chat.length / F; f++) { int s = g.step(frame(chat, f), false); cut |= only.busy(s == Gate.BEGIN || s == Gate.TALK); }
+        check(!cut, "说三秒停两秒、连着说二十秒再停八秒，各来十分钟，都不关");
+        check(!only.tail(80) && !only.tail(100) && !only.tail(60) && only.tail(120), "说完再播：车外一停就有声音，连着四回就停");
+        cut = false;
+        for (int i = 0; i < 100; i++) cut |= only.tail(i % 4 == 0 ? 700 : 100);
+        check(!cut, "说完再播：中间隔一会儿才开口的，不算");
+
+        /* 一个人连着喊五分钟，翻来覆去就那半句，快慢高低不一样：不是绕圈 */
+        double[] half = Arrays.copyOf(say, RATE * 5 / 2);
+        Random rnd = new Random(12);
+        double[] many = road(300, -58, 13);
+        double at = 3;
+        int times = 0;
+        while (at < 292) {
+            double[] one1 = again(half, rnd);
+            mix(many, scale(one1, -24 + rnd.nextGaussian() * 2), at);
+            at += one1.length / (double) RATE + 0.1 + rnd.nextDouble() * 0.9;
+            times++;
+        }
+        g = new Gate(Gate.AUTO, 1, true, 800);
+        Round round = new Round();
+        int wrong = 0;
+        long t1 = System.nanoTime();
+        for (int f = 0; f < many.length / F; f++) { byte[] b1 = frame(many, f); int s1 = g.step(b1, false); if (round.step(b1, g.level, g.noise(), s1 == Gate.BEGIN || s1 == Gate.TALK)) wrong++; }
+        check(wrong == 0, String.format("同一句话快快慢慢连着喊 %d 遍，没有一次当成绕圈，五分钟一共算了 %.1f 秒", times, (System.nanoTime() - t1) / 1e9));
+
+        /* 忘了关 */
+        Idle idle = new Idle();
+        int n = 0;
+        while (idle.step(false) == null) n++;
+        check(n / 50 == 299, "五分钟没人说话，自己关");
+        idle = new Idle();
+        for (n = 0; idle.step(n % 5000 < 100) == null; n++) { }
+        check(n / 50 == 1799, "一直有人说话，半小时也关");
 
         /* 小声说、灵敏度 */
         x = road(16, -52, 7);

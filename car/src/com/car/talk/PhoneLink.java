@@ -57,9 +57,9 @@ final class PhoneLink {
             "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
             "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
             "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test", "scene/learn", "scene/trial",
-            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind"));
+            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "quit"));
     /** 要好几秒的，另开线程，别挡住调音量 */
-    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind"));
+    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind", "quit"));
 
     private final Context app;
     private final SharedPreferences sp, book;
@@ -153,6 +153,10 @@ final class PhoneLink {
     /** 这台车机的编号 */
     String id() { return myId; }
 
+    /** 手机现在是从车机的哪个地址连进来的，没连着就是空；上一次是哪个 */
+    String via() { Session s = main; return s == null ? "" : s.wire.here(); }
+    String lastVia() { return book.getString("via", ""); }
+
     /** 连着的手机叫什么，没连着就是空 */
     String peer() { Session s = main; return s == null ? "" : s.name; }
 
@@ -185,10 +189,11 @@ final class PhoneLink {
         return (s == null ? 0 : System.identityHashCode(s) * 2 + (s.always ? 1 : 0)) + (a == null || a.say != 0 ? 0 : System.identityHashCode(a));
     }
 
-    /** 左下角的「停止」：手机那边也停下来，不然下一句又响了 */
-    void pause() {
+    /** 手机那边也停下来，不然下一句又响了。@param why 为什么停；空 = 车机上点了停止 */
+    void pause(String why) {
         Session s = main;
-        if (s != null) s.event("{\"t\":\"stop\"}");
+        if (s == null) return;
+        try { s.event(new JSONObject().put("t", "stop").put("why", why).toString()); } catch (JSONException ignore) { }
     }
 
     /** 车机上点了「发到手机」：手机自己来取日志 */
@@ -330,6 +335,7 @@ final class PhoneLink {
         }
         Session s = new Session(w, p);
         main = s;
+        if (!w.here().equals(lastVia())) book.edit().putString("via", w.here()).apply();
         try { s.run(); }
         finally {
             if (main == s) main = null;
@@ -399,7 +405,9 @@ final class PhoneLink {
             final JSONObject body = o.optJSONObject("body");
             Runnable r = new Runnable() {
                 @Override public void run() {
-                    JSONObject d = OPEN.contains(path) ? TalkHost.get(app).rpc("/api/" + path, body == null ? new JSONObject() : body)
+                    JSONObject b = body == null ? new JSONObject() : body;
+                    /* 别处可能已经卡死了，退出不从那里绕 */
+                    JSONObject d = "quit".equals(path) ? Rescue.ask(app, b) : OPEN.contains(path) ? TalkHost.get(app).rpc("/api/" + path, b)
                             : TalkHost.errObj("手机上用不了这个功能");
                     try { event(new JSONObject().put("t", "res").put("id", no).put("data", d).toString()); }
                     catch (Exception e) { Log.w(TAG, "回不了手机: " + e); }
@@ -412,13 +420,14 @@ final class PhoneLink {
         /** 手机开始说、说完了 */
         private void talk(JSONObject o) {
             if (!o.optBoolean("on")) {
-                if (mic == null) return;
+                PhoneMic m = mic;
                 mic = null;
-                if (o.optBoolean("drop")) BallTalk.dropCurrent(); else BallTalk.endCurrent();
+                if (m != null) BallTalk.endPhone(m, o.optBoolean("drop"));
                 return;
             }
             final PhoneMic x = new PhoneMic();
             final int n = o.optInt("n");
+            mic = x;            // 先占住：没开成、一开就停的，下面会还回来
             String why = TalkHost.get(app).phoneTalk(o.optString("kind"), o.optBoolean("defer"), x, new BallTalk.Listener() {
                 @Override public void onTalkState(boolean on, String msg) {
                     if (on) return;
@@ -426,7 +435,7 @@ final class PhoneLink {
                     said(n, msg);
                 }
             });
-            if (why == null) mic = x; else said(n, why);
+            if (why != null) { mic = null; said(n, why); }
         }
 
         /** 第 n 场结束了；why 不为空 = 没开成，或者中途出错 */
@@ -468,7 +477,9 @@ final class PhoneLink {
         void over() {
             dead = true;
             calls.shutdown();
-            if (mic != null) { mic = null; BallTalk.endCurrent(); }
+            PhoneMic m = mic;
+            mic = null;
+            if (m != null) BallTalk.endPhone(m, false);
             Log.w(TAG, "手机断开了：" + name);
         }
     }

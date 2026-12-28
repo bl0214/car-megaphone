@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   · 松手播出：先整段录着，松手才处理、播放。播的时候麦克风是关的，没有回声，所以能开到最响；
  *   · 实时，车外没在放歌：LiveTalk 分片推过去，一秒左右车外出声；
  *   · 车外正在放歌：交给 MusicEngine，按说（唱）的那一刻叠到歌里，歌不断。
+ *
+ * 不管从哪里打开的，没人来关也会自己关，见 {@link AutoOff}。
  */
 final class BallTalk {
 
@@ -39,11 +41,11 @@ final class BallTalk {
     static volatile BallTalk CURRENT;
 
     /** 按住说，松手停 */
-    static final int HOLD = 0;
+    static final int HOLD = AutoOff.HOLD;
     /** 点一下开麦，再点一下关；一直没人说话会自己关 */
-    static final int LATCH = 1;
+    static final int LATCH = AutoOff.LATCH;
     /** 跟着歌唱：歌不压低，停顿也不关麦 */
-    static final int SING = 2;
+    static final int SING = AutoOff.SING;
 
     /** 状态回调。talking=true 表示已经真的开始推流 */
     interface Listener {
@@ -60,14 +62,9 @@ final class BallTalk {
     /** 还没接通时先攒着，最多攒这么多片（七秒多）：第一次连车外要一两秒，丢了就是开头几个字 */
     private static final int WAITING = 9;
 
-    /** 不管松手事件丢没丢，麦克风都不允许无限开着 */
-    private static final long[] MAX_MS = {60000, 600000, 1800000};
-    /** 点按开麦时，这么久没人说话就自己关 */
-    private static final long LATCH_IDLE_MS = 25000;
-
     private final Context app;
-    /** 按住开始的，松手很快就转成「一直开着」 */
-    private volatile int kind;
+    /** 什么时候该自己关 */
+    private final AutoOff off;
     /** 从哪里开始的：page / ball / key / phone */
     private final String src;
     /** 不为空 = 用这个手机话筒，不开车机的 */
@@ -80,7 +77,6 @@ final class BallTalk {
     private final AtomicBoolean stopping = new AtomicBoolean();
     private volatile boolean stopFlag;
     private volatile boolean started;
-    private volatile long downMs;
     private volatile StreamDsp dsp;
     private volatile VoiceFx fx;
     private volatile int fxMode;
@@ -88,16 +84,9 @@ final class BallTalk {
     private volatile LocalSpeaker local;
     private volatile String fail = "";
 
-    /* ---------- 松手事件拿不到时的自动收尾 ----------
-       其它车机重启后 USB 调试是关的，LocalAdb 连不上 → 拿不到 InputService
-       的 action=3（松开），喊话只能靠硬超时。这里用「说完停顿」兜底：
-       连续 silenceStopMs 毫秒没有超过阈值的电平就自己收尾。
-       松手监视在线时**不启用**（那时松开事件会即时到达，静音判决只会误杀
-       说话中途的停顿）。 */
-    private volatile int silenceStopMs;
-    private volatile long lastLoudAt;
     private final Talking talking = new Talking(REC_RATE);
-    private volatile boolean autoStopped;
+    /** 不是人关的：为什么关了，见 AutoOff */
+    private volatile int why = AutoOff.NO;
     /** 录了又不想播了 */
     private volatile boolean dropped;
     /** 边说边播的也留一份，说完能存下来（见 Takes） */
@@ -114,10 +103,10 @@ final class BallTalk {
     private BallTalk(Context c, Listener l, int kind, String src, PhoneMic phone, boolean defer) {
         this.app = c.getApplicationContext();
         this.listener = l;
-        this.kind = kind;
         this.src = src;
         this.phone = phone;
-        take = defer && kind != SING && song() == null ? new ByteArrayOutputStream(REC_RATE * 2 * 12) : null;
+        take = defer ? new ByteArrayOutputStream(REC_RATE * 2 * 12) : null;
+        off = new AutoOff(kind, defer, "key".equals(src), HardKeyBinderMonitor.isReady() || VrKeyUpMonitor.isOnline(), Fuse.now());
     }
 
     /** 从 Receiver 等外部收尾当前会话（没有实例引用时用） */
@@ -134,6 +123,20 @@ final class BallTalk {
         t.end();
     }
 
+    /** 手机那边说完了：只停它自己开的那一场。车里的人可能刚接过去，正在说 */
+    static void endPhone(PhoneMic mic, boolean drop) {
+        BallTalk t = CURRENT;
+        if (t == null || t.phone != mic) return;
+        if (drop) t.dropped = true;
+        t.end();
+    }
+
+    /** 方向盘键按着的时候一直在报「还按着」 */
+    static void beat() {
+        BallTalk t = CURRENT;
+        if (t != null && "key".equals(t.src)) t.off.beat(Fuse.now());
+    }
+
     /** 是否真在喊话中。松手收尾是异步的（队列推完约几百毫秒），期间 CURRENT
      *  还没清空但 stopFlag 已置位——外部判断「再按一次=结束还是新开」必须看
      *  这个，看 CURRENT != null 会把收尾中的旧会话误判成正在喊话。 */
@@ -142,11 +145,11 @@ final class BallTalk {
         return t != null && !t.stopFlag;
     }
 
-    int kind() { return kind; }
+    int kind() { return off.kind; }
     String src() { return src; }
     /** 松手播出：现在只是在录，车外还没有声音 */
     boolean deferred() { return take != null; }
-    long elapsedMs() { return System.currentTimeMillis() - downMs; }
+    long elapsedMs() { return Fuse.now() - off.down; }
     /** 车外真的响起来了。在这之前麦克风已经在录，第一句不会丢 */
     boolean isStarted() {
         LiveTalk l = live;
@@ -154,15 +157,14 @@ final class BallTalk {
     }
 
     /** 说的话这一刻正从车外出来；开着麦没说话不算 */
-    boolean speaking() { return take == null && isStarted() && System.currentTimeMillis() - lastLoudAt < 1200; }
+    boolean speaking() { return take == null && isStarted() && off.still(Fuse.now()) < 1200; }
 
     /**
      * 检查前置条件并开一条会话；失败会把原因交给 listener，不假装成功。
-     * @param silenceAutoMs 松手监视离线时，静音这么久自动收尾（0=关闭）
      * @param phone 手机话筒；空 = 用车机的
      * @param defer 松手播出：先录，松手才播
      */
-    static synchronized BallTalk begin(Context c, Listener l, int kind, int silenceAutoMs, String src, PhoneMic phone, boolean defer) {
+    static synchronized BallTalk begin(Context c, Listener l, int kind, String src, PhoneMic phone, boolean defer) {
         BallTalk old = CURRENT;
         /* 手机正说着，车里的人按下来：换成车里的人说 */
         if (old != null && !old.stopFlag && old.phone != phone) old.end();
@@ -172,8 +174,7 @@ final class BallTalk {
             /* 复用正在跑的会话时，让这一次的回调接管状态（旧 listener 会被
                FloatBallService 的代次校验挡掉，不更新它就会永远显示喊话中）。 */
             old.listener = l;
-            old.kind = kind;
-            old.silenceStopMs = silenceAutoMs;
+            old.off.kind = kind;
             return old;
         }
         if (phone == null && c.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
@@ -185,16 +186,22 @@ final class BallTalk {
             l.onTalkState(false, "喊话音量是 0，先调大");
             return null;
         }
+        boolean song = song() != null, record = defer && kind != SING && !song;
+        if (!record && !song && !TalkHost.isSandbox()) {
+            /* 按住说的最多说到松手，还放得下几秒就让说；点开就不管的，要歇得差不多才让开 */
+            long rest = kind == HOLD ? Fuse.rest(5000, Fuse.now()) : Fuse.restOpen(Fuse.now());
+            if (rest > 0) {
+                l.onTalkState(false, Fuse.later(rest));
+                return null;
+            }
+        }
         RecShout.interrupt();
-        /* 只有用户真的按住 PTT 才起松手监视：进主界面/切开关都不碰系统连接。
+        /* 只有用户真的按住 PTT 才起松手监视：进主界面/切开关都不碰系统连接。没打开方向盘键的用不着。
            优先 Binder 直连（HardKeyService 推 action=3），不依赖
            ADB；Binder 不可用时才回退老的 adb logcat 流。 */
-        if (kind == HOLD && phone == null) HardKeyBinderMonitor.start(c.getApplicationContext());
-        BallTalk t = new BallTalk(c, l, kind, src, phone, defer);
+        if (kind == HOLD && phone == null && VrKeyReceiver.isEnabled(c)) HardKeyBinderMonitor.start(c.getApplicationContext());
+        BallTalk t = new BallTalk(c, l, kind, src, phone, record);
         CURRENT = t;
-        t.silenceStopMs = silenceAutoMs;
-        t.downMs = System.currentTimeMillis();
-        t.lastLoudAt = t.downMs;
         t.go();
         return t;
     }
@@ -212,9 +219,9 @@ final class BallTalk {
             dsp = new StreamDsp(OUT_RATE);
             loud = new LiveLoud(OUT_RATE);
         } else {
-            near = new Loud(OUT_RATE, 30, kind == SING ? 1.5 : Loud.push());
+            near = new Loud(OUT_RATE, 30, kind() == SING ? 1.5 : Loud.push());
         }
-        setFx(kind == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode);
+        setFx(kind() == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode);
 
         /* 录音不等连接：连接要 1~2 秒，等它就会丢掉开口第一句 */
         recThread = new Thread(new Runnable() {
@@ -245,23 +252,23 @@ final class BallTalk {
         }, "ball-start");
         startThread.start();
 
-        /* 硬超时兜底：每秒检查一次。end() 内部另起线程做队列排空，不会死锁 */
+        /* 没人来关的，到时候自己关。录音卡住、一片都不来的时候也管得到，所以单开一条线程看着 */
         new Thread(new Runnable() {
             @Override public void run() {
-                while (!stopFlag && elapsedMs() < maxMs()) {
-                    try { Thread.sleep(1000); } catch (InterruptedException e) { return; }
-                    if (kind == LATCH && System.currentTimeMillis() - lastLoudAt > LATCH_IDLE_MS) break;
-                }
-                if (!stopFlag) {
-                    Log.w(TAG, "自动关麦（" + (elapsedMs() < maxMs() ? "一直没人说话" : "到时长上限") + "）");
-                    autoStopped = true;
-                    end();
+                while (!stopFlag) {
+                    check(false);
+                    try { Thread.sleep(200); } catch (InterruptedException e) { return; }
                 }
             }
-        }, "ball-timeout").start();
+        }, "ball-off").start();
     }
 
-    private long maxMs() { return take != null ? RecShout.MAX_MS : MAX_MS[kind]; }
+    /** 该不该自己关了。@param piece 刚听完一小片 */
+    private void check(boolean piece) {
+        long now = Fuse.now();
+        int w = off.look(now, piece, song() != null, Fuse.heat(now));
+        if (w != AutoOff.NO) end(w);
+    }
 
     private void setFx(int mode) {
         fxMode = mode;
@@ -333,7 +340,7 @@ final class BallTalk {
                 int n = mic.read(buf);
                 if (n == Mic.GAP) {   // 手机那边一句说完了：把手里不满一片的先送出去，下一句重新从短片开始
                     if (acc.size() > 2) emit(tail(acc, pieces), frames - acc.size() / 2, mic, frames);
-                    if (kind != HOLD) tap.cut();
+                    if (kind() != HOLD) tap.cut();
                     acc.reset();
                     pieces = 0;
                     gap = true;
@@ -411,7 +418,7 @@ final class BallTalk {
         boolean spoke = talking.feed(pcm16k, pcm16k.length);
         if (take != null) {
             take.write(pcm16k, 0, pcm16k.length);
-            watchSilence(spoke);
+            heard(spoke);
             return;
         }
         MusicEngine m = song();
@@ -457,7 +464,7 @@ final class BallTalk {
         }
 
         /* 说话中途换了声音效果，从下一片起生效 */
-        int want = kind == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode;
+        int want = kind() == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode;
         if (want != fxMode) setFx(want);
         byte[] out;
         if (phone != null) {
@@ -468,7 +475,7 @@ final class BallTalk {
             for (int i = 0; i < x.length; i++) x[i] *= g;
             out = Rates.bytes(x);
         } else {
-            dsp.setMusicMode(kind == SING || want == WavUtil.VOICE_KTV);
+            dsp.setMusicMode(kind() == SING || want == WavUtil.VOICE_KTV);
             dsp.setContinuous(m != null);
             byte[] y = fx.process(dsp.process(raw));
             /* 叠在歌上的、带混响的不压平：那是唱歌，要留住轻重 */
@@ -481,32 +488,21 @@ final class BallTalk {
         Log.w(TAG, "片" + n + " 采集=" + TalkHost.dbfs(pRaw) + " 输出=" + TalkHost.dbfs(peak(out))
                 + (dsp == null ? " 手机" : " 门=" + String.format(java.util.Locale.US, "%.2f", dsp.gate())) + (m != null ? " 叠到歌上" : "") + how);
 
-        if (m != null) m.voice(out, raw, nano, kind != SING);
+        if (m != null) m.voice(out, raw, nano, kind() != SING);
         else {
-            tap.feed(pcm16k, spoke, kind == HOLD);
+            tap.feed(pcm16k, spoke, kind() == HOLD);
             /* 接通以后队列满了丢最旧，保实时不越拖越久；还没接通时先都留着 */
             for (int most = live != null || local != null ? LiveTalk.MAX_QUEUE : WAITING; queue.size() >= most; ) queue.poll();
             queue.offer(new Out(out, spoke));
         }
 
-        watchSilence(spoke);
+        heard(spoke);
     }
 
     /** @param spoke 刚才这一片里有没有人说话 */
-    private void watchSilence(boolean spoke) {
-        long nowTs = System.currentTimeMillis();
-        if (spoke) lastLoudAt = nowTs;
-        /* 说完了停顿够久就自己收尾。任一松手监视在线时不猜——松开事件会即时到达，
-           静音判决反而会切断说话停顿。两条监视都要判断，只看 ADB 会在 Binder 在线时误启用。 */
-        boolean keyUpOnline = HardKeyBinderMonitor.isReady() || VrKeyUpMonitor.isOnline();
-        if (silenceStopMs > 0 && !keyUpOnline
-                && nowTs - lastLoudAt > silenceStopMs
-                && nowTs - downMs > 1200 && !stopFlag) {
-            Log.w(TAG, "静音 " + (nowTs - lastLoudAt) + "ms → 自动收尾"
-                    + "（两条松手监视都不可用：拿不到松开事件）");
-            autoStopped = true;
-            end();
-        }
+    private void heard(boolean spoke) {
+        if (spoke) off.loud(Fuse.now());
+        check(true);
     }
 
     private int emitted;
@@ -550,10 +546,17 @@ final class BallTalk {
     }
 
     /** 松手：不再收新片，但已入队的推完再停（保住最后半句） */
-    void end() {
+    void end() { end(AutoOff.NO); }
+
+    /** @param w 不是人关的：为什么关了 */
+    private void end(int w) {
         /* 不能和 connect() 抢同一把锁：连接要一两秒，松手会卡住界面 */
         if (!stopping.compareAndSet(false, true)) return;
+        why = w;
         stopFlag = true;
+        if (w != AutoOff.NO) Log.w(TAG, "自动关麦：" + AutoOff.NAMES[w] + "，开了 " + elapsedMs() / 1000 + " 秒，" + off.still(Fuse.now()) / 1000 + " 秒没人说话，车外连着响了 " + Fuse.heat(Fuse.now()) / 1000 + " 秒");
+        /* 手机一直开着的话，这边关了它下一句又会打开，让它也停下来 */
+        if (phone != null && (w == AutoOff.HOT || w == AutoOff.LONG && kind() != HOLD)) PhoneLink.get(app).pause(off.say(w, false));
         if (phone != null) phone.close();       // 已经收到的照样送完，后面来的不要了
         new Thread(new Runnable() {
             @Override public void run() {
@@ -568,30 +571,31 @@ final class BallTalk {
                         : local != null ? "车内演练" : fail.length() > 0 ? fail : "叠在歌上";
                 disconnect();
                 Log.w(TAG, "喊话结束 " + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + "s · "
-                        + tail + (autoStopped ? " · 自动关麦" : ""));
+                        + tail + (why == AutoOff.NO ? "" : " · 自动关麦"));
                 /* 只清自己：收尾期间用户可能已经开了新会话，不能把新的顶掉 */
                 if (CURRENT == BallTalk.this) CURRENT = null;
-                listener.onTalkState(false, fail);
+                listener.onTalkState(false, fail.length() > 0 ? fail : off.say(why, false));
             }
         }, "ball-finish").start();
     }
 
-    /** 松手播出：录完了，整段处理好交给车外 */
+    /** 松手播出：录完了，整段处理好交给车外。没松手、自己停下来的不播，留在「最近说过的」里 */
     private void sendTake() {
         while (!queue.offer(END)) queue.poll();
         long t0 = System.currentTimeMillis();
         Clip c = dropped ? null : RecShout.tidy(take.toByteArray());
         /* 手机中途断线的，已经收到的照样播 */
         if (c != null) fail = "";
-        else if (!dropped && fail.length() == 0) fail = RecShout.TOO_SHORT;
+        String say = off.say(why, c != null);
+        if (c == null && !dropped && fail.length() == 0 && say.length() == 0) fail = RecShout.TOO_SHORT;
         if (CURRENT == this) CURRENT = null;
-        if (c != null) {
-            Log.w(TAG, "松手播出 录了 " + take.size() / (REC_RATE / 500) + "ms，掐头去尾剩 " + c.ms() + "ms，处理用了 " + (System.currentTimeMillis() - t0) + "ms");
-            TalkHost.get(app).sendClip(c);
-        } else {
-            ExtPlayer.get().hush();
-        }
-        listener.onTalkState(false, fail);
+        boolean play = c != null && AutoOff.plays(why);
+        if (c != null) Log.w(TAG, "松手播出 录了 " + take.size() / (REC_RATE / 500) + "ms，掐头去尾剩 " + c.ms() + "ms，处理用了 " + (System.currentTimeMillis() - t0) + "ms" + (play ? "" : "，没松手，不播"));
+        /* 手机一直开着、周围又吵，一段接一段播到放不下了：让手机也歇一会儿 */
+        if (play && phone != null && Fuse.rest(c.ms(), Fuse.now()) > 0) PhoneLink.get(app).pause(Fuse.HOT);
+        if (play) TalkHost.get(app).sendClip(c);
+        else ExtPlayer.get().hush();
+        listener.onTalkState(false, fail.length() > 0 ? fail : say);
         keep(c);
     }
 

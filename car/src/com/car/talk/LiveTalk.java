@@ -275,6 +275,11 @@ public class LiveTalk {
         return SAMPLE_RATE * CHUNK_MS / 1000 * 2;
     }
 
+    /** 放歌、放长声音也借这条通道，它们另外有地方计时 */
+    private final boolean counted;
+    LiveTalk() { this(true); }
+    LiveTalk(boolean counted) { this.counted = counted; }
+
     private volatile QnxClient up;        // 上传 + 还原
     private volatile QnxClient pl;        // 播放连接 A（时间表模式：两条轮转）
     private volatile QnxClient pl2;       // 播放连接 B
@@ -422,8 +427,33 @@ public class LiveTalk {
             Piece pc = new Piece(n, durMs, pcm, voice);
             while (!ready.offer(pc)) ready.poll();   // 播放追不上时丢最旧
         } else {
-            playOn(up, n);
+            playOn(up, new Piece(n, (int) Math.round(pcm.length / (double) (rate * 2) * 1000), pcm, voice));
         }
+    }
+
+    /**
+     * 这一片要不要拦下来。上面各种情况都会自己关麦（见 AutoOff），这里是最后一道：
+     * 不管哪里出了错，车外连着响到头了就不再放。放得出去的记上一笔，没人说话、也没多大声的不算。
+     */
+    private boolean full(Piece p) {
+        if (!counted) return false;
+        long now = Fuse.now();
+        if (Fuse.heat(now) >= Fuse.MOST_MS) {
+            Log.w(TAG, "play[" + p.n + "] 车外连着响太久，不放");
+            return true;
+        }
+        if (heard(p.pcm)) Fuse.ring(p.durMs, now);
+        return false;
+    }
+
+    /** 有 -38 dB 以上，车外听得见 */
+    private static boolean heard(byte[] pcm) {
+        double s = 0;
+        for (int i = 0; i + 1 < pcm.length; i += 2) {
+            int v = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
+            s += (double) v * v;
+        }
+        return s > 412.0 * 412 * (pcm.length / 2);
     }
 
     /**
@@ -562,7 +592,9 @@ public class LiveTalk {
     }
 
     /** 播放一个已就绪的分片，等到 wave 真正退出才返回 */
-    private void playOn(QnxClient c, int n) throws IOException {
+    private void playOn(QnxClient c, Piece p) throws IOException {
+        if (full(p)) return;
+        int n = p.n;
         String mark = playMark(n);
         if (firstPlayMs < 0) {
             firstPlayMs = System.currentTimeMillis() - startMs;
@@ -595,7 +627,7 @@ public class LiveTalk {
             try {
                 if (p == ROUSE) wake();
                 else if (seamless) launch(p);
-                else playOn(pl, p.n);
+                else playOn(pl, p);
             } catch (Exception e) {
                 Log.w(TAG, "播放[" + p.n + "] 失败: " + e.getMessage());
                 try { recoverPlayLinks(); }
@@ -629,6 +661,7 @@ public class LiveTalk {
         }
         long wait = sendAt - System.currentTimeMillis();
         if (wait > 0) sleep(wait);
+        if (full(p)) return;
 
         if (firstPlayMs < 0) {
             firstPlayMs = System.currentTimeMillis() - startMs;

@@ -56,6 +56,12 @@ public final class Wire implements Closeable {
         out = s.getOutputStream();
     }
 
+    /** 对方是从这台设备的哪个地址连进来的 */
+    public String here() {
+        java.net.InetAddress a = sock.getLocalAddress();
+        return a == null ? "" : a.getHostAddress();
+    }
+
     /** 从这一刻起两边都加密。key 只有这两台设备知道 */
     void secure(byte[] key, boolean car) {
         SecretKeySpec down = new SecretKeySpec(Arrays.copyOf(Pair.mac(key, "car>phone"), 16), "AES");

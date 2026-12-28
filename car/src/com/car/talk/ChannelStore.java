@@ -24,6 +24,9 @@ public final class ChannelStore {
     private static final String K_DIR  = "qnx_dir";
     private static final String K_CAR  = "qnx_car";
 
+    /** 这几项是这台车的接法，不是用户的喜好：恢复默认设置、紧急恢复原厂都留着，清掉了别的车型就再也连不上。改乱了有单独的「恢复默认」 */
+    static final String[] KEYS = {K_HOST, K_PORT, K_USER, K_PASS, K_DEV, K_VOL, K_FRAG, K_DIR, K_CAR};
+
     private ChannelStore() { }
 
     /** 进程/界面启动时调用一次：把已保存的通道参数装进 ChannelConfig */
@@ -92,11 +95,9 @@ public final class ChannelStore {
         ChannelConfig.resetDefaults();
         LiveTalk.invalidatePool();
         if (c != null) {
-            c.getApplicationContext().getSharedPreferences(SP, Context.MODE_PRIVATE)
-                    .edit()
-                    .remove(K_HOST).remove(K_PORT).remove(K_USER).remove(K_PASS)
-                    .remove(K_DEV).remove(K_VOL).remove(K_FRAG).remove(K_DIR).remove(K_CAR)
-                    .apply();
+            SharedPreferences.Editor e = c.getApplicationContext().getSharedPreferences(SP, Context.MODE_PRIVATE).edit();
+            for (String k : KEYS) e.remove(k);
+            e.apply();
         }
         Log.i(TAG, "通道已恢复默认: " + ChannelConfig.address());
     }

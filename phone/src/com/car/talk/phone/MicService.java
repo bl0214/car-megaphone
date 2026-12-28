@@ -28,6 +28,8 @@ public class MicService extends Service {
     static void stop(Context c) { mic = false; kick(c); }
     /** 刚允许了通知：之前发的那条系统没有显示，再发一次 */
     static void again(Context c) { if (mic || files) kick(c); }
+    /** 软件要退出了 */
+    static void quit(Context c) { mic = files = false; c.stopService(new Intent(c, MicService.class)); }
     static void files(Context c, boolean on) { if (files != on) { files = on; kick(c); } }
 
     private static void kick(Context c) {

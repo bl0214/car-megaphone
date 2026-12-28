@@ -444,8 +444,8 @@ function jobs(only) {
   return '<div style="height:.06rem"></div>' + list.map(function (j) {
     var run = j.state === 'run', p = run && j.size > 0 ? j.done / j.size * 100 : 0, log = j.kind === 'log';
     return '<div class="job ' + (j.state === 'bad' ? 'bad' : '') + '"><i style="width:' + p.toFixed(1) + '%"></i><div><div class="cut">' + esc(j.name) + '</div><div class="d cut">'
-      + (run ? (log ? '正在取日志' : j.done >= j.size && j.size > 0 ? '车机正在处理' : (j.up ? '正在传 ' : '正在取 ') + Math.floor(p) + '%') : j.state === 'wait' ? '排队中' : j.state === 'bad' ? esc(j.why) : j.kind === 'update' ? '已传到车机，' + (j.tap ? '去车机屏幕上点「安装」' : '车机闲下来就自己换上') : j.kind === 'bg' ? '车机的背景换好了' : j.up ? '已放进' + (WHERE[j.kind] || '车机') : log && !j.kept ? '打包好了，没存进「下载」' : '已存到手机的「下载」') + '</div></div>'
-      + (j.open ? '<button data-do="open:' + j.id + '">打开</button>' : log && j.state === 'ok' ? '<button data-do="share">发给别人</button>' : '') + '<button data-do="drop:' + j.id + '">' + (run || j.state === 'wait' ? '取消' : '收起') + '</button></div>';
+      + (run ? (log ? (j.packed ? '正在发给作者' : '正在取日志') : j.done >= j.size && j.size > 0 ? '车机正在处理' : (j.up ? '正在传 ' : '正在取 ') + Math.floor(p) + '%') : j.state === 'wait' ? '排队中' : j.state === 'bad' ? esc(j.why) : j.kind === 'update' ? '已传到车机，' + (j.tap ? '去车机屏幕上点「安装」' : '车机闲下来就自己换上') : j.kind === 'bg' ? '车机的背景换好了' : j.up ? '已放进' + (WHERE[j.kind] || '车机') : j.no ? '已经发给作者，编号 ' + esc(j.no) : j.fail ? '没发出去，' + esc(j.fail) : log && !j.kept ? '打包好了，没存进「下载」' : '已存到手机的「下载」') + '</div></div>'
+      + (j.open ? '<button data-do="open:' + j.id + '">打开</button>' : log && j.state === 'ok' && !j.no ? '<button data-do="share">发给别人</button>' : '') + '<button data-do="drop:' + j.id + '">' + (run || j.state === 'wait' ? '取消' : '收起') + '</button></div>';
   }).join('');
 }
 
@@ -535,7 +535,8 @@ var P = {
         : row('响度和音质', '', LOUD[U.loud] + (U.hd.way ? '，高清' : ''), 'page:loud') + row('声音效果', '', FX[S.fx], 'page:fx') + row('车机上怎么喊', '', WAY[S.shout_mode], 'page:way')
           + row('场景音效', '锁车、倒车、安全带、低电量时自动响', '', 'page:scene') + row('悬浮球', '', U.ball.on ? '显示' : '不显示', 'page:ball') + row('车机通用', '外观、演练模式、放歌和唱歌', '', 'page:look'))
       + '<div class="sub"><span>软件</span></div>' + row('AI 助手', '哪里不对先问它，还能帮着认信号', Q.ai ? '已填好' : '没填', 'page:mind') + row('背景', '手机和车机都能换成自己的图片或短视频', '', 'page:bg') + row('软件更新', '', news() ? '有新版 ' + esc(news()) : esc(Q.app), 'page:up')
-      + row('导出日志', '哪里不对时，把车机和手机的运行记录打成一包，发给别人看', '', 'logs') + row('致谢，提意见', '', '', 'page:about');
+      + row('上报问题', Q.tell ? '哪里不对，选一下，连同运行记录一起发给作者' : '哪里不对，选一下，连同运行记录打成一包发给别人', '', 'bug')
+      + row('导出日志', '只把车机和手机的运行记录打成一包', '', 'logs') + row('退出', '手机端、车机端都能完全退出。车机乱响、卡住时，也在这里让它紧急恢复原厂', '', 'quit') + row('致谢，提意见', '', '', 'page:about');
   },
   link: function () {
     return row(on() ? esc(Q.car) : '没连上车机', on() ? esc(Q.host) + (Q.version ? '，车机端 ' + esc(Q.version) : '') : esc(Q.why), btn(on() ? 'leave' : 'find', on() ? '断开' : '连接', 'small ' + (on() ? '' : 'hi')))
@@ -571,9 +572,9 @@ var P = {
       + (t ? btn('learn:' + t, (C.learned[t] ? '重新识别' : '识别') + LEARN[t].name + '信号', x.sig === 'learn' || x.sig === 'guess' ? 'hi big' : 'big') : '')
       + (x.at == null ? '' : set('剩多少时提醒', '', seg('sceneAt', x.at, [10, 15, 20, 30].map(function (n) { return [n, n + '%']; }))))
       + (x.out == null ? '' : set('在哪响', '', seg('sceneOut', here ? 0 : 1, [[0, '车里'], [1, '车外']])))
-      + (x.loop === null ? '' : row('一直响', '关掉就只响一次', sw('sceneLoop', x.loop)))
+      + (x.loop === null ? '' : row('一直响', (x.out === false ? '' : x.key === 'reverse' ? '20 秒后放慢，最多响 90 秒。' : '最多响 20 秒。') + '关掉就只响一次', sw('sceneLoop', x.loop)))
       + btn('sceneTest', here ? '车里试一下' : '车外试一下', here ? 'hi big' : 'go big') + grid('提示音', [['default', '默认提示音']].concat(chimes.map(function (c) { return ['chime:' + c.file, c.name]; }))) + grid('行车语', says.map(function (s) { return ['say:' + s.id, s.name]; }))
-      + (S.sounds.length ? grid('我的声音', S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })) : '');
+      + (S.sounds.length ? grid('我的声音，长的只放前 20 秒', S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })) : '');
   },
   ball: function () {
     var b = U.ball;
@@ -639,7 +640,7 @@ function carWay() { var v = Q.up.car.now; return /^1\.[0-4]\./.test(v) ? 0 : /^1
 /** 一个安装包：现在是哪一版，下一步能做什么 */
 function part(who) {
   var u = Q.up[who], car = who === 'car', st = u.state, text, bar = '', act = '';
-  var job = car && Q.jobs.filter(function (j) { return j.up && /^CarTalk-car-/.test(j.name); }).pop(), busy = job && (job.state === 'run' || job.state === 'wait');
+  var job = car && Q.jobs.filter(function (j) { return j.up && /-car-[\d.]+\.apk$/.test(j.name); }).pop(), busy = job && (job.state === 'run' || job.state === 'wait');
   if (!u.now) text = '连过一次车机才知道它是哪一版';
   else if (st === 'check') text = '正在问 GitHub 有没有新版';
   else if (st === 'get') {
@@ -713,10 +714,59 @@ function musicSheet() {
   });
 }
 
+/** 一直开着，车里的声音都会送出去，离喇叭近了还会绕圈：头一次先说清楚，再点一次才换过去 */
+function openSheet() {
+  sheet('换成一直开着？', function () {
+    return '<p class="para big">' + svg('warn') + '打开以后，手机听到有人说话就播到车外。车里聊天、放广播的声音也可能播出去，用完记得关。</p><p class="para">手机别放在车外喇叭旁边：放出来的声音又被手机听见，会一遍遍重复。听到重复就关掉，离远一点。</p>'
+      + '<p class="para">五分钟没人说话、车外连着响半分钟没停，或者开满半小时，会自己关掉。</p><div class="foot">' + btn('close', '还是按住说', 'hi') + btn('modeOk', '知道了，换过去') + '</div>';
+  });
+}
+
+/** 退出。车机的屏幕点不动了，从这里也能让它退出、恢复 */
+var leaving = '';
+function quitSheet() {
+  leaving = '';
+  sheet('退出', function () {
+    if (leaving === 'car') return '<p class="para">车机端的声音已经停了，收拾好放在车外系统里的文件就自己关掉。要用时在车机上打开「车外喊话」，手机会自己连上。</p><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
+    if (leaving === 'ask') return '<p class="para">车机上的声音马上停，自动响的全部关掉，放在车外系统里的文件清掉，旧版本换过的原厂锁车音换回去，然后车机端退出，开机也不再自己运行。车机自己的设置不动。</p>'
+      + '<p class="para">录音、音效、配对过的手机都留着，别的设置回到刚装好的样子。以后在车机上打开软件就能接着用。</p><div class="foot">' + btn('close', '先不恢复') + btn('quitGo:factory', '紧急恢复', 'hi') + '</div>';
+    var old = on() && /^1\.([0-7]|8\.0)\b/.test(Q.version);         // 车机端 1.8.1 以前没有这两样
+    return '<div class="stack">' + btn('quitGo:me', '退出手机端', '', 'off') + (on() && !old ? btn('quitGo:car', '让车机端退出', '', 'off') + btn('quitGo:ask', '让车机紧急恢复原厂', '', 'warn') : '') + '</div>'
+      + '<p class="para">' + (old ? '车机端更新到 1.8.1 以后，在这里也能让它退出、紧急恢复原厂。' : on() ? '车机端退出以后，悬浮球、场景音都不再工作，下次开机照常运行。乱响、卡住、怎么都停不下来，就用紧急恢复原厂。' : '连上车机以后，在这里也能让车机端退出。') + '</p>';
+  });
+}
+
+/**
+ * 上报问题：选一个最像的，说两句（不说也行），点一下就连日志一起发给作者，换回一个编号。
+ * 作者那边没开通时，打好包由人自己发出去
+ */
+var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '别的'], bug = {what: '', text: '', reach: '', go: false};
+/** 重画之前先把写了一半的收好 */
+function bugKeep() { ['text', 'reach'].forEach(function (k) { var e = $('#bug_' + k); if (e) bug[k] = e.value; }); }
+function logJob() { return Q.jobs.filter(function (x) { return x.kind === 'log'; }).pop(); }
+function bugSheet() {
+  var j = logJob();
+  bug.go = !!j && j.told && (j.state === 'wait' || j.state === 'run');
+  sheet('上报问题', function () {
+    var j = logJob(), run = !j || j.state === 'wait' || j.state === 'run';
+    if (!bug.go) return '<div class="pick">' + WHAT.map(function (t, i) { return '<button class="' + (t === bug.what ? 'cur' : '') + '" data-do="bugWhat:' + i + '">' + t + '</button>'; }).join('') + '</div><div style="height:.1rem"></div>'
+      + '<textarea class="field" id="bug_text" maxlength="500" placeholder="几点、在做什么、听到什么，不写也行">' + esc(bug.text) + '</textarea><div style="height:.1rem"></div>'
+      + '<input class="field" id="bug_reach" maxlength="60" autocomplete="off" placeholder="怎么联系你，不填也行" value="' + esc(bug.reach) + '">'
+      + '<p class="para">' + (Q.tell ? '点了才会发，只发给作者。' : '') + '里面有设备名称、局域网地址、传过的文件名和最近点过什么，没有录音，没有配对钥匙。' + (on() ? '' : '现在没连车机，只有手机的记录，连上再报更容易查清楚。') + '</p>'
+      + '<div class="foot">' + btn('close', '先不报') + btn('bugGo', Q.tell ? '发给作者' : '打包，发给别人', 'hi') + '</div>';
+    if (run) return '<p class="para">' + (j && j.packed ? '包打好了，正在发给作者。' : on() ? '车机正在自己检查一遍，再连同最近几天的运行记录一起取过来，大约要二十秒。只读取，不改车上任何东西。' : '正在打包。') + (Q.tell ? '可以关掉这一页，编号在「文件」里也看得到。' : '') + '</p>';
+    if (j.state === 'bad') return '<p class="para">' + esc(j.why) + '。</p><div class="foot">' + btn('bugGo', '再试一次', 'hi') + '</div>';
+    var less = j.why ? '<p class="para">这一包里只有手机的记录，没有车机的：' + esc(j.why) + '。</p>' : '';
+    if (j.no) return '<p class="para told">发给作者了，编号 <b>' + esc(j.no) + '</b></p><p class="para">想追问进展，把编号告诉作者就行。</p>' + less + '<div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
+    if (j.fail) return '<p class="para">没发出去：' + esc(j.fail) + '。日志包还在手机上。</p>' + less + '<div class="foot">' + btn('share', '发给别人') + btn('bugAgain', '再发一次', 'hi') + '</div>';
+    return '<p class="para">打包好了' + (j.kept ? '，也存到了手机的「下载」：' + esc(j.name) : '') + '。写的那几句也在里面。</p>' + less + '<div class="foot">' + btn('close', '知道了') + btn('share', '发给别人', 'hi') + '</div>';
+  });
+}
+
 /** 导出日志。车机上点「发到手机」时也会打开它 */
 function logSheet() {
   sheet('导出日志', function () {
-    var j = Q.jobs.filter(function (x) { return x.kind === 'log'; }).pop();
+    var j = logJob();
     if (!j || j.state === 'wait' || j.state === 'run') return '<p class="para">' + (on() ? '车机正在自己检查一遍，再连同最近几天的运行记录一起取过来，大约要二十秒。只读取，不改车上任何东西。可以关掉这一页，好了在「文件」里。' : '正在打包') + '</p>';
     if (j.state === 'bad') return '<p class="para">' + esc(j.why) + '。</p><div class="foot">' + btn('logGo', '再试一次', 'hi') + '</div>';
     return '<p class="para">' + (j.kept ? '存到手机的「下载」了：' + esc(j.name) : '打包好了。没有存储权限，没存进手机的「下载」，直接发给别人就行。') + '</p>' + (j.why ? '<p class="para">这一包里只有手机的记录，没有车机的：' + esc(j.why) + '。</p>' : '')
@@ -846,7 +896,12 @@ var Do = {
   host: hostSheet,
   hostGo: function () { api('me/join', {host: $('#hostText').value}).then(function (d) { if (d.ok) { closeSheet(); page = ''; go('talk'); } }); },
   mic: function () { api('me/mic'); },
-  mode: function (v) { if (Q.always) api('me/always', {on: false}); api('me/set', {mode: v}).then(pull); },
+  mode: function (v) {
+    if (v === 'open' && !Q.opened) return openSheet();
+    if (Q.always) api('me/always', {on: false});
+    api('me/set', {mode: v}).then(pull);
+  },
+  modeOk: function () { closeSheet(); api('me/set', {mode: 'open', opened: true}).then(pull); },
   defer: function (v) {
     api('me/set', {defer: v === '1'}).then(pull);
     toast(v === '1' ? '说完再播：最响，没有回声，车外晚几秒响' : '边说边播：车外比嘴晚一两秒');
@@ -968,6 +1023,20 @@ var Do = {
   logs: function () { api('me/logs').then(function (d) { if (d.ok) window.__logs(); }); },
   logGo: function () { api('me/logs').then(pull); },
   share: function () { api('me/share'); },
+  bug: bugSheet,
+  bugWhat: function (i) { bugKeep(); bug.what = WHAT[i]; sheetPaint(); },
+  bugGo: function () {
+    bugKeep();
+    if (!bug.what) return toast('先选一个最像的');
+    api('me/logs', {say: {what: bug.what, text: bug.text.trim(), reach: bug.reach.trim()}}).then(function (d) { if (d.ok) pull().then(function () { bug.go = true; if (sheetPaint) sheetPaint(); }); });
+  },
+  bugAgain: function () { api('me/logs', {again: true}).then(pull); },
+  quit: quitSheet,
+  quitGo: function (how) {
+    if (how === 'me') return api('me/quit');
+    if (how === 'ask') { leaving = how; return sheetPaint(); }
+    api('car/quit', {factory: how === 'factory'}).then(function (d) { if (d.ok) { leaving = 'car'; if (sheetPaint) sheetPaint(); } });
+  },
   hd: hdSheet,
   hdOp: function (op) {
     if (op === 'plain') return api('car/hd', {way: 0});
@@ -1009,6 +1078,7 @@ var HELP = {
   sandbox: far(function (v) { Do.sandbox(v); return true; }),
   nr: far(function (v) { act('car.nr', v); return true; }),
   logs: function () { Do.logs(); },
+  report: function () { bugSheet(); },
   update: function () { HELP.page('up'); Do.up('check'); },
   issue: function () { Do.issues(); }
 };
@@ -1065,6 +1135,8 @@ window.volKey = function (d) {
   toast({talk: '车外喊话音量 ', sfx: '音效音量 ', level: '伴奏音量 '}[k] + v);
 };
 
+/** 什么时候碰的，按触摸自己记的时间算。页面一忙，轮到它处理时已经晚了，点一下会被当成按住 */
+function stamp(e) { return e.timeStamp || performance.now(); }
 document.addEventListener('pointerdown', function (e) {
   touchAt = Date.now();
   var el = e.target.closest('.lvl') || e.target.closest('.bar');
@@ -1096,7 +1168,7 @@ document.addEventListener('pointerdown', function (e) {
   $('#stage').classList.add('down');
   api('me/buzz', null, true);
   if (Q.mode === 'open') { press = {tap: true, id: e.pointerId}; return; }
-  press = {live: true, at: Date.now(), y: e.clientY, id: e.pointerId};
+  press = {live: true, at: Date.now(), t: stamp(e), y: e.clientY, id: e.pointerId};
   wave.length = 0;
   api('me/hold', {on: true}).then(function (d) { if (!d.ok) { press = null; paint(); } });
   paint();
@@ -1120,7 +1192,7 @@ function release(e) {
     return;
   }
   if (!press || press.id !== e.pointerId) return;
-  var p = press, quick = Date.now() - p.at < 250;
+  var p = press, quick = stamp(e) - p.t < 250;
   press = null;
   if ($('#stage')) $('#stage').classList.remove('down');
   if (p.rec) {

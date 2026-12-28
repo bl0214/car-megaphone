@@ -18,6 +18,7 @@ import java.util.Map;
  *
  * 车外喇叭同一时刻只允许一个声音，所以这里也只允许一个任务，新任务会先停掉旧的。
  * 停止靠结束我们自己启动的那个播放进程（按进程号），松手即静。
+ * 没人停的话自己也会停：放之前、放的时候都要过 {@link Fuse} 这一关。
  */
 final class ExtPlayer {
     private static final String TAG = "ExtPlayer";
@@ -51,8 +52,10 @@ final class ExtPlayer {
         final int kind;
         final String id, label;
         int gapMs = 0;
-        /** 播放几遍，0 = 一直循环 */
+        /** 播放几遍，0 = 循环，直到有人停、条件没了、或者响得够久（见 Fuse.gap） */
         int rounds = 1;
+        /** 场景音循环的，从头一声起最多重复到多久；0 = 照一般的 */
+        int most = 0;
         /** 喇叭被系统占用时最多等多久 */
         int busyWaitMs = 900;
         /** 指定用哪种高清参数放（试听高清音质用），0 = 按设置来 */
@@ -64,8 +67,12 @@ final class ExtPlayer {
         volatile int round;
         volatile long startAt;
         volatile int durMs;
+        /** 一共响了多久 */
+        volatile long rang;
         /** 录的时候已经提醒过太长了，播的时候不再说一遍 */
         boolean told;
+        /** 不是放完的，也不是人停的：为什么停了，给人看的一句话 */
+        volatile String over = "";
         /** 刚说的话的样子，界面画音波用；音效没有 */
         int[] outline;
         /** 这一遍前面垫多久低音，见 Outside。force 不是负数就照它的（量喇叭多久才醒时用） */
@@ -193,20 +200,32 @@ final class ExtPlayer {
             current = j;
         }
         j.lead = lead(j);
+        long first = Fuse.now();
         try {
             while (!j.stop && (j.rounds == 0 || j.round < j.rounds) && (j.hold == null || j.hold.ok())) {
                 j.durMs = src.ms();
                 if (j.durMs <= 0) break;
                 j.round++;
                 Route r = route;
-                if ((r == null || !r.play(j, src)) && !playHd(j, src)) {
-                    if (j.durMs > LONG_MS) playLong(j, src.get(RATE));
-                    else playShort(j, src.get(RATE), RATE, QnxClient.activeWaveArgs());
+                if (r == null || !r.play(j, src)) {
+                    long rest = j.round == 1 ? Fuse.rest(j.durMs, Fuse.now()) : 0;
+                    if (rest > 0) throw new IOException(Fuse.later(rest));
+                    if (!playHd(j, src)) {
+                        if (j.durMs > LONG_MS) playLong(j, src.get(RATE));
+                        else playShort(j, src.get(RATE), RATE, QnxClient.activeWaveArgs());
+                    }
                 }
+                j.rang += j.durMs;
+                if (j.round == 1) first = Fuse.now() - j.durMs - j.lead;          // 头一遍可能要先传文件，传的工夫不算
                 if (j.rounds == 0 || j.round < j.rounds) {
+                    long gap = j.rounds == 0 ? Fuse.gap(j.most, j.rang, Fuse.now() - first, j.durMs, j.gapMs) : j.gapMs;
+                    if (gap < 0) {
+                        if (!j.stop) j.over = j.most > 0 ? "重复了 " + j.most / 1000 + " 秒，先停了" : "循环放满 " + Fuse.LOOP_MS / 1000 + " 秒，自动停了";
+                        break;
+                    }
                     /* 两遍之间停得久，喇叭又歇了，下一遍前面还要垫；垫的时间算在停顿里 */
-                    j.lead = j.gapMs > Outside.NAP_MS ? Outside.wakeMs : 0;
-                    pause(j, Math.max(0, j.gapMs - j.lead));
+                    j.lead = gap > Outside.NAP_MS ? Outside.wakeMs : 0;
+                    pause(j, (int) Math.max(0, gap - j.lead));
                 }
             }
         } finally {
@@ -248,16 +267,24 @@ final class ExtPlayer {
         }
         int pid = launch(j, wav, f, rate, args);
         if (pid <= 0) return;
-        long end = j.startAt + j.durMs + EDGE_MS;
+        /* 等多久用只往前走的钟数：车机联网后会改系统时间，照那个等可能等上几个小时 */
+        long left = j.startAt + j.durMs - System.currentTimeMillis(), end = Fuse.now() + left + EDGE_MS;
         Outside.sounds(j.startAt + j.durMs);
-        while (!j.stop && System.currentTimeMillis() < end) {
-            if (j.hold != null && !j.hold.ok()) j.stop = true;
-            else sleep(15);
-        }
-        if (System.currentTimeMillis() < end) {
+        Fuse.ring(left, Fuse.now());
+        while (!j.stop && Fuse.now() < end) if (enough(j)) j.stop = true; else sleep(15);
+        if (Fuse.now() < end) {
             command(QnxClient.buildKill(pid));
             Outside.sounds(System.currentTimeMillis());
+            Fuse.quiet(Fuse.now());
         }
+    }
+
+    /** 放到一半要不要停：等的那个条件没了（退出倒挡），或者车外连着响太久了 */
+    private static boolean enough(Job j) {
+        if (j.hold != null && !j.hold.ok()) return true;
+        if (Fuse.heat(Fuse.now()) < Fuse.MOST_MS) return false;
+        j.over = Fuse.HOT;
+        return true;
     }
 
     /** 启动播放。启动后马上确认进程还在：喇叭被占用时它会立刻退出，等一下再试 */
@@ -304,17 +331,20 @@ final class ExtPlayer {
             s.launch();
             j.startAt = System.currentTimeMillis() + (s instanceof PieceOut ? PieceOut.PUSH_LEAD_MS : 0) + j.lead;
             j.sounding = true;
-            long end = j.startAt + j.durMs + EDGE_MS + 200, check = j.startAt + 4000;
-            while (!j.stop && System.currentTimeMillis() < end) {
+            long now = Fuse.now(), left = j.startAt + j.durMs - System.currentTimeMillis(), end = now + left + EDGE_MS + 200, check = now + left - j.durMs + 4000;
+            Fuse.ring(left, now);
+            while (!j.stop && Fuse.now() < end) {
+                if (enough(j)) { j.stop = true; break; }
                 sleep(20);
-                if (System.currentTimeMillis() > check) {
-                    check = System.currentTimeMillis() + 4000;
+                if (Fuse.now() > check) {
+                    check = Fuse.now() + 4000;
                     if (check < end && !s.checkAlive()) throw new IOException("车外播放被系统打断");
                 }
             }
         } finally {
             s.stop();
             Outside.sounds(System.currentTimeMillis());
+            Fuse.quiet(Fuse.now());
         }
     }
 
@@ -507,8 +537,8 @@ final class ExtPlayer {
     boolean linked() { return link != null && link.isOpen(); }
 
     private static void pause(Job j, int ms) {
-        long end = System.currentTimeMillis() + ms;
-        while (!j.stop && System.currentTimeMillis() < end) sleep(Math.min(20, Math.max(1, end - System.currentTimeMillis())));
+        long end = Fuse.now() + ms;
+        while (!j.stop && Fuse.now() < end) sleep(Math.min(20, Math.max(1, end - Fuse.now())));
     }
 
     private static void sleep(long ms) {

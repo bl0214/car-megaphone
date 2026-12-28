@@ -84,8 +84,8 @@ jobs:
           v() { grep -oE 'versionName="[^"]+' "$1/AndroidManifest.xml" | cut -d'"' -f2; }
           mkdir -p dist
           # 先打手机端，它会放进车机端里，手机扫车机上的码就能装
-          ( bash tools/build-phone.sh "$(pwd -W)/dist/CarTalk-phone-$(v phone)$TAIL.apk" &&
-            bash tools/build-car.sh "$(pwd -W)/dist/CarTalk-car-$(v car)$TAIL.apk" ) 2>&1 | tee "$RUNNER_TEMP/log.txt" || {
+          ( bash tools/build-phone.sh "$(pwd -W)/dist/car-megaphone-phone-$(v phone)$TAIL.apk" &&
+            bash tools/build-car.sh "$(pwd -W)/dist/car-megaphone-car-$(v car)$TAIL.apk" ) 2>&1 | tee "$RUNNER_TEMP/log.txt" || {
             { grep -iE "error|exception|错误" "$RUNNER_TEMP/log.txt" | tail -5; tail -n 3 "$RUNNER_TEMP/log.txt"; } | sed 's/^/::error::/'; exit 1; }
           cd dist && sha256sum *.apk | tee SHA256.txt
       - if: always()
@@ -96,12 +96,21 @@ jobs:
           name: 安装包
           path: dist
           if-no-files-found: error
+      # 更新的代码要是坏了，发出去就再也叫不回来，所以还要试从这一版换到以后的新版
+      - name: 做几个试更新用的包
+        run: bash tools/make-ladder.sh dist ladder
+      - uses: actions/upload-artifact@v7
+        with:
+          name: 试更新用
+          path: ladder
+          retention-days: 3
+          if-no-files-found: error
 
   emulator:
     name: 装到模拟器（Android ${{ matrix.android }}）
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -112,6 +121,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with: {name: 安装包, path: dist}
+      - uses: actions/download-artifact@v8
+        with: {name: 试更新用, path: ladder}
       - name: 取上一个发布版，试试能不能换成这一版
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,7 +136,7 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           disable-animations: true
-          script: bash tools/smoke.sh dist/CarTalk-car-*.apk dist/CarTalk-phone-*.apk shots last
+          script: bash tools/smoke.sh dist/car-megaphone-car-*.apk dist/car-megaphone-phone-*.apk shots last ladder
       - if: '!cancelled()'
         uses: actions/upload-artifact@v7
         with:

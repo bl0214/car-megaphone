@@ -85,7 +85,13 @@ const STEPS = {
     check((await h1()) === '按住说话' && await js('__phone.sent[__phone.sent.length-1].drop'), '松手后能重新来');
   },
   async open() {
-    await tap(doing('mode:open')); await shot('open');
+    await tap(doing('mode:open')); await sleep(200);
+    check(await js('Q.mode') === 'hold' && await js(`!!document.querySelector('[data-do=modeOk]')`), '头一次换成一直开着：先说清楚会怎样'); await shot('sheet-open');
+    await tap(doing('close')); check(await js('Q.mode') === 'hold', '不换就还是按住说');
+    await tap(doing('mode:open')); await tap(doing('modeOk')); await sleep(200);
+    check(await js('Q.mode') === 'open' && !await js('sheetPaint'), '点了知道才换过去');
+    await tap(doing('mode:hold')); await tap(doing('mode:open')); await sleep(200);
+    check(await js('Q.mode') === 'open' && !await js('sheetPaint'), '以后再换不用再问'); await shot('open');
     const [x, y] = await key();
     await touch('touchStart', x, y); await sleep(50); await touch('touchEnd'); await sleep(300);
     check(await js('Q.always'), '点一下打开');
@@ -188,6 +194,24 @@ const STEPS = {
     await tap('[data-tab=file]'); await sleep(200); check(await js(`!!document.querySelector('.job [data-do=share]')`), '「文件」里也看得到这一包');
     await tap('[data-tab=talk]'); await js('__logs()'); await sleep(300); check((await text('#sheet h2')) === '导出日志', '车机上点了发到手机，手机自己翻到这一页'); await tap(doing('close'));
     await js(`__phone.d.phase='none';__me()`); await sleep(300); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('logs')); await sleep(2100); check((await text('#sheet')).includes('没有车机的：没连上车机'), '没连着车机也能导，说明里面缺什么'); await shot('logs-alone');
+    /* 退出：手机端、车机端都能；紧急恢复要再问一次 */
+    await tap(doing('close')); await tap(doing('quit')); await sleep(200); check(await js(`!!document.querySelector('[data-do="quitGo:me"]') && !document.querySelector('[data-do="quitGo:car"]')`), '没连着车机时，只能退出手机端'); await tap(doing('close'));
+    for (const v of ['1.7.0', '1.8.0', '1.8.0+pre1']) { await open('?oldcar=' + v); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('quit')); await sleep(200); check(/车机端更新到 1\.8\.1 以后/.test(await text('#sheet')) && !await js(`!!document.querySelector('[data-do="quitGo:car"]')`), '车机端太旧，不认识退出：说清楚，不放按不动的按钮，' + v); await tap(doing('close')); }
+    await open('?oldcar=1.8.1'); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('quit')); await sleep(200); await shot('quit');
+    await tap(doing('quitGo:ask')); await sleep(100); check(await js('!__mock.d.quit') && /先不恢复/.test(await text('#sheet')), '让车机紧急恢复原厂：先说清楚，再点一次才做'); await shot('quit-ask');
+    await tap(doing('quitGo:factory')); await sleep(200); check(await js('__mock.d.quit.factory') === true && /自己关掉/.test(await text('#sheet')), '车机紧急恢复原厂'); await shot('quit-done'); await tap(doing('close'));
+    await tap(doing('quit')); await tap(doing('quitGo:car')); await sleep(200); check(await js('__mock.d.quit.factory') === false, '让车机端退出'); await tap(doing('close'));
+    await tap(doing('quit')); await tap(doing('quitGo:me')); await sleep(100); check(await js('__phone.quit'), '退出手机端'); await tap(doing('close'));
+    /* 上报问题：作者那边开通了就一点发过去，没开通就打包让人自己发 */
+    await open('?tell=1'); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('bug')); await sleep(200); check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 8 && !await js('__phone.say'), '上报问题：先选哪里不对，没点发送之前什么都不发'); await shot('say');
+    await tap(doing('bugGo')); await sleep(100); check(!await js('__phone.say'), '没选就点发送：提醒先选'); await js(`document.querySelector('#bug_text').value='昨晚八点充电时响了三次'`); await tap(doing('bugWhat:1')); await sleep(100);
+    check(await js(`document.querySelector('#bug_text').value`) === '昨晚八点充电时响了三次' && await js(`document.querySelector('#sheet .cur').textContent`) === '不该响的响了', '选了一个，写了一半的字还在'); await js(`document.querySelector('#bug_reach').value='微信 abc'`); await shot('say-full');
+    await tap(doing('bugGo')); await sleep(300); check(JSON.stringify(await js('__phone.say')) === '{"what":"不该响的响了","text":"昨晚八点充电时响了三次","reach":"微信 abc"}' && /大约要二十秒/.test(await text('#sheet')), '点一下：打包，写的话一起带上'); await sleep(1700);
+    check(/正在发给作者/.test(await text('#sheet')), '打好包接着就发'); await sleep(1300); check(/编号 R1228-7KQM/.test(await text('#sheet')), '发好了给一个编号'); await shot('say-done'); await tap(doing('close'));
+    await tap('[data-tab=file]'); await sleep(200); check(/已经发给作者，编号 R1228-7KQM/.test(await body()), '「文件」里也查得到编号');
+    await open('?tell=1&net=0'); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('bug')); await tap(doing('bugWhat:0')); await tap(doing('bugGo')); await sleep(3500); check(/没发出去：连不上网/.test(await text('#sheet')) && await js(`!!document.querySelector('#sheet [data-do=share]')`), '没发出去：说原因，也能发给别人'); await shot('say-bad');
+    await tap(doing('bugAgain')); await sleep(1800); check(/编号 R1228-7KQM/.test(await text('#sheet')), '再发一次不用重新打包'); await tap(doing('close'));
+    await open('?x=1'); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('bug')); await tap(doing('bugWhat:7')); await tap(doing('bugGo')); await sleep(2100); check(/写的那几句也在里面/.test(await text('#sheet')) && await js(`!!document.querySelector('#sheet [data-do=share]')`), '还没开通直接上报：打好包，自己发给别人'); await shot('say-pack'); await tap(doing('close'));
     await open('?nokeep=1'); await tap('[data-tab=setup]'); await sleep(200); await tap(doing('logs')); await sleep(2100); check((await text('#sheet')).includes('没存进手机的「下载」') && await js(`!!document.querySelector('#sheet [data-do=share]')`), '没有存储权限也能发给别人'); await shot('logs-nokeep');
   },
   async setup() {
@@ -226,7 +250,7 @@ const STEPS = {
   async takes() {
     const n = () => js(`document.querySelectorAll('.ten button').length`);
     await tap(doing('takes')); await sleep(200); await shot('takes');
-    check(await n() === 6 && await js(`document.querySelector('.ten button').className`) === 'cur' && /车里/.test(await text('.ten')) && /小米 14/.test(await text('.ten')), '车里说的、手机说的都在，先选中最新的一句');
+    check(await n() === 6 && await js(`document.querySelector('.ten button').className`) === 'cur' && /车里/.test(await text('.ten')) && /小米 14/.test(await text('.ten')) && await js(`[].every.call(document.querySelectorAll('.ten .at .n'),function(x){return /^(\\d+ 月 \\d+ 日 )?\\d{1,2}:\\d\\d$/.test(x.textContent)})`), '车里说的、手机说的都在，几点说的写着，先选中最新的一句');
     await tap(doing('had:t2')); await tap(doing('hadOp:listen')); await sleep(100); check(await js('__mock.d.cabin') === 'take:t2' && !await js('__mock.d.now'), '先在车里听一遍');
     await tap(doing('hadOp:out')); await sleep(300); check(await js('__mock.d.now.id') === 'take:t2' && await js(`!!document.querySelector('[data-do="hadOp:stop"]')`), '再播到车外，随时能停'); await tap(doing('hadOp:stop')); await sleep(200);
     await tap(doing('hadOp:save')); await sleep(400); check(await js('S.sounds.filter(function(x){return x.voice}).length') === 3 && /已存，去看看/.test(await text('#sheet')), '一点就存为预设'); await shot('takes-saved');
@@ -239,7 +263,7 @@ const STEPS = {
   /* 车辆信号、试车、识别 */
   async signal() {
     await tap('[data-tab=setup]'); await sleep(200); await tap(doing('page:scene')); await sleep(200); await tap(doing('page:sig')); await sleep(200); await shot('sig');
-    check(await js(`document.querySelectorAll('.now>div').length`) === 7 && /现在/.test(await text('.scroll')) && /响过了/.test(await text('.scroll')), '车辆信号：现在读到什么，最近认出了什么');
+    check(await js(`document.querySelectorAll('.now>div').length`) === 7 && /现在/.test(await text('.scroll')) && /响过了/.test(await text('.scroll')) && await js(`[].filter.call(document.querySelectorAll('.v.n'),function(x){return /^(\\d+ 月 \\d+ 日 )?\\d{1,2}:\\d\\d:\\d\\d$/.test(x.textContent)}).length`) === 4, '车辆信号：现在读到什么，最近几点几分认出了什么');
     await tap(doing('trial:1')); await sleep(200); await shot('sig-trial'); check(await js('__mock.scene.trial.on') && /还有 1[45]:/.test(await text('.set')), '在手机上开始试车');
     await tap(doing('mark:刚挂了倒挡')); check(await js('__mock.d.marks.join()') === '刚挂了倒挡', '没念出来的，点一下记进日志');
     await tap(doing('trial:0')); await tap(doing('pastClear')); await sleep(200); check(!await js('__mock.scene.trial.on') && /还没有认出过/.test(await text('.scroll')), '结束试车，清掉记录');

@@ -37,7 +37,7 @@ check(uCar.length > 20 && !lack(uCar, open).length, '用到的车机接口都对
 /* diag：1.0.0 的手机端还在用，现在的手机端改成导出日志了 */
 check(!lack(open, uCar.concat('diag')).length, '车机没有对手机多开放什么', lack(open, uCar.concat('diag')).join(' '));
 check(!lack(open, native).length, '开放的接口车机真的有', lack(open, native).join(' '));
-check(!open.some(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)), '开车里话筒、改连接参数、恢复出厂都不开放', open.filter(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)).join(' '));
+check(!open.some(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)), '开车里话筒、改连接参数、恢复默认设置都不开放', open.filter(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)).join(' '));
 
 console.log('== 字段');
 const puts = src => all(/put\("(\w+)"/g, src);
@@ -91,6 +91,8 @@ check(!lack(all(/\bb\.(\w+)/g, back2).concat(all(/\b(?:BG|CB)\.(\w+)/g, ui)), al
 check(/<script src="back\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景，再装界面');
 
 console.log('== 页面');
+const twin = require('../../tools/dups.js')({back: back2, learn, mind, ui});
+check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
 const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
@@ -120,6 +122,9 @@ check(/^\d+\.\d+\.\d+(\.[1-9]\d*)?$/.test(name), '版本号是三个数，重新
 const git = (...a) => require('child_process').spawnSync('git', a, {cwd: ROOT, encoding: 'utf8'}).stdout || '';
 const last = git('describe', '--tags', '--abbrev=0', '--match', 'v*').trim(), was = last ? ver(git('show', last + ':phone/AndroidManifest.xml')) : ['', 0];
 check(name === was[0] ? num === was[1] : num > was[1], '每发布一次，代号都更大', num + (last ? '，' + last + ' 是 ' + was[1] : '，这里没有标签，发布时再比'));
+/* 装着 1.8.0 pre1 的，是从代号倒推版本号：对不上的话，新版起不来、退回去以后，会一直问要不要更新 */
+const [v1, v2, v3, v4] = (name + '.0').split('.').map(Number), code2 = v1 * 10000 + v2 * 100 + v3 * 10 + v4;
+check(num === code2 || v3 > 9 || v4 > 9 || code2 <= was[1], '代号照着版本号写，旧版倒推得出来', num + (num === code2 ? '' : '，该是 ' + code2));
 check([manifest, cm].every(m => m.includes('android:authorities="' + m.match(/package="([^"]+)"/)[1] + '.give"') && /android:name="com\.car\.talk\.link\.Give"[\s\S]{0,120}exported="false"/.test(m) && m.includes('REQUEST_INSTALL_PACKAGES')), '安装包和日志包只递给点名的软件');
 const parts = all(/android:name="\.(\w+)"/g, manifest), perms = all(/uses-permission android:name="android\.permission\.(\w+)"/g, manifest);
 check(parts.every(p => java[p]), '清单里的组件都有代码', parts.join(' '));

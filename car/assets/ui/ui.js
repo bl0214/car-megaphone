@@ -350,11 +350,11 @@ V.sound = {
           + (edit === 'manage' ? '<svg class="ico" viewBox="0 0 24 24"><path fill-rule="evenodd" d="' + ICON.edit + '"/></svg>' : tinyWave(x.wave)) + '</button>';
       }).join('') + '</div>' : '<div class="empty"><div class="b">还没有音效</div>从右边添加，或者先用自带的几个' + btn('builtins', '放入自带音效') + '</div>');
     }
-    if (!drag) put($('.side'), '<div class="adds">' + [['goRec', '录一段', 'mic'], ['tts', '打字转语音', 'type'], ['phone', '手机传入', 'phone'], ['files', 'U 盘导入', 'usb']].map(function (x) {
+    if (!drag) put($('.side'), '<div class="adds">' + [['goRec', '录一段', 'mic'], ['tts', '打字转语音', 'type'], ['phone:in', '手机传入', 'phone'], ['files', 'U 盘导入', 'usb']].map(function (x) {
       return '<button data-do="' + x[0] + '">' + svg(x[2]) + x[1] + '</button>';
     }).join('') + '</div><div class="grow"></div>'
       + (kind === 'say' ? '<div class="lab">自带的句子用谁的声音</div>' + seg('set.say_who', SAY.who, [['f', '女声'], ['m', '男声']])
-        : '<div class="line" style="border:0"><div><div class="t">循环播放</div><div class="d">一直响，再点一下停</div></div>' + sw('loop', loop) + '</div>')
+        : '<div class="line" style="border:0"><div><div class="t">循环播放</div><div class="d">最多响一分钟，再点一下提前停</div></div>' + sw('loop', loop) + '</div>')
       + (kind === 'say' ? lvl('talk', '喊话音量', S.vol.talk) : lvl('sfx', '音效音量', S.vol.sfx))
       + (edit ? btn('edit:', '完成', 'hi') : '<div class="two">' + btn('edit:home', '挑到首页') + ((kind === 'say' ? own : sfx).length ? btn('edit:manage', '改名、删除') : '') + '</div>'));
   },
@@ -397,7 +397,7 @@ V.song = {
     put($('.b', mic), on ? '麦克风开着' : '开麦唱');
     put($('.sub', mic), on ? '点一下关麦' : busy ? '跟着车里的歌唱，车外听到的是合在一起的' : '先放歌，再开麦');
     if (!drag) put($('.lvls'), lvl('level', '伴奏', M.level) + lvl('talk', '人声', S.vol.talk));
-    put($('.songs header'), btn('phone', '手机传歌', '', 'phone') + btn('scan', M.scanning ? '正在找' : '重新找歌'));
+    put($('.songs header'), btn('phone:in', '手机传歌', '', 'phone') + btn('scan', M.scanning ? '正在找' : '重新找歌'));
     put($('.songs .scroll'), (S.store ? '' : '<div class="perm"><p>还没允许读取存储，U 盘和车机里的歌看不到</p>' + btn('perm', '去允许', 'hi') + '</div>') + (songs || []).map(function (x) {
       return '<button class="item ' + (t && t.id === x.id ? 'cur' : '') + '" data-do="pickSong:' + x.id + '"><div><div class="t cut">' + esc(x.title)
         + '</div><div class="d cut">' + esc(x.artist || x.from) + '</div></div><div class="n">' + (x.dur ? clock(x.dur) : '') + '</div></button>';
@@ -451,7 +451,7 @@ V.scene = {
     }).join(''));
     if (!x) return carPage();
     var last = C.last_key === x.key && C.last_note ? '上次：' + C.last_note + '（' + ago(C.last_at) + '）' : '', here = x.out === false, topic = x.learn;
-    put($('.detail .top'), '<div><h1>' + x.name + '</h1><p>' + x.when + '。' + esc(x.sig_text) + '</p><p>' + esc(last) + '</p></div>'
+    put($('.detail .top'), '<div><h1>' + x.name + '</h1><p>' + x.when + '。' + esc(x.sig_text) + (x.loop && x.out !== false ? '。一直响的话，' + (x.key === 'reverse' ? '20 秒后放慢，最多 90 秒' : '最多 20 秒') : '') + '</p><p>' + esc(last) + '</p></div>'
       + (x.sig === 'ask' ? btn('perm', '去允许', 'hi') : '') + btn('learn:' + topic, (C.learned[topic] ? '重新识别' : '识别') + LEARN[topic].name + '信号', x.sig === 'learn' || x.sig === 'guess' ? 'hi' : ''));
     function grid(title, list) {
       return '<div class="sub">' + title + '</div><div class="pick">' + list.map(function (o) {
@@ -463,7 +463,7 @@ V.scene = {
       return '<button class="n ' + (n === x.at ? 'cur' : '') + '" data-do="sceneAt:' + n + '">' + n + '%</button>';
     }).join('') + '</div>') + grid('提示音，点一下选中并在车里放一遍', [['default', '默认提示音']].concat(chimes.map(function (c) { return ['chime:' + c.file, c.name]; })))
       + grid('行车语', says.map(function (s) { return ['say:' + s.id, s.name]; }))
-      + (S.sounds.length ? grid('我的声音', S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })) : ''));
+      + (S.sounds.length ? grid('我的声音，长的只放前 20 秒', S.sounds.map(function (s) { return ['lib:' + s.id, s.name]; })) : ''));
     if (!drag) put($('.detail > .foot'), btn('sceneTest:' + x.key, here ? '车里试一下' : '车外试一下', here ? 'hi' : 'go', here ? 'play' : 'horn')
       + (x.out === null ? '' : btn('sceneOut:' + (here ? 1 : 0), here ? '在车里响' : '在车外响'))
       + (x.loop === null ? '' : btn('sceneLoop:' + (x.loop ? 0 : 1), x.loop ? '一直响' : '只响一次')) + lvl('scene', '场景音量', C.level));
@@ -589,7 +589,7 @@ var P = {
     var p = U.phone;
     return line('让手机连进来', '手机连着车机热点或同一个 Wi-Fi 时，可以当话筒、改设置、传文件', sw('set.phone', p.on))
       + (p.on ? line('现在', p.peer ? esc(p.peer) + ' 连着' + (p.open ? '，麦克风常开' : '') : '没有手机连着', p.peer ? btn('phoneOp:kick', '断开') : '') : '')
-      + line('装手机端、传文件', '手机扫码就能打开', btn('phone', '显示二维码', 'hi'))
+      + line('装手机端', '扫码下载，和车机是同一版', btn('phone', '显示二维码', 'hi')) + line('用网页传声音', '不装手机端也能往车机传音效和歌', btn('phone:in', '显示二维码'))
       + p.list.map(function (x) { return line(esc(x.name), '允许过，会自动连上', btn('phoneOp:forget:' + x.id, '不再允许')); }).join('');
   },
   horn: function () {
@@ -598,7 +598,7 @@ var P = {
       + line('提前叫醒喇叭', U.wake.ms ? '车外喇叭歇着时要先醒一下，醒之前放的就丢了，听着像开头被截掉。所以提前 ' + sec(U.wake.ms) + ' 秒叫醒它' : '没有提前叫醒。要是车外总听不到开头那一下，点右边量一量', btn('wake', U.wake.ms ? '提前 ' + sec(U.wake.ms) + ' 秒' : '没开'))
       + line('演练模式', '所有声音只在车里响，适合在小区里试功能', sw('mode', S.sandbox))
       + line('放歌和唱歌', S.music ? '已打开，在左边的「唱歌」里。放一会儿歇一会儿，音量别开到最大' : '车外同步放歌，还能跟着唱。长时间放可能损坏车外喇叭，所以平时关着', sw('music', S.music))
-      + line('原车锁车提示音', '觉得和这里的锁车音重叠，可以在车机「系统设置 → 声音 → 车外音效」里关掉原车的')
+      + line('原车锁车提示音', '由车外系统自己放，这里关不掉，本软件会等它响完再响。只想听一种，就到「场景」里关掉锁车、解锁')
       + line('诊断', '有哪里不对时检查一遍，再把日志发到手机上给人看。只读取，不改车上任何东西', btn('diag', '开始检查'))
       + line('连接参数', '坦克 400 不用改。换了车型才需要', btn('link', '查看'))
       + (U.factory ? line('换回原厂锁车音文件', U.factory.msg || '旧版本换过车里的锁车音文件，这里换回原来的，下次启动车辆后生效', U.factory.busy ? '' : btn('restore', '换回')) : '');
@@ -628,7 +628,10 @@ var P = {
     return line('版本 ' + esc(U.version), u.ver ? '有新版 ' + esc(u.ver) + (u.fell ? '，换上以后没起来，已经退回来了' : u.skip ? '，不再提醒' : '') : u.at ? '已经是最新，' + ago(u.at) + '查过' : '新版发布在 GitHub，车机连着网就能查',
       btn('update', u.ver ? '更新' : '检查更新', S.news ? 'hi' : ''))
       + line('允许别的软件触发', '自动化软件发广播 com.car.talk.PLAY，带上 name（声音的名字）就播到车外，带上 scene（belt 安全带、low 低电量）就响那个场景音', sw('set.ext_play', U.ext_play))
-      + line('恢复默认设置', '录音、音效、配对过的手机都会留着', btn('reset', '恢复'));
+      + line('恢复默认设置', '录音、音效、配对过的手机都会留着', btn('reset', '恢复'))
+      + (U.tell ? line('上报问题', '哪里不对，选一下，连同运行记录一起发给作者', btn('bug', '上报')) : '')
+      + line('完全退出', '声音马上停，悬浮球、场景音、手机连接都不再工作，软件不留在后台', btn('quit', '退出'))
+      + line('紧急恢复原厂', '乱响、卡住、怎么都停不下来时用。车回到没装本软件的样子，录音都留着', btn('quit:factory', '恢复'));
   },
   about: function () {
     return '<div class="gifts"><div><img src="thanks.png"><div><h2>谢谢支持</h2><p>觉得好用，想请作者喝杯咖啡，就用微信扫一扫。完全自愿，给不给都一样用，功能没有区别。</p></div></div>'
@@ -754,6 +757,19 @@ function diagSheet() {
   api('diag').then(function (r) { d = r; if (sheetPaint) sheetPaint(); });
 }
 
+/** 上报问题：选一个最像的就发，车机上不用打字。想多说几句，在手机端报 */
+var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '别的'], bug = null;
+function bugSheet() {
+  bug = {};
+  sheet('上报问题', function () {
+    if (bug.no) return '<h1 class="ver">编号 ' + esc(bug.no) + '</h1><p class="para">发给作者了。想追问进展，把编号告诉作者就行。</p><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
+    if (bug.bad) return '<p class="para">没发出去：' + esc(bug.bad) + '。</p><p class="para">车机上不了网的话，用手机端报：手机的「设置 → 上报问题」。</p><div class="foot">' + btn('close', '不发了') + btn('bugGo:' + bug.i, '再试一次', 'hi') + '</div>';
+    if (bug.i) return '<p class="para">正在检查、打包，再发给作者，大约要二十秒。只读取，不改车上任何东西。</p>';
+    return '<p class="para">点最像的那个，就连同最近几天的运行记录一起发给作者。里面有设备名称、局域网地址、传过的文件名和最近点过什么，没有录音，没有配对钥匙。想多说几句，在手机端报。</p><div class="pick">'
+      + WHAT.map(function (t, i) { return '<button data-do="bugGo:' + i + '">' + t + '</button>'; }).join('') + '</div>';
+  });
+}
+
 /**
  * 软件更新。ask = 打开软件时自己弹出来的：只占右边，左边的喊话键照样能按。
  * 关掉就是「忽略」，下次打开再问。
@@ -800,6 +816,19 @@ function resetSheet() {
   sheet('恢复默认设置', function () {
     return '<p class="para">音量、响度、悬浮球、场景音的开关和选的声音、首页的句子都回到刚装好的样子。录音、音效、传进来的歌、信号记忆库、AI 助手的设置和配对过的手机都留着。</p>'
       + '<div class="foot">' + btn('close', '不恢复') + btn('resetGo', '恢复默认', 'hi') + '</div>';
+  });
+}
+
+/** 完全退出；factory = 紧急恢复原厂。点了以后车机那边自己收拾，收拾完整个软件就没了，这一页也跟着关掉 */
+var leaving = false;
+function quitSheet(factory) {
+  leaving = false;
+  sheet(factory ? '紧急恢复原厂' : '完全退出', function () {
+    if (leaving) return '<h1 class="ver">' + (factory ? '正在恢复' : '正在退出') + '</h1><p class="para">声音已经停了。收拾好放在车外系统里的文件，软件就自己关掉，最多' + (factory ? '一分钟' : '十几秒') + '。</p>';
+    return factory ? '<p class="para">声音马上停，自动响的全部关掉，放在车外系统里的文件清掉，旧版本换过的原厂锁车音换回去，然后软件退出，开机也不再自己运行。车机自己的设置不动。</p>'
+        + '<p class="para">录音、音效、配对过的手机都留着，别的设置回到刚装好的样子。以后打开软件就能接着用，场景音和悬浮球要自己一个个打开。</p><div class="foot">' + btn('close', '先不恢复') + btn('quitGo:factory', '紧急恢复', 'hi') + '</div>'
+      : '<p class="para">声音马上停，悬浮球、场景音、手机连接、方向盘按键都不再工作，放在车外系统里的文件也清掉。录音和设置都留着，打开软件就能接着用。</p>'
+        + '<p class="para">车机下次开机还会照常自己运行。不想让它运行，就点右边那个，以后要亲手打开才会再出来。</p><div class="foot">' + btn('close', '不退出') + btn('quitGo:', '退出', 'hi') + btn('quitGo:never', '退出，开机也不运行') + '</div>';
   });
 }
 
@@ -851,20 +880,26 @@ function ttsSheet() {
 }
 
 var up = null;
-function phoneSheet() {
+/** 扫码。how = in 是往车机传声音；不然是装手机端、拿手机当话筒 */
+function phoneSheet(how) {
   up = null;
-  function pull() { api('upload', {on: true}).then(function (d) { if (up && d.got > up.got) refresh(); up = d; if (sheetPaint) sheetPaint(); }); }
-  sheet('手机', function () {
+  how = how === 'in';
+  function pull(b) { api('upload', b && b.next ? {on: true, next: true} : {on: true}).then(function (d) { if (up && d.got > up.got) refresh(); up = d; if (sheetPaint) sheetPaint(); }); }
+  phoneSheet.next = function () { pull({next: true}); };
+  var none = '<p>车机现在没有热点，也没连 Wi-Fi。先打开车机热点，再让手机连上。</p>';
+  function code(img) { return img ? '<img src="' + img + '">' : '<div class="hole"></div>'; }
+  function where() { return '<div class="n">' + esc(up.url.replace('http://', '')) + '</div>' + (up.ways > 1 ? btn('phoneNext', '打不开，换个地址') : ''); }
+  sheet(how ? '手机传入' : '手机当话筒', function () {
     if (!up) return '<p class="para">正在打开</p>';
     var p = S.phone;
-    return '<div class="qr">' + (up.qr ? '<img src="' + up.qr + '">' : '<div class="hole"></div>') + '<div>'
-      + (up.url ? '<p>手机连上车机的热点（或同一个 Wi-Fi），扫码打开：</p><div class="n">' + esc(up.url.replace('http://', '')) + '</div>'
-        + '<p>页面里可以装手机端，装好就能用手机当话筒；不想装的话，也能直接在网页里传音效和歌。</p>'
-        : '<p>车机现在没有热点，也没连 Wi-Fi。<br>先打开车机热点，再让手机连上。</p>') + '</div></div>'
-      + line(p.peer ? esc(p.peer) + ' 已连上' : p.on ? '手机端装好后，打开就会找到这台车' : '还没允许手机连进来',
-        p.peer ? (p.open ? '麦克风常开着，手机那边随时能说话' : '手机那边按住就能说话') : p.on ? '第一次连要在这里点一下允许' : '', p.peer ? btn('phoneOp:kick', '断开') : p.on ? '' : btn('set.phone:1', '允许', 'hi'))
-      + line('网页传文件一直开着', up.got ? '收到 ' + up.got + ' 个，最近一个是「' + esc(up.last) + '」' : '关掉这一页也能继续传。连上热点的人都能打开，用完最好关掉', sw('keepUp', up.keep));
-  }, 1500);
+    return (how ? '<div class="qr">' + code(up.qr) + '<div>' + (up.url ? '<p>手机连上车机的热点（或同一个 Wi-Fi），扫码打开网页，就能把音效和歌传进来。</p>' + where() : none) + '</div></div>'
+      : '<p class="para">安卓手机扫码装手机端 <b>' + esc(up.ver) + '</b>，和车机是同一版。微信扫完下载不了的话，点右上角的 ··· 选「在浏览器打开」。</p><div class="qrs"><div class="qr">' + code(up.get)
+        + '<div><div class="t">手机连着车机的热点</div>' + (up.url ? '<p>或者连着同一个 Wi-Fi。不用流量。</p>' + where() : none) + '</div></div><div class="qr">' + code(up.web)
+        + '<div><div class="t">没连热点</div><p>用手机自己的网，从 GitHub 下载，会慢一些。</p></div></div></div>')
+      + (how ? line('网页传文件一直开着', up.got ? '收到 ' + up.got + ' 个，最近一个是「' + esc(up.last) + '」' : '关掉这一页也能继续传。连上热点的人都能打开，用完最好关掉', sw('keepUp', up.keep))
+        : line(p.peer ? esc(p.peer) + ' 已连上' : p.on ? '装好后打开它，会自己找到这台车' : '还没允许手机连进来',
+          p.peer ? (p.open ? '麦克风常开着，手机那边随时能说话' : '手机那边按住就能说话') : p.on ? '手机和车机要在同一个热点或 Wi-Fi 里。第一次连，要在这里点一下允许' : '', p.peer ? btn('phoneOp:kick', '断开') : p.on ? '' : btn('set.phone:1', '允许', 'hi')));
+  }, 1500, how ? '' : 'big');
   sheetTick = pull;
   onClose = function () { if (up && !up.keep) api('upload', {on: false}); refresh(); if (tab === 'song') pullSong(true); };
   pull();
@@ -945,7 +980,7 @@ var Do = {
   goPick: function () { go('sound'); kind = 'say'; edit = 'home'; V.sound.paint(); },
   goRec: function () { api('shout_mode', {mode: 'rec'}).then(function () { go('talk'); refresh(); toast('录完点「存起来」，就会出现在行车语里'); }); },
   builtins: function () { api('sound/builtins').then(refresh); },
-  tts: ttsSheet, phone: phoneSheet, files: filesSheet,
+  tts: ttsSheet, phone: phoneSheet, phoneNext: function () { phoneSheet.next(); }, files: filesSheet,
   ttsGo: function (act) {
     var t = $('#ttsText').value.trim();
     if (!t) return toast('先打几个字');
@@ -1012,7 +1047,13 @@ var Do = {
   dbl: dblSheet,
   setDbl: function (id) { api('settings', {ball_dbl: id}).then(function () { closeSheet(); pullSetup(); }); },
   horn: function () { api('channel/test').then(refresh); },
-  hd: hdSheet, diag: diagSheet, reset: resetSheet, ballPic: picSheet, update: function () { updateSheet(); },
+  hd: hdSheet, diag: diagSheet, bug: bugSheet,
+  bugGo: function (i) {
+    var mine = bug = {i: i};
+    sheetPaint();
+    api('report', {what: WHAT[i]}).then(function (d) { mine.no = d.no; mine.bad = d.ok ? '' : d.error || '车机没有回应'; if (bug === mine && sheetPaint) sheetPaint(); });
+  },
+  reset: resetSheet, quit: function (how) { quitSheet(how === 'factory'); }, ballPic: picSheet, update: function () { updateSheet(); },
   up: function (op) {
     if (op === 'skip') { toast(UP.ver + ' 不再提醒，想更新时到「设置 → 通用」'); closeSheet(); }
     api('update', {op: op}).then(function (d) {
@@ -1031,6 +1072,7 @@ var Do = {
     api('hd', {way: op === 'yes' ? hdStep : 0, set: true}).then(function () { closeSheet(); toast(op === 'yes' ? '高清音质已打开' : '已换回普通音质'); pullSetup(); });
   },
   resetGo: function () { api('reset').then(function () { closeSheet(); toast('已恢复默认设置'); refresh(); pullSetup(); pullSay(); }); },
+  quitGo: function (how) { leaving = true; sheetPaint(); api('quit', {factory: how === 'factory', never: how === 'never'}); },
   usePic: function (path) { api('ball_pic', {path: path}).then(function (d) { if (d.ok) { closeSheet(); pullSetup(); } }); },
   link: linkSheet,
   linkSave: function () {
@@ -1142,6 +1184,8 @@ function slide(e) {
   else { S.vol[k] = v; b[k] = v; api('volume', b); }
 }
 
+/** 什么时候碰的，按触摸自己记的时间算。页面一忙，轮到它处理时已经晚了，点一下会被当成按住 */
+function stamp(e) { return e.timeStamp || performance.now(); }
 document.addEventListener('pointerdown', function (e) {
   touchAt = Date.now();
   var el = e.target.closest('.lvl') || e.target.closest('.bar');
@@ -1155,7 +1199,7 @@ document.addEventListener('pointerdown', function (e) {
   if (s === 'ready' || (rec && s === 'take')) return;
   if (S.talk.on && S.talk.src !== 'phone') { api('talk/stop').then(refresh); return; }
   if (s === 'rec') { latched = false; api('rec/stop').then(refresh); return; }
-  press = Date.now();
+  press = stamp(e);
   latched = away = false;
   e.target.setPointerCapture(e.pointerId);
   wave.length = 0;
@@ -1179,7 +1223,7 @@ function release(e) {
   }
   if (!press) return;
   /* 按得很短 = 点一下：麦克风留着，再点一下才关 */
-  var quick = Date.now() - press < 300 && e.type === 'pointerup', rec = S.shout_mode === 'rec';
+  var quick = stamp(e) - press < 300 && e.type === 'pointerup', rec = S.shout_mode === 'rec';
   press = 0;
   if (away) { away = false; Do.drop(); return; }
   if (quick) { latched = true; if (!rec) api('talk/start', {latch: true}).then(refresh); else refresh(); }

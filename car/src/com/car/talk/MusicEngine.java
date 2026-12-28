@@ -61,6 +61,11 @@ final class MusicEngine {
     private volatile int lagMs = 0;
     private final Object outLock = new Object();
 
+    /** 车外最多连着放多久；停下来歇够这么久，才重新算起 */
+    static int MOST_MS = 1800000, REST_MS = 120000;
+    /** 车外从什么时候起一直在放、最近一次停下来是什么时候，Fuse.now 的钟 */
+    private volatile long loudAt, quietAt;
+
     private volatile int level;
     private volatile int userAlignMs, extraLeadMs;
 
@@ -201,9 +206,14 @@ final class MusicEngine {
         gen++;
         ending = false;
         playing = false;
-        loading = true;
         error = "";
         outError = "";
+        long rest = quietAt - loudAt < MOST_MS || TalkHost.isSandbox() ? 0 : quietAt + REST_MS - Fuse.now();
+        if (rest > 0) {
+            error = "连着放太久了，让车外喇叭歇一歇，" + (rest + 999) / 1000 + " 秒以后再放";
+            return;
+        }
+        loading = true;
         boolean same = track != null && t.id.equals(track.id) && mp != null;
         track = t;
         pausedMs = fromMs;
@@ -373,6 +383,7 @@ final class MusicEngine {
                     if (g != gen) break;
                     o.launch();
                     up = System.currentTimeMillis();
+                    if (loudAt == 0 || Fuse.now() - quietAt > REST_MS) loudAt = Fuse.now();
                     lagMs = Math.max(0, posMs() - o.heardByte() / B);
                     outOn = true;
                     Log.w(TAG, "车外开始放，比车里晚 " + lagMs + "ms");
@@ -388,6 +399,7 @@ final class MusicEngine {
                     outOn = false;
                     out = null;
                     if (o != null) o.stop();
+                    if (up > 0) quietAt = Fuse.now();
                 }
                 if (g != gen || !playing) return;
                 /* 连着断三次就不再试，车里照常放 */
@@ -413,6 +425,12 @@ final class MusicEngine {
             if (o.heardByte() >= m.bytes()) { sleep(300); return true; }
             if (System.currentTimeMillis() < check) continue;
             check = System.currentTimeMillis() + 4000;
+            if (Fuse.now() - loudAt > MOST_MS) {
+                Log.w(TAG, "车外连着放歌到头了，停");
+                pause();
+                TalkHost.get(app).warn("车外连着放了 " + MOST_MS / 60000 + " 分钟的歌，先停了，免得烧坏喇叭。歇一会儿再放");
+                return true;
+            }
             if (playing) lagMs = Math.max(0, posMs() - o.heardByte() / B);
             if (!o.checkAlive() && g == gen) return false;
         }

@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
  * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
- * 场景: clip pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake
+ * 场景: clip pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake fuse fuselive
  */
 public class ExtHarness {
     static Path play;
@@ -103,6 +103,9 @@ public class ExtHarness {
             case "late": late(); break;
             case "wake": wake(); break;
             case "log": log(); break;
+            case "fuse": fuse(); break;
+            case "fuselive": fuseLive(); break;
+            case "quit": quit(); break;
             case "selftest": self(true); break;
             case "selftest-stale": self(false); break;
             default: throw new IllegalArgumentException(s);
@@ -190,6 +193,157 @@ public class ExtHarness {
         p.play(loop, src(pcm));
         long d = System.currentTimeMillis() - t0;
         check(loop.round >= 2 && d < 2700, "循环播放在条件消失后停下（播了 " + loop.round + " 遍，" + d + "ms）");
+    }
+
+    /** 车外一共响了多少毫秒，从第 from 次启动算起；中途被停掉的按真的放出来的算 */
+    static int rang(int from) throws IOException {
+        int ms = 0;
+        for (int i = count() - from - 1; i >= 0; i--) ms += ((byte[]) last(i)[0]).length / 16;
+        return ms;
+    }
+
+    /** 放一段，最多等 most 毫秒；到时候还没停就是「一直在响」，替它停掉。@return 用了多久，-1 = 没有自己停 */
+    static long until(final ExtPlayer.Job j, final ExtPlayer.Pcm pcm, long most, final String[] why) throws Exception {
+        final ExtPlayer p = ExtPlayer.get();
+        long t0 = System.currentTimeMillis();
+        Thread t = new Thread(() -> { try { p.play(j, pcm); } catch (IOException e) { if (why != null) why[0] = e.getMessage(); } });
+        t.start();
+        t.join(most);
+        long ms = System.currentTimeMillis() - t0;
+        if (!t.isAlive()) return ms;
+        p.stop(3000);
+        t.join(3000);
+        return -1;
+    }
+
+    /** 停的信号丢了也不会一直响。真的是 1 分钟、1 分半、3 分钟，这里都按比例缩短 */
+    static void fuse() throws Exception {
+        final byte[] ding = tone(700, 440, 20000);
+        Fuse.LOOP_MS = 3500;
+        Fuse.MOST_MS = 6000;
+        Fuse.FULL_MS = 1400;
+        Fuse.REVERSE_MS = 9000;
+
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "a", "循环");
+        j.rounds = 0;
+        j.gapMs = 100;
+        int n0 = count();
+        long ms = until(j, src(ding), 12000, null);
+        check(ms > 0 && ms < 6000 && rang(n0) >= 1400 && rang(n0) <= 3500 && j.over.length() > 0, "循环播放没人去停，到时候就自己停（" + (ms < 0 ? "一直在响" : ms + "ms 停了") + "，放了 " + j.round + " 遍，响了 " + rang(n0) + "ms）");
+
+        Fuse.reset();
+        j = new ExtPlayer.Job(ExtPlayer.SCENE, "reverse", "倒车");
+        j.rounds = 0;
+        j.most = Fuse.REVERSE_MS;
+        j.hold = () -> true;                    // 信号卡在倒挡上了
+        n0 = count();
+        ms = until(j, src(ding), 16000, null);
+        List<Long> at = new ArrayList<>();
+        for (int i = count() - n0 - 1; i >= 0; i--) at.add((Long) last(i)[1]);
+        long first = at.get(1) - at.get(0), later = at.size() < 4 ? 0 : at.get(3) - at.get(2);
+        check(ms > 0 && ms < 10500 && first < 1300 && later > 1900 && j.over.length() > 0,
+                "倒车的信号卡住了：先一遍接一遍（隔 " + first + "ms），再放慢（隔 " + later + "ms），最后自己停（" + (ms < 0 ? "一直在响" : ms + "ms") + "，响了 " + rang(n0) + "ms）");
+
+        Fuse.reset();
+        final byte[] lng = tone(18000, 300, 9000);
+        n0 = count();
+        j = new ExtPlayer.Job(ExtPlayer.CLIP, "l", "18 秒");
+        ms = until(j, src(lng), 14000, null);
+        Thread.sleep(300);
+        check(ms > 0 && rang(n0) < 9000 && j.over.equals(Fuse.HOT), "很长的一段，响太久了中途停下（" + (ms < 0 ? "一直在响" : ms + "ms 停了") + "）");
+        String[] why = {""};
+        n0 = count();
+        ms = until(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(ding), 5000, why);
+        check(count() == n0 && why[0].contains("歇"), "刚停下马上又点：先不放，说要歇几秒（" + why[0] + "）");
+        long rest = Fuse.rest(700, Fuse.now());
+        Thread.sleep(rest + 50);
+        check(rest > 500 && rest < 4000 && until(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(ding), 5000, null) > 0 && count() == n0 + 1, "歇了 " + rest + "ms，又能放了");
+
+        /* 场景音挑了一段很长的：挂出倒挡也要马上停 */
+        Fuse.reset();
+        Fuse.MOST_MS = 90000;
+        final long t0 = System.currentTimeMillis();
+        j = new ExtPlayer.Job(ExtPlayer.SCENE, "reverse", "倒车");
+        j.hold = () -> System.currentTimeMillis() - t0 < 5000;
+        ms = until(j, src(lng), 14000, null);
+        check(ms > 0 && ms < 6500, "倒车音挑了 18 秒长的，退出倒挡就停（" + (ms < 0 ? "没停" : ms + "ms") + "）");
+    }
+
+    /** 完全退出：我们的声音、文件、连接都收走，车上别的不碰 */
+    static void quit() throws Exception {
+        final java.io.File dir = play.getParent().toFile(), nobo = new java.io.File(dir, "nobo");
+        nobo.mkdirs();
+        java.nio.file.Files.write(new java.io.File(nobo, "shut.wav").toPath(), WavUtil.pcmToWav(tone(14000, 300, 9000), 8000));
+        java.nio.file.Files.write(new java.io.File(dir, "chime.wav").toPath(), new byte[2000]);
+        java.nio.file.Files.write(new java.io.File(dir, "live_7.wav").toPath(), new byte[2000]);
+        final ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "a", "一直响");
+        j.rounds = 0;
+        j.gapMs = 100;
+        final long[] over = {0};
+        Thread t = new Thread(() -> { try { ExtPlayer.get().play(j, src(tone(2500, 440, 20000))); } catch (IOException e) { } over[0] = System.currentTimeMillis(); });
+        t.start();
+        LogTail l = new LogTail(CarLog.SOURCES, "", 0, true, new LogTail.Sink() {
+            @Override public void line(String s, long age) { }
+            @Override public void lost() { }
+        });
+        l.start();
+        Thread.sleep(5000);
+
+        QnxClient q = new QnxClient();
+        q.connect();
+        q.drainInput();
+        q.run("/bin/wave -a0:4 -p100 /etc/nobo_audio/shut.wav > /dev/null 2>&1 &", 3000);
+        Thread.sleep(900);
+        String was = q.run("pidin -p wave arg", 3000);
+        check(was.contains("shut.wav") && Sweep.ours(was).size() == 1, "正在响的：一个我们的，一个原厂的");
+        long t0 = System.currentTimeMillis();
+        int n = Sweep.quiet(q);
+        long took = System.currentTimeMillis() - t0;
+        check(n >= 1 && took < 2500, "先让我们的安静下来（" + took + "ms，停了 " + n + " 个）");
+        LogTail.shut();
+        for (int i = 0; i < 80 && LogTail.left() > 0; i++) Thread.sleep(50);
+        check(LogTail.left() == 0 && live().startsWith("0 /"), "听日志的好好断开了，车外没留下：" + live());
+        QnxClient.only(q);
+        Sweep.all(q);
+        t.join(9000);
+        check(!t.isAlive(), "别处还想接着放的，放不出来了");
+        int n0 = count();
+        Thread.sleep(2500);
+        String now = q.run("pidin -p wave arg", 3000);
+        check(Sweep.ours(now).isEmpty() && count() <= n0 + 1 && now.contains("shut.wav"), "我们的一个不剩，原厂正在放的没有动");
+        StringBuilder left = new StringBuilder();
+        for (String f : dir.list()) if (f.matches("(ct_|ctsong_|live_|ctse|ctsi).*")) left.append(f).append(' ');
+        check(left.length() == 0 && new java.io.File(dir, "chime.wav").isFile() && new java.io.File(nobo, "shut.wav").isFile(), "我们放进去的文件都删了，别的都在：" + left);
+        boolean barred = false;
+        try { new QnxClient().connect(); } catch (IOException e) { barred = true; }
+        check(barred, "收拾完以后，别处连不进车外了");
+        q.close();
+        QnxClient.last = null;
+        LogTail.shut = false;
+    }
+
+    /** 边说边播：上面的都没拦住，最底下这一层也不让它一直响 */
+    static void fuseLive() throws Exception {
+        LiveTalk.warmup();
+        Thread.sleep(2500);
+        Fuse.MOST_MS = 4000;
+        LiveTalk t = new LiveTalk();
+        t.start();
+        byte[] said = tone(960, 500, 9000), still = tone(960, 300, 60);
+        for (int i = 0; i < 3; i++) { t.push(still); Thread.sleep(600); }
+        int calm = (int) Fuse.heat(Fuse.now());
+        for (int i = 0; i < 12; i++) { t.push(said); Thread.sleep(700); }
+        int n = t.playedCount();
+        t.stop();
+        check(calm == 0, "开着麦克风没人说话，不算在响（记了 " + calm + "ms）");
+        check(n >= 6 && n <= 10, "一直有声音推过来，响满就不再往外送（15 片放了 " + n + " 片）");
+        LiveTalk song = new LiveTalk(false);
+        song.start();
+        Fuse.reset();
+        song.push(said);
+        Thread.sleep(1500);
+        song.stop();
+        check(Fuse.heat(Fuse.now()) == 0, "一片一片放的歌不记在这里");
     }
 
     /** 有几次启动时喇叭还被占着 */

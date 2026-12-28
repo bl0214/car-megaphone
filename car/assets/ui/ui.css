@@ -385,6 +385,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 #mask.half{left:12.8rem}
 #mask.half #sheet{width:13.4rem}
 #mask.wide #sheet{width:24rem}
+#mask.big #sheet{width:20rem}
 #mask.type{align-items:flex-start;padding-top:.3rem}
 #mask.type header{padding-top:.14rem}
 #mask.type .body{padding-bottom:.4rem}
@@ -409,6 +410,12 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .qr>div:last-child{margin-left:.6rem;flex:1}
 .qr p{font-size:.36rem;line-height:1.6}
 .qr .n{font-size:.62rem}
+.qrs{display:flex;margin-top:.3rem}
+.qrs .qr{flex:1;min-width:0;align-items:flex-start}
+.qrs .qr+.qr{margin-left:.6rem}
+.qrs .qr .t{font-size:.44rem;font-weight:700;line-height:1.4}
+.qrs .qr .n{font-size:.44rem}
+.qrs .qr .btn{margin-top:.16rem;padding:0 .3rem}
 .steps{counter-reset:s;list-style:none;margin:.1rem 0;display:grid;grid-template-columns:1fr 1fr}
 .steps li{counter-increment:s;display:flex;align-items:center;min-height:.92rem;font-size:.38rem}
 .steps li:before{content:counter(s);flex:none;width:.72rem;font:600 .72rem/1 N;color:var(--t3)}

@@ -14,23 +14,33 @@ import java.util.regex.Pattern;
  * 下面这些行都来自 2026-12-27 的实车日志。
  */
 final class CarLog {
-    /** 只听这两个程序：车身信号在 avasSvr，仪表是 HMI */
-    static final String SOURCES = "avasSvr,HMI";
-    /** 刚接上时，从已有的日志里找出这几种，补上错过的 */
-    static final String PAST = "DoorLockSts|SysPowerMod|TurnLmpSts|AVAS-OTHER|seatWarn=|lock cur=";
+    /** 只听这几个程序：车身信号在 avasSvr，仪表是 HMI，原厂的提示音在 WARNING（放锁车音要看防盗，每次都打出来） */
+    static final String SOURCES = "avasSvr,HMI,WARNING";
+    /** 刚接上时，从已有的日志里找出这几种，补上错过的。很少打的和一直在打的分开找，不然翻出来的全是后一种 */
+    static final String[] PAST = {"AntitheftSts|DoorLockSts|SysPowerMod|lock cur=", "TurnLmpSts|AVAS-OTHER|seatWarn="};
+    /** 开机记录：车外系统几点起来的，那以后和锁、门、电源有关的头一百来行 */
+    static final String[] BOOT_ASK = {
+            "date; pidin info 2>/dev/null | grep -i boot",
+            "slog2info 2>/dev/null | grep -iE 'LockSts|LockCar|lock cur|doorWarn|DoorSts|SysPowerMod|Antitheft|welcome|wakeup|keyless' | head -n 120"};
+    /** 车门锁动了一下，前后还有哪些信号跟着动 */
+    static final String[] LOCK_ASK = {"slog2info 2>/dev/null | grep -iE 'lock|theft|door|PowerMod|charg|gun|plug|trunk|tail|wake|sleep|keyless|TurnLmp' | tail -n 160"};
 
     /** 转向灯是闪的，灭了这么久才算关掉 */
     private static final long DARK_MS = 1200;
-    /** 两边一起亮这么久才算双闪；锁车、解锁时也会两边一起闪一两下 */
-    private static final long HAZARD_MS = 2500;
+    /** 两边一起亮这么久才算双闪；锁车、解锁时也会两边一起闪一两下，这么久以内的都不算 */
+    private static final long HAZARD_MS = 2500, SHAKE_MS = 5000;
 
     private static final Pattern SIGNAL = Pattern.compile("\\](\\w+) value:(\\d+)\\s*$"),
-            AVAS = Pattern.compile("gear:(\\d+), speed:(\\d+(?:\\.\\d+)?), speedValid:(\\d+)"),
+            AVAS = Pattern.compile("gear:(\\d+), speed:(\\d+(?:\\.\\d+)?), speedValid:(\\d+)(?:.*power mode:(\\d+), powermodValid:([1-9]))?"),
             WARN = Pattern.compile("(?<!m_)doorWarn=(\\d+) seatWarn=(\\d+)"),
-            HMI_LOCK = Pattern.compile("lock cur=(\\d+),\\s*pre=\\d+");
+            HMI_LOCK = Pattern.compile("lock cur=(\\d+),\\s*pre=\\d+"),
+            GUARD = Pattern.compile("(?:timeoutflag:(\\d+), AntitheftSts_flag:(\\d+), )?AntitheftSts:(\\d+)");
 
     /** 空 = 还没听到过。belted、door 来自仪表的警告灯 */
     volatile Boolean locked, belted, door;
+    /** 防盗设着没有，空 = 还没听到过；最近一次听到是什么时候 */
+    volatile Boolean guard;
+    volatile long guardAt;
     /** 0 断电，1 ACC，2 通电；-1 = 还没听到过 */
     volatile int power = -1;
     /** 挡位的数字，原样；空 = 还没听到过 */
@@ -43,7 +53,12 @@ final class CarLog {
 
     /** 车门锁自己报过开着，两个方向就都报得出了，仪表转述的不用再听 */
     private boolean direct;
+    /** 电源自己报过，30 秒一次的那一行里写的就不用了 */
+    private boolean powered;
     private boolean zeroStill;
+    /** 双闪正开着；最近一次锁车、解锁、防盗变了是什么时候 */
+    private boolean both;
+    private long shook = -SHAKE_MS;
     private final Lamp left = new Lamp(), right = new Lamp();
 
     /** 喂一行日志。@return 听没听懂 */
@@ -53,11 +68,10 @@ final class CarLog {
             m = SIGNAL.matcher(s);
             if (!m.find()) return false;
             String name = m.group(1), v = m.group(2);
-            if (name.endsWith("_DoorLockSts")) return lock(number(v));
+            if (name.endsWith("_DoorLockSts")) return lock(number(v), now);
             if (name.endsWith("_SysPowerMod")) {
-                power = Math.min(2, number(v));
-                if (power == 0) { kmh = 0; belted = null; }      // 仪表灭了，下一趟重新听
-                return know("power");
+                powered = true;
+                return power(number(v));
             }
             if (name.contains("_LTurnLmpSts")) { left.set(!v.equals("0"), now); return know("turn"); }
             if (name.contains("_RTurnLmpSts")) { right.set(!v.equals("0"), now); return know("turn"); }
@@ -67,6 +81,8 @@ final class CarLog {
             m = AVAS.matcher(s);
             if (!m.find()) return false;
             gear = m.group(1);
+            /* 这一行 30 秒才来一次，车速、挡位都可能是半分钟前的；电源另有一变就报的一行，这里是给半路重启的软件补上 */
+            if (m.group(4) != null && !powered) power(number(m.group(4)));
             if (!m.group(3).equals("0")) {
                 kmh = Float.parseFloat(m.group(2));
                 zeroStill |= kmh == 0 && gear.equals("0");
@@ -82,20 +98,41 @@ final class CarLog {
             belted = m.group(2).equals("0");
             return know("belt") | know("door");
         }
+        if (s.contains("AntitheftSts:")) {
+            m = GUARD.matcher(s);
+            /* 前面两个数不是 0，是信号断了；0 解除、2 设上，别的数字没见过，都不当数 */
+            if (!m.find() || m.group(1) != null && !(m.group(1) + m.group(2)).matches("0+")) return false;
+            int v = number(m.group(3));
+            if (v != 0 && v != 2) return false;
+            if (guard != null && guard != (v == 2)) shook = now;
+            guard = v == 2;
+            guardAt = now;
+            if (v == 2) know("guard");
+            return true;
+        }
         if (!direct && s.contains("lock cur=")) {
             m = HMI_LOCK.matcher(s);
             if (!m.find()) return false;
-            locked = m.group(1).equals("0");            // 和一般想的相反：锁上时是 0
-            return know("lock");
+            return door(m.group(1).equals("0"), now);   // 和一般想的相反：锁上时是 0
         }
         return false;
     }
 
+    private boolean power(int v) {
+        power = Math.min(2, v);
+        if (power == 0) { kmh = 0; belted = null; }      // 仪表灭了，下一趟重新听
+        return know("power");
+    }
+
     /** 1 是锁着，2 以上是开着；0 多半是「不知道」，不理 */
-    private boolean lock(int v) {
+    private boolean lock(int v, long now) {
         if (v == 0) return false;
-        locked = v == 1;
         direct |= v > 1;
+        return door(v == 1, now);
+    }
+    private boolean door(boolean shut, long now) {
+        if (locked != null && locked != shut) shook = now;
+        locked = shut;
         return know("lock");
     }
 
@@ -122,7 +159,7 @@ final class CarLog {
 
     synchronized Boolean hazard(long now) {
         if (!heard.contains("turn")) return null;
-        return left.active(now) && right.active(now) && now - Math.max(left.since, right.since) >= HAZARD_MS;
+        return both = left.active(now) && right.active(now) && (both || now - Math.max(left.since, right.since) >= HAZARD_MS && now - shook >= SHAKE_MS);
     }
 
     /** 灯还在闪：没有新的一行也要接着看，才知道什么时候关的 */
@@ -132,17 +169,26 @@ final class CarLog {
     synchronized void lost() { left.clear(); right.clear(); }
 
     private static final class Lamp {
+        /** 一闪一闪的灯，亮这么久还没灭，是灭的那一行没听到（车断电了、日志断了），不能当它一直亮着 */
+        private static final long STUCK_MS = 2500, BLINK_MS = 1500;
         boolean on;
-        long since, offAt;
+        /** 见过它亮一下就灭：是一闪一闪的，不是打着就一直报 1 的 */
+        private boolean blinks;
+        long since, offAt, onAt;
 
         void set(boolean v, long now) {
             if (v && !active(now)) since = now;
-            if (!v && on) offAt = now;
+            if (!v && on) {
+                blinks |= now - onAt <= BLINK_MS;
+                offAt = now;
+            }
+            if (v) onAt = now;
             on = v;
         }
-        boolean active(long now) { return on || offAt > 0 && now - offAt < DARK_MS; }
+        private boolean lit(long now) { return on && (!blinks || now - onAt < STUCK_MS); }
+        boolean active(long now) { return lit(now) || offAt > 0 && now - offAt < DARK_MS; }
         /** 彻底灭了。比 active 多等一会：两边的灯不是同一毫秒灭的 */
-        boolean quiet(long now) { return !on && (offAt == 0 || now - offAt >= DARK_MS + 400); }
+        boolean quiet(long now) { return !lit(now) && (offAt == 0 || now - offAt >= DARK_MS + 400); }
         void clear() { on = false; offAt = 0; }
     }
 

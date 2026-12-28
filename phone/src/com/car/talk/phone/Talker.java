@@ -24,6 +24,9 @@ import java.io.IOException;
  * 声音怎么播也有两种：边说边播，车外比嘴晚一两秒；说完再播，车机整段处理过，最响，也不会有回声。
  *
  * 车外正在放歌时按「唱歌」送：话筒一直开着，车机把人声叠到歌里。
+ *
+ * 一直开着的有两道保险：忘了关会自己关（{@link Idle}）；手机离车外喇叭太近、放出来的又被听见送出去，
+ * 绕成一圈停不下来，认出来就换成说完再播（{@link Round}）——那样车外响的时候手机不听，绕不起来；认不出来就关掉。
  */
 final class Talker {
     private static final String TAG = "Talker";
@@ -33,7 +36,7 @@ final class Talker {
     /** 存一句，最长多久 */
     private static final int PHRASE_MAX = 60 * RATE * 2;
 
-    interface Ear { void changed(); void toast(String text); }
+    interface Ear { void changed(); void toast(String text); void warn(String text); }
 
     private final Context app;
     private final CarLink link;
@@ -52,6 +55,10 @@ final class Talker {
     private volatile ByteArrayOutputStream phrase;
     private Thread mic;
     private long since;
+    private volatile Idle idle = new Idle();
+    private final Round round = new Round();
+    /** 上一次因为车外在响、不听的时候 */
+    private long shut;
 
     Talker(Context c, CarLink link, Ear ear) {
         app = c;
@@ -97,6 +104,7 @@ final class Talker {
             if (!link.on()) return "没连上车机";
             if (!allowed()) return "没有麦克风权限";
             phrase = null;
+            idle = new Idle();
             always = true;
             since = System.currentTimeMillis();
             MicService.start(app);
@@ -196,6 +204,8 @@ final class Talker {
                     kind = now;
                     quiet = 0;
                     refused = false;
+                    round.reset();
+                    round.tail(9999);
                     int sense = sp.getInt("sense", 1);
                     g = "hold".equals(kind) ? new Gate(Gate.HOLD, sense, !defer(), 800) : "sing".equals(kind) ? new Gate(Gate.SING, sense, true, 800)
                             : new Gate(Gate.AUTO, sense, "open".equals(kind), "each".equals(kind) ? 1000 : 800);
@@ -223,6 +233,10 @@ final class Talker {
                     quiet = speaking ? 0 : quiet + 1;
                     if (session && quiet > IDLE_FRAMES) finish(false);
                 }
+                if (always && !hold) {
+                    String why = idle.step(speaking);
+                    if (why != null) { ear.toast(why); always(false); }
+                }
             }
         } catch (Exception e) {
             Log.w(TAG, "麦克风: " + e);
@@ -249,13 +263,21 @@ final class Talker {
             if (speaking || session) { finish(false); speaking = false; ear.changed(); }
             g.step(b, true);
             g.mute();
+            round.reset();
+            shut = System.currentTimeMillis();
             return;
         }
         int s = g.step(b, !defer() && link.echo());
+        if ("open".equals(kind)) {
+            boolean out = s == Gate.BEGIN || s == Gate.TALK;
+            if (round.step(b, g.level, g.noise(), out)) { around(); return; }
+            if (round.busy(out && session)) { enough("车外连着响了半分钟没停"); return; }
+        }
         if (hand) {
             speaking = true;
             if (!session && !refused) begin(kind, "hold".equals(kind) && defer());      // 刚才断线又连上了
         } else if (s == Gate.BEGIN) {
+            if ("each".equals(kind) && round.tail(System.currentTimeMillis() - shut)) { enough("车外一停就又有声音，连着好几回了"); return; }
             speaking = true;
             refused = false;
             if (!session) begin("open", "each".equals(kind));
@@ -268,6 +290,27 @@ final class Talker {
             else if (session) try { link.send(new JSONObject().put("t", "gap")); } catch (JSONException ignore) { }
             ear.changed();
         }
+    }
+
+    /** 绕起圈来了：手里这场不要了，换成说完再播。车外还剩一点没响完，这几秒也别听 */
+    private void around() {
+        Log.w(TAG, String.format(java.util.Locale.US, "话筒听到的就是刚才送出去的，绕起圈来了，像 %.2f", round.same));
+        finish(true);
+        speaking = false;
+        soon = System.currentTimeMillis() + 3000;
+        sp.edit().putBoolean("defer", true).apply();
+        ear.warn("手机离车外喇叭太近，放出来的声音又被听见，绕起圈来了。已经换成「说完再播」，要换回来先离远一点");
+        ear.changed();
+    }
+
+    /** 说不准是绕圈，还是旁边一直有声音，反正不能由着车外这么响下去：关掉最保险 */
+    private void enough(String why) {
+        Log.w(TAG, why + "，关掉一直开着");
+        finish(true);
+        speaking = false;
+        soon = System.currentTimeMillis() + 3000;
+        ear.warn(why + "。怕是手机离喇叭太近、放出来的又被听见，或者旁边一直有声音，「一直开着」先关掉了");
+        always(false);
     }
 
     private void end(String kind, Gate g) {

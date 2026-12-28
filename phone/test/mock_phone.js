@@ -6,7 +6,7 @@
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
   var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.8.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', dark: q.get('theme') !== 'light'};
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
@@ -122,10 +122,17 @@
       if (b.op === 'now') swap(true);
       if (b.op === 'shown') window.__phone.shown = true;
       if (b.op === 'install') window.__phone.installed = true;
-      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'CarTalk-car-' + NEXT + '.apk', size: d.up.car.size, done: 0, state: 'run', why: '', tap: d.version[2] < 6, open: false});
+      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + NEXT + '.apk', size: d.up.car.size, done: 0, state: 'run', why: '', tap: d.version[2] < 6, open: false});
     },
-    'me/logs': function () { d.jobs = d.jobs.filter(function (j) { return j.kind !== 'log'; }); run({id: ++no, up: false, kind: 'log', name: '车外喊话日志_1227_083000.zip', size: 88213, done: 0, state: 'run', why: d.phase === 'on' ? '' : '没连上车机', kept: !/nokeep/.test(location.search), tap: true, open: false}); },
-    'me/share': function () { window.__phone.shared = true; },
+    'me/logs': function (b) {
+      function tell(j) { j.state = 'run'; j.fail = ''; me(); setTimeout(function () { j.state = 'ok'; if (q.get('net') === '0' && !b.again) j.fail = '连不上网，换个网络再试'; else j.no = 'R1228-7KQM'; me(); }, 1500); }
+      if (b.again) { d.jobs.forEach(function (j) { if (j.fail) tell(j); }); return; }
+      d.jobs = d.jobs.filter(function (j) { return j.kind !== 'log'; });
+      window.__phone.say = b.say;
+      var j = {id: ++no, up: false, kind: 'log', name: b.say ? '车外喊话问题_1228_083000.zip' : '车外喊话日志_1227_083000.zip', size: 88213, done: 0, state: 'run', why: d.phase === 'on' ? '' : '没连上车机', packed: false, told: !!b.say, no: '', fail: '', kept: !/nokeep/.test(location.search), tap: true, open: false};
+      run(j, function () { j.packed = true; if (b.say && d.tell) tell(j); });
+    },
+    'me/share': function () { window.__phone.shared = true; }, 'me/quit': function () { window.__phone.quit = true; },
     'me/drop': function (b) { d.jobs = d.jobs.filter(function (j) { return j.id !== b.id; }); }, 'me/open': function () { },
     'me/rec': function (b) {
       if (b.op === 'start') { rec = true; t0 = now(); }

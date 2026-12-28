@@ -37,27 +37,17 @@ import com.car.talk.link.Log;
  * com.gwm.android.adapter.server 后松开按键直接触发系统保护、车机自动重启。
  * HardKeyService 不同：exported=true 且无 permission，实测注册安全。
  *
- * 兜底：两条监视都没跑起来时，喊话由「说完停顿 1.6 秒自动收尾」（见 begin 的
- * silenceAutoMs）和 SAFETY_MS 硬超时收尾；再长按也可提前结束。
+ * 松手没收到时，喊话会自己收尾（见 AutoOff）：按着的时候键一直在报「还按着」，报着报着没了就是松开了；
+ * 从来没报过的，说完停顿 1.6 秒就收尾；再长按一次也能提前结束。
  */
 public class VrKeyReceiver extends BroadcastReceiver {
     private static final String TAG = "VrKeyTalk";
     static final String PREF_KEY = "vrkey_talk";
-    /** 松开监视失效时的兜底硬上限（松手检测正常时用不到它） */
-    static final long SAFETY_MS = 60000;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final Runnable TIMEOUT = new Runnable() {
-        @Override public void run() {
-            /* 松开监视正常时轮不到它；跑起来 = adb 流挂了，兜底收尾 */
-            Log.w(TAG, "60 秒硬超时兜底收尾（松开监视未生效）");
-            BallTalk.endCurrent();
-            toast(APP, "喊话结束（到一分钟上限）");
-        }
-    };
     private static Context APP;
     /** Binder 起喊时刻：紧随其后的同一次 vr://long_press 广播（若有）据此去重 */
-    private static volatile long lastBinderStartMs;
+    private static volatile long lastBinderStartMs = -10000;
 
     static boolean isEnabled(Context ctx) {
         if (ctx == null) return false;
@@ -67,18 +57,20 @@ public class VrKeyReceiver extends BroadcastReceiver {
 
     /** Binder 长按成立 → 起喊 */
     static void startFromBinder(Context ctx) {
-        lastBinderStartMs = System.currentTimeMillis();
+        lastBinderStartMs = Fuse.now();
         startTalk(ctx);
     }
 
     @Override public void onReceive(Context ctx, Intent intent) {
         String action = intent == null ? null : intent.getAction();
-        if (!"com.gwm.intent.action.PUI_EVENT".equals(action)) return;
+        if (!"com.gwm.intent.action.PUI_EVENT".equals(action) || Rescue.away(ctx)) return;
         String data = String.valueOf(intent.getData());
         /* 只认语音键的长按事件；短按不发广播，本来就不会到这里 */
         if (!"vr://long_press".equals(data)) return;
         /* Binder 已起喊时忽略紧跟的广播，避免被「再次长按 → 提前结束」误判 */
-        if (System.currentTimeMillis() - lastBinderStartMs < 1200) return;
+        if (Fuse.now() - lastBinderStartMs < 1200) return;
+        /* 广播有时来得晚，人已经松手了。这时开麦就没有松手来关它 */
+        if (HardKeyBinderMonitor.released()) { Log.w(TAG, "长按的广播来晚了，键已经松开，不开麦"); return; }
         startTalk(ctx);
     }
 
@@ -91,48 +83,38 @@ public class VrKeyReceiver extends BroadcastReceiver {
             return;
         }
 
-        /* 已经在喊话：再长按一次 = 提前结束。
+        /* 已经在喊话：再长按一次 = 提前结束。手机在说的，换成按键的人说（BallTalk.begin 会接过来）。
            判断必须用 isLive()（真在采集推流）而不是 CURRENT != null——
            松手收尾是异步的，旧会话 stopFlag 已置位但 CURRENT 要等队列
            推完才清空，紧跟着再长按若看 CURRENT 会被误判成「结束」，导致
            「松手后马上再按喊不出来」（2026-12-05 用户实车反馈）。 */
-        if (BallTalk.isLive()) {
+        BallTalk cur = BallTalk.CURRENT;
+        if (BallTalk.isLive() && cur != null && !"phone".equals(cur.src())) {
             Log.w(TAG, "再次长按 → 提前结束喊话");
-            MAIN.removeCallbacks(TIMEOUT);
             BallTalk.endCurrent();
             toastIfBackground("喊话结束");
             return;
         }
 
-        Log.w(TAG, "长按 → 开始喊话（按住说话 · 松手结束，60 秒上限兜底）"
+        Log.w(TAG, "长按 → 开始喊话（按住说话 · 松手结束）"
                 + " 松手监视=" + (HardKeyBinderMonitor.isReady()
                         ? (HardKeyBinderMonitor.isSwallowReady()
                                 ? "binder(直连+吞键)" : "binder(直连)")
                         : VrKeyUpMonitor.status()));
         /* 2026-12-07 定稿：前台时不再弹文字 toast——页面左侧圆形喊话键会同步
            变红/呼吸，用户不需要看提示。后台仍保留结束 toast（见 onKeyUp）。 */
-        /* 松手监视拿不到（没开 USB 调试 / 授权被清）时，用「说完停顿 1.6 秒」
-           自动收尾——否则只能等 60 秒硬超时，别人车上等于每次喊话都卡满 60 秒。
-           监视在线时这个参数不生效（BallTalk 自己判断），松开即停。 */
         TalkHost.get(APP).talk(BallTalk.HOLD, "key");
-        MAIN.removeCallbacks(TIMEOUT);
-        MAIN.postDelayed(TIMEOUT, SAFETY_MS);
     }
 
-    /** 松手回调（Binder 直连 / ADB logcat 两条监视共用，幂等）：action=3 松开且正在喊话 → 立即收尾 */
+    /** 松手回调（Binder 直连 / ADB logcat 两条监视共用，幂等）：action=3 松开且正在用这个键喊话 → 立即收尾 */
     static void onKeyUp() {
-        if (BallTalk.CURRENT == null) return;
+        BallTalk t = BallTalk.CURRENT;
+        if (t == null || !"key".equals(t.src())) return;
         Log.w(TAG, "松手 → 结束喊话");
-        MAIN.removeCallbacks(TIMEOUT);
         BallTalk.endCurrent();
         /* App 前台时按钮已经从红变回原样，再弹「喊话结束」是重复信息；
            后台看不到按钮，必须弹这一下，否则用户不知道已经停了。 */
         toastIfBackground("喊话结束");
-    }
-
-    static void stopCurrent() {
-        MAIN.removeCallbacks(TIMEOUT);
-        BallTalk.endCurrent();
     }
 
     private static void toastIfBackground(String msg) {

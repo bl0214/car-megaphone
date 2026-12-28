@@ -15,8 +15,10 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
+import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
 
@@ -53,8 +55,11 @@ final class Files {
         volatile boolean quit;
         /** 新版传过去了，但车机自己换不了，要人在车机上点安装 */
         boolean tap;
-        /** 跟文件一起带过去的话：背景怎么取景 */
+        /** 跟文件一起带过去的话：背景怎么取景，上报问题时写的哪里不对 */
         JSONObject more;
+        /** 日志：包打好了没有；上报的编号；没发出去是为什么 */
+        boolean packed;
+        String no = "", fail = "";
     }
 
     private final Context app;
@@ -153,19 +158,31 @@ final class Files {
     }
 
     /** 导出日志。上一次的从清单里拿掉，正在弄的不重复弄 */
-    synchronized void logs() {
+    synchronized void logs() { logs(null); }
+    /** @param say 上报问题时写的哪里不对：放进包里，打好包就发给作者 */
+    synchronized void logs(JSONObject say) {
         for (int i = jobs.size() - 1; i >= 0; i--) {
             Job j = jobs.get(i);
             if (!"log".equals(j.kind)) continue;
-            if ("wait".equals(j.state) || "run".equals(j.state)) return;
+            if ("wait".equals(j.state) || "run".equals(j.state)) {
+                if (say == null || j.packed) return;
+                j.more = say;               // 正在打的这一包就拿来上报
+                return;
+            }
             jobs.remove(i);
         }
         Job j = new Job();
         j.id = ++no;
         j.kind = "log";
-        j.name = "车外喊话日志_" + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
+        j.more = say;
+        j.name = (say == null ? "车外喊话日志_" : "车外喊话问题_") + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
         jobs.add(j);
         run();
+    }
+
+    /** 包打好了没发出去：再发一次 */
+    synchronized void again() {
+        for (Job j : jobs) if (j.packed && j.fail.length() > 0 && "ok".equals(j.state)) { j.state = "wait"; j.fail = ""; run(); return; }
     }
 
     /** 正在传的停下来，排队的、传完的拿掉 */
@@ -186,7 +203,7 @@ final class Files {
     synchronized JSONArray json() throws JSONException {
         JSONArray r = new JSONArray();
         for (Job j : jobs) r.put(new JSONObject().put("id", j.id).put("up", j.up).put("kind", j.kind).put("name", j.name).put("size", j.size).put("done", j.done)
-                .put("state", j.state).put("why", j.why).put("tap", j.tap).put("kept", j.uri != null).put("open", j.uri != null && !j.up && !"log".equals(j.kind) && Build.VERSION.SDK_INT >= 29));
+                .put("state", j.state).put("why", j.why).put("tap", j.tap).put("packed", j.packed).put("told", j.more != null && "log".equals(j.kind)).put("no", j.no).put("fail", j.fail).put("kept", j.uri != null).put("open", j.uri != null && !j.up && !"log".equals(j.kind) && Build.VERSION.SDK_INT >= 29));
         return r;
     }
 
@@ -214,7 +231,8 @@ final class Files {
             try {
                 if ("log".equals(j.kind)) {
                     if (w != null) { w.close(); w = null; }
-                    logs(j);
+                    if (!j.packed) pack(j);
+                    if (j.more != null && Tell.on()) tell(j);
                 } else {
                     if (w == null) { wire = w = link.second("file"); w.timeout(60000); }
                     if (j.up) put(w, j); else fetch(w, j);
@@ -318,7 +336,7 @@ final class Files {
     }
 
     /** 车机那一包加上手机自己的，存进「下载」。车机的取不到也照样导出，j.why 写明原因 */
-    private void logs(Job j) throws IOException, JSONException {
+    private void pack(Job j) throws IOException, JSONException {
         File car = new File(app.getCacheDir(), "car-logs.zip");
         try {
             j.why = !link.on() ? "没连上车机" : oldCar() ? "车机端还是 " + link.version + "，更新以后才会发日志" : "";
@@ -335,12 +353,27 @@ final class Files {
                     j.why = e instanceof Said ? e.getMessage() : "和车机的连接断了";
                 } finally { if (w != null) w.close(); }
             }
-            File out = Report.make(app, link, j.name, j.why.length() == 0 ? car : null, j.why);
+            File out = Report.make(app, link, j.name, j.why.length() == 0 ? car : null, j.why, j.more);
             j.size = out.length();
             try { j.uri = keep(out, j.name); }
             catch (IOException e) { Log.w(TAG, "日志没存进「下载」: " + e); }          // 做好的那一份还在，照样能发给别人
+            j.packed = true;
             Log.i(TAG, "日志导出好了 " + j.name + (j.why.length() == 0 ? "" : "，没有车机的：" + j.why));
         } finally { car.delete(); }
+    }
+
+    /** 把打好的包发给作者，换回编号。没发出去，包也还在 */
+    private void tell(Job j) throws JSONException {
+        ear.changed();
+        try {
+            j.no = Tell.send(pack(), new JSONObject(j.more.toString()).put("app", "手机端").put("car", link.carName)
+                    .put("ver", AppVersion.TEXT + (link.version.length() == 0 ? "" : "，车机 " + AppVersion.show(link.version)))
+                    .put("phone", Build.MANUFACTURER + " " + Build.MODEL + "，Android " + Build.VERSION.RELEASE));
+            Log.i(TAG, "问题上报好了 " + j.no);
+        } catch (IOException e) {
+            j.fail = e.getMessage() == null || !e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? "网络断了" : e.getMessage();
+            Log.w(TAG, "问题没报上去: " + e);
+        }
     }
 
     private Uri keep(File f, String name) throws IOException {
@@ -354,17 +387,21 @@ final class Files {
         return s.uri;
     }
 
+    /** 最近导出的日志包 */
+    File pack() {
+        File[] all = Give.dir(app).listFiles();
+        for (File f : all == null ? new File[0] : all) if (f.getName().endsWith(".zip")) return f;
+        return null;
+    }
+
     /** 把最近导出的日志包发给别人：微信、邮件之类 */
     Intent share() {
-        File[] all = Give.dir(app).listFiles();
-        for (File f : all == null ? new File[0] : all) {
-            if (!f.getName().endsWith(".zip")) continue;
-            Uri u = Give.uri(app, f);
-            Intent i = new Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            i.setClipData(ClipData.newRawUri("", u));           // 读这个文件的许可跟着它走
-            return Intent.createChooser(i, "发给谁").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{new ComponentName(app, MainActivity.class)});
-        }
-        return null;
+        File f = pack();
+        if (f == null) return null;
+        Uri u = Give.uri(app, f);
+        Intent i = new Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        i.setClipData(ClipData.newRawUri("", u));           // 读这个文件的许可跟着它走
+        return Intent.createChooser(i, "发给谁").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{new ComponentName(app, MainActivity.class)});
     }
 
     /** 传完的文件用手机上的软件打开 */

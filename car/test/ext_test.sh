@@ -7,13 +7,13 @@ JB="$(cygpath -u "$JAVA_HOME")/bin"
 T="$(cygpath -m "$(mktemp -d)")"; mkdir -p "$T/obj" "$T/share"
 S=src/com/car/talk
 "$JB/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -d "$T/obj" test/android/util/Log.java \
-  $S/{QnxClient,LiveTalk,WavUtil,Rates,Feed,ChannelConfig,MixTrack,MusicOut,ExtStream,PieceOut,Outside,ExtPlayer,CarLog,LogTail}.java ../shared/src/com/car/talk/link/{Guard,Log}.java test/ExtHarness.java
+  $S/{QnxClient,LiveTalk,WavUtil,Rates,Feed,ChannelConfig,MixTrack,MusicOut,ExtStream,PieceOut,Outside,Fuse,ExtPlayer,CarLog,LogTail,Sweep}.java ../shared/src/com/car/talk/link/{Guard,Log}.java test/ExtHarness.java
 PORT=${PORT:-2323}
 # 实车喇叭允许前后两片短暂重叠（分片喊话就是这么放的），测分片时照这个来
-case " $* " in *" piece "*|*" full "*|*" again "*) export FAKE_MIX=1;; esac
+case " $* " in *" piece "*|*" full "*|*" again "*|*" quit "*) export FAKE_MIX=1;; esac
 FAKE_DEV=$((PORT+30000)) python -I test/fakeqnx/fake_qnx.py --port $PORT --dir "$T/share" ${FAKE_ARGS:-} > "$T/fake.log" 2>&1 &
 FP=$!
-trap 'kill $FP 2>/dev/null; rm -rf "$T"' EXIT
+trap 'kill $FP 2>/dev/null; rm -rf "$T" 2>/dev/null || true' EXIT       # 假喇叭还没放完的文件 Windows 不让删，不算没过
 sleep 0.8
 rc=0; "$JB/java" ${LOG:+-Dlog=1} -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -cp "$T/obj" com.car.talk.ExtHarness "$T/share" $PORT "${@:-clip}" 2>&1 || rc=$?
 if grep -E "line too long|early data" "$T/fake.log"; then echo "  失败  有命令会被终端截断，或者数据发早了会丢"; rc=1; fi

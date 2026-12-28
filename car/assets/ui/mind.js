@@ -52,6 +52,7 @@ var ACTS = {
   test: {say: '让车外响一声，看喇叭通不通', label: '车外响一声'},
   wake: {say: '量一量喇叭多久才醒，治开头听不到', label: '量一量喇叭多久才醒'},
   logs: {say: '把运行记录打包，发给别人看', label: '导出日志'},
+  report: {say: '软件真的出了毛病：选一下哪里不对，连同运行记录发给作者', label: '上报问题'},
   update: {say: '看看有没有新版', label: '检查更新'},
   issue: {say: '去写一条 issue 告诉作者', label: '去提意见'}
 };

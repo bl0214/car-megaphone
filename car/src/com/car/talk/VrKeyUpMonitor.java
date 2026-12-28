@@ -26,7 +26,7 @@ import com.car.talk.link.Log;
  * stop() 递增代次 + 关当前流，旧线程最多 1 秒内自然退出。
  *
  * 重连策略：流被设备关（正常结束）→ 300ms 快速重连（空窗期间松手会漏，
- * 有 60 秒硬超时兜底）；一般异常 → 3 秒；授权类失败（本 ROM 授权不持久化，
+ * 靠「还按着」不再来了收尾，见 AutoOff）；一般异常 → 3 秒；授权类失败（本 ROM 授权不持久化，
  * 每条新连接都弹框）→ 60 秒，绝不密集重连造成弹窗风暴。
  *
  * 其它鲁棒性：logcat 建流会先吐一段历史缓冲，用行内时间戳过滤（与本机
@@ -54,7 +54,7 @@ public final class VrKeyUpMonitor {
      *
      * 2026-12-08 车友反馈：别的车机重启后 USB 调试会被关掉，导致「松开」
      * 永远拿不到、每次喊话都要等 60 秒。现在没开 adb 就干脆不连，
-     * 松开交给 BallTalk 的「静音 1.6 秒自动收尾」兜底。
+     * 松开交给 AutoOff 的「静音 1.6 秒自动收尾」兜底。
      */
     private static boolean adbEnabled(Context ctx) {
         try {
@@ -136,6 +136,7 @@ public final class VrKeyUpMonitor {
                     @Override public void onLine(String line) {
                         if (!fresh(line)) return;          // 历史回放，丢弃
                         if (!line.contains("keyCode = 1005")) return;
+                        if (line.contains("action = 2")) { BallTalk.beat(); return; }
                         if (!line.contains("action = 3")) return;
                         Log.w(TAG, "收到松开事件: " + line.trim());
                         VrKeyReceiver.onKeyUp();
@@ -165,7 +166,7 @@ public final class VrKeyUpMonitor {
      * 只认「新鲜」的行。logcat 不带 -d 也会先吐一段缓冲（实测建流后 1~3 秒
      * 才到，纯按到达时间开 800ms 窗口挡不住），所以解析行首内嵌时间戳
      * `12-05 17:16:27.990 …`，与本机时钟比：当天毫秒差 0~5 秒才算实时事件。
-     * 解析失败也当回放丢弃——宁可漏一次松手（60 秒兜底会收尾），不误杀进行中的喊话。
+     * 解析失败也当回放丢弃——宁可漏一次松手（会自己收尾，见 AutoOff），不误杀进行中的喊话。
      */
     private static boolean fresh(String line) {
         try {

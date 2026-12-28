@@ -41,8 +41,8 @@ final class CarLink {
         void warn(String text);
         /** 车机那边第 n 场结束了，或者没开成。-1 = 连接断了 */
         void talkOver(int n, String why);
-        /** 车机上点了停止 */
-        void stopAll();
+        /** 车机要手机停下来。why = 为什么，要告诉用户的；空 = 有人在车机上点了停止 */
+        void stopAll(String why);
         /** 车机上点了「发到手机」，要这边来取日志 */
         void logs();
         /** 车机那边的信号记忆库变了 */
@@ -411,7 +411,7 @@ final class CarLink {
                 } else if ("talk".equals(t)) {
                     if (!o.optBoolean("on")) ear.talkOver(o.optInt("n"), o.optString("why"));
                 } else if ("stop".equals(t)) {
-                    ear.stopAll();
+                    ear.stopAll(o.optString("why"));
                 } else if ("logs".equals(t)) {
                     ear.logs();
                 } else if ("book".equals(t)) {

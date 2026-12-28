@@ -6,7 +6,7 @@ const http = require('http'), fs = require('fs'), path = require('path');
 const UI = path.join(__dirname, '..', 'assets', 'ui'), port = +process.argv[2] || 8099;
 const MIME = {'.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'application/javascript', '.woff2': 'font/woff2', '.png': 'image/png'};
 /* 手机传音频那一页（/phone）用的假车机，接口和 UploadServer.java 一致 */
-const box = {sounds: [{id: 'a1', name: '叮咚礼貌提醒', sec: 1.4}, {id: 'a2', name: '谢谢礼让', sec: 2.1}], songs: [{name: '晴朗的一天.mp3', mb: 9.6}], music: true, app: 1700000};
+const box = {sounds: [{id: 'a1', name: '叮咚礼貌提醒', sec: 1.4}, {id: 'a2', name: '谢谢礼让', sec: 2.1}], songs: [{name: '晴朗的一天.mp3', mb: 9.6}], music: true, app: 1700000, ver: '1.8.0'};
 function phone(f, q, r) {
   const arg = new URL('http://x' + q.url).searchParams, name = arg.get('name'), say = d => { r.writeHead(200, {'Content-Type': 'application/json'}); r.end(JSON.stringify(d)); };
   let n = 0;
@@ -22,7 +22,8 @@ function phone(f, q, r) {
 http.createServer((q, r) => {
   let f = decodeURIComponent(q.url.split('?')[0]);
   if (['/api/list', '/up', '/up_song', '/del', '/del_song'].includes(f)) return phone(f, q, r);
-  if (f === '/phone') f = '/upload.html';
+  if (f === '/phone' || f === '/get') f = '/upload.html';
+  if (f === '/app.apk') { r.writeHead(200, {'Content-Type': 'application/vnd.android.package-archive', 'Content-Disposition': 'attachment; filename=car-megaphone-phone-1.9.0.apk'}); r.end('apk'); return; }
   if (f === '/') f = '/index.html';
   const own = {'/mock_host.js': path.join(__dirname, 'mock_host.js'), '/sys.otf': process.env.FONT || ''}[f], p = own || path.join(UI, f);
   if (!own && !p.startsWith(UI) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; }
