@@ -77,6 +77,9 @@ final class SceneLogic {
     private final LockRule rule = new LockRule();
     private final Map<String, Long> fired = new HashMap<String, Long>();
 
+    /** 这款车的快慢，见 {@link CarFile#ask} */
+    void timing(long ask, long flash) { rule.ask = ask; rule.flash = flash; }
+
     /** 刚接上，这是现在的样子，不当成变化 */
     synchronized void settle(Snap s) {
         trust(s, prev);

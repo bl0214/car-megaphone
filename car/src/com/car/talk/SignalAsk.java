@@ -73,7 +73,7 @@ final class SignalAsk {
         List<SignalMatch.Hit> out = new ArrayList<SignalMatch.Hit>();
         JSONObject o;
         try { o = new JSONObject(text.substring(Math.max(0, text.indexOf('{')), Math.max(0, text.lastIndexOf('}') + 1))); }
-        catch (JSONException | IndexOutOfBoundsException e) { say = "它没按要求回答，再问一次，或者换个模型"; return out; }
+        catch (JSONException | IndexOutOfBoundsException e) { say = "回答格式不对，请重试或换个模型"; return out; }
         say = cut(o.optString("say"), 80);
         JSONArray a = o.optJSONArray("pick");
         for (int i = 0; a != null && i < a.length() && out.size() < 3; i++) {
@@ -84,10 +84,10 @@ final class SignalAsk {
             SignalMatch.Hit h = topic.number() ? SignalMatch.check(evs, number, key) : SignalMatch.check(evs, topic.id, cue, memory, key, p.optString("on"), p.optString("off"));
             if (h == null) continue;
             h.why = cut(p.optString("why"), 40);
-            if (h.why.length() == 0) h.why = "AI 挑的";
+            if (h.why.length() == 0) h.why = "AI 选择";
             out.add(h);
         }
-        if (out.isEmpty() && a != null && a.length() > 0) say = "它挑的和刚才的记录对不上，没有用。再来一次，听到提示再做动作";
+        if (out.isEmpty() && a != null && a.length() > 0) say = "AI 选的信号和记录不符。请重新识别，听到提示再操作";
         return out;
     }
 

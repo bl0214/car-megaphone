@@ -175,7 +175,7 @@ public class MainActivity extends Activity {
             String[] some = type.split(",");
             Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType(some.length > 1 ? "*/*" : type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, some.length == 1);
             if (some.length > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, some);
-            try { startActivityForResult(i, PICK); } catch (ActivityNotFoundException e) { hub.toast("手机上没有能选文件的软件"); }
+            try { startActivityForResult(i, PICK); } catch (ActivityNotFoundException e) { hub.toast("手机上没有文件选择器"); }
         } });
     }
 
@@ -211,8 +211,8 @@ public class MainActivity extends Activity {
     }
 
     String view(final Intent i) {
-        if (i == null) return "这个文件不在了";
-        try { startActivity(i); return null; } catch (Exception e) { return "手机上没有能打开它的软件"; }
+        if (i == null) return "文件不存在";
+        try { startActivity(i); return null; } catch (Exception e) { return "没有可以打开它的软件"; }
     }
 
     // ---------------------------------------------------------------- 按键和外观

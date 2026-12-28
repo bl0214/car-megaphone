@@ -13,14 +13,15 @@ package com.car.talk;
  * 车门锁一变，防盗那一行紧跟着就会打一次。等了一会儿还没有，说明这会儿听不到防盗，才退回老办法：看断没断电。
  */
 final class LockRule {
-    /** 车门锁变了，等防盗那一行等这么久；它也可能比车门锁早到这么一点 */
-    static final long ASK = 1500, EARLY = 500;
+    /** 车门锁变了，等防盗那一行等这么久；灯最多比车门锁早亮这么久：平时早 0.1 秒，车睡着时解锁早 2 秒。车型配置里可以改 */
+    static final long ASK = 1500, FLASH = 3000;
+    long ask = ASK, flash = FLASH;
+    /** 防盗那一行也可能比车门锁早到这么一点 */
+    private static final long EARLY = 500;
     /** 头一回听到防盗，不知道上一刻是什么样，看看车门锁这么久内动不动 */
     private static final long NEW = 3000;
     /** 通着电时上的锁，等这么久：有的车是上了锁才自己断电，断了就还是人在锁车 */
     private static final long LOCK_WAIT = 4000;
-    /** 灯最多比车门锁早亮这么久：平时早 0.1 秒，车睡着时解锁早 2 秒 */
-    static final long FLASH = 3000;
     /** 响过一次以后这么久内亮起来的灯，还是那一次的 */
     private static final long SAME = 1000;
 
@@ -99,13 +100,13 @@ final class LockRule {
         if (guarded || g != null) {
             /* 通着电的不算，那是人坐在车里；可解锁会把车叫醒，灯一闪就通电，那还是在车外 */
             boolean outside = !going && (!live || lit || open && liveAt >= s.flashAt - EARLY);
-            if (outside && !Boolean.TRUE.equals(g) && s.flashAt > spent && Math.abs(s.flashAt - moved) <= FLASH) {
+            if (outside && !Boolean.TRUE.equals(g) && s.flashAt > spent && Math.abs(s.flashAt - moved) <= flash) {
                 moved = lockAt = 0;
                 byCar = false;
                 shut = lit = locked;
                 return locked ? "lock" : "unlock";
             }
-            if (t - moved < ASK) return null;
+            if (t - moved < ask) return null;
             if (lit) {
                 moved = 0;
                 return auto(locked ? "lock" : "unlock", "车门锁自己在变，灯没有闪，防盗也没设（插着充电枪时会这样），没有响");

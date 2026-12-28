@@ -34,7 +34,7 @@ final class Brief {
         PowerManager p = c.getSystemService(PowerManager.class);
         s.append("手机省电模式").append(on(p.isPowerSaveMode())).append(p.isIgnoringBatteryOptimizations(c.getPackageName()) ? "，后台不受限" : "，后台按系统默认的来").append('\n');
         JSONObject u = h.mine.json(AppVersion.NAME);
-        s.append("手机端更新：").append(u.optString("ver").length() == 0 ? "没有新版" : "有新版 " + u.optString("ver") + (u.optBoolean("fell") ? "，换上以后没起来，退回来了" : "")).append(u.optString("why").length() == 0 ? "" : "，" + u.optString("why")).append('\n');
+        s.append("手机端更新：").append(u.optString("ver").length() == 0 ? "没有新版" : "有新版 " + u.optString("ver") + (u.optBoolean("fell") ? "，更新失败，已退回" : "")).append(u.optString("why").length() == 0 ? "" : "，" + u.optString("why")).append('\n');
         String log = Log.tail(12, LIKE);
         s.append("手机最近的提醒和错误：").append(log.length() == 0 ? "没有\n" : "\n" + log);
         return s.append("\n== 车机\n").append(h.twin.facts()).toString();

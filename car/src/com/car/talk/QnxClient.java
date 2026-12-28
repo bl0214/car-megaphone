@@ -328,33 +328,9 @@ public class QnxClient {
                 + "; stty -icanon; echo CT\"\"OK_\"\"" + n;
     }
 
-    /**
-     * wave 的播放参数。`-f` 是 fragment size，wave 没有文档、help 也打不开，
-     * 是穷举单字母选项 + `-i` 查设备能力试出来的。
-     *
-     * 关键：**不传 -f 时 wave 按 904ms 一个 frag 配设备**
-     *（Frag Size 14464B、Frag Period 904000us @8kHz/16bit）。
-     * 一片不足 904ms 的音频会被静音补满整个周期再关闭——实测 400ms 一片
-     * 占用 950ms、其中 550ms 是静音，播放吞吐只有推流的 43%，
-     * 队列只能不停丢片，车外听起来就是「响 0.4 秒停 0.55 秒」，又断又像失真。
-     *
-     * `-f 768` = 48ms 一个周期（设备 min_fragment_size 768）。
-     * 传了之后同一片 400ms 音频只欠几十毫秒，分片也能重新缩短、延迟大幅下降。
-     * 设备能力：min_fragment_size 768、max_buffer_size 260352、max_voices 1。
-     *
-     * 为什么不用更小的 384：实测 960ms 分片下 `-f 768` 每片开销 55~68ms、
-     * `-f 384` 反而是 64~76ms —— 24ms 周期要把设备配成 113 个 frag，
-     * 配置耗时涨了，尾部等待省下的那点还不够贴。768 是实测最优。
-     */
-    public static final String WAVE_ARGS = "-a0:4 -p100 -f 768";
-
-    public static String activeWaveArgs() {
-        return ChannelConfig.isDefaultAudio() ? WAVE_ARGS : ChannelConfig.waveArgs();
-    }
-
     /** 高清（48 kHz）的播放参数：一个周期还是 48 毫秒，字节数就是 6 倍。way = 2 时不指定周期 */
     static String hdWaveArgs(int way) {
-        String a = activeWaveArgs();
+        String a = ChannelConfig.waveArgs();
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(" -f (\\d+)").matcher(a);
         return m.find() ? a.substring(0, m.start()) + (way == 2 ? "" : " -f " + Integer.parseInt(m.group(1)) * 6) : a;
     }

@@ -41,15 +41,15 @@ public final class Tell {
 
     /** @return 编号，像 R1228-7KQM，用户拿它来问 */
     public static String send(File zip) throws IOException {
-        if (!on()) throw new IOException("作者还没开通直接上报，先把日志包发给别人");
-        if (zip == null || !zip.isFile()) throw new IOException("日志包不在了，重新打包一次");
-        if (zip.length() > MOST) throw new IOException("日志包太大了，发给别人吧");
+        if (!on()) throw new IOException("暂不支持直接上报，可以把日志包发给别人");
+        if (zip == null || !zip.isFile()) throw new IOException("日志包不存在，请重新打包");
+        if (zip.length() > MOST) throw new IOException("日志包太大，请用「发给别人」");
         for (int i = 0; i < 3; i++) {
             Date now = new Date();
             String id = "R" + new SimpleDateFormat("MMdd", Locale.US).format(now) + "-" + four();
             if (put(zip, id, "r/" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(now) + "/" + id + ".zip")) return id;
         }
-        throw new IOException("那边没收下，过一会儿再试");
+        throw new IOException("服务器拒收，请稍后再试");
     }
 
     private static String four() {
@@ -90,15 +90,15 @@ public final class Tell {
             why = r.optString("error");
         } catch (javax.net.ssl.SSLException e) {
             Log.w("Tell", "没连上: " + e);
-            throw new IOException("没连上，看看时间对不对，或者换个网络再试");
+            throw new IOException("连接失败，请检查日期时间或换个网络");
         } catch (IOException e) {
             Log.w("Tell", "没传上去: " + e);
-            throw new IOException("没传上去，换个网络再试");
+            throw new IOException("上传失败，请换个网络");
         } finally { c.disconnect(); }
         if (code == 200 && key2.equals(key)) return true;          // 被 Wi-Fi 登录页拦住也是 200，要看它是不是真收下了
         Log.w("Tell", "没收下: " + code + " " + why);
         if (code == 614) return false;
-        throw new IOException(code == 401 ? "收件的凭证过期了，先把软件更新到最新版" : code == 413 ? "日志包太大了，发给别人吧" : "那边没收下（" + code + "），过一会儿再试");
+        throw new IOException(code == 401 ? "上报凭证已过期，请先更新软件" : code == 413 ? "日志包太大，请用「发给别人」" : "服务器拒收（" + code + "），请稍后再试");
     }
 
     private static String field(String cut, String name, String v) { return "--" + cut + "\r\nContent-Disposition: form-data; name=\"" + name + "\"\r\n\r\n" + v + "\r\n"; }

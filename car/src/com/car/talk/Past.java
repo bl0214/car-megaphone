@@ -29,9 +29,9 @@ final class Past {
     synchronized void add(String key, String name, String did) {
         /* 信号来回跳时一连串都一样，只留一条，记上是第几次，别把有用的挤掉 */
         JSONObject top = all.isEmpty() ? null : all.get(0);
-        if (top != null && top.optString("key").equals(key) && top.optString("did").replaceFirst("（连着 \\d+ 次）$", "").equals(did)) {
+        if (top != null && top.optString("key").equals(key) && top.optString("did").replaceFirst("（连[着续] \\d+ 次）$", "").equals(did)) {
             int n = top.optInt("n", 1) + 1;
-            try { top.put("at", System.currentTimeMillis()).put("n", n).put("did", did + "（连着 " + n + " 次）"); } catch (JSONException ignore) { }
+            try { top.put("at", System.currentTimeMillis()).put("n", n).put("did", did + "（连续 " + n + " 次）"); } catch (JSONException ignore) { }
             save();
             return;
         }

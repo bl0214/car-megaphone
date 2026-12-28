@@ -37,7 +37,7 @@ final class Often {
         if (sum(now) >= SUM_MS) {
             boolean told = full;
             full = true;
-            return told ? "-" : "场景音 10 分钟里已经响了 " + SUM_MS / 60000 + " 分钟，先都不响，免得烧坏喇叭";
+            return told ? "-" : "所有场景音 10 分钟内共响了 " + SUM_MS / 60000 + " 分钟";
         }
         full = false;
         ArrayDeque<Long> l = rang.get(key);
@@ -50,7 +50,7 @@ final class Often {
         caught.put(key, n + 1);
         long rest = MUTE_MS[Math.min(n, MUTE_MS.length - 1)];
         until.put(key, now + rest);
-        return "5 分钟里响了 " + most + " 次，信号多半认错了，先停 " + (rest < 3600000 ? rest / 60000 + " 分钟" : rest / 3600000 + " 小时");
+        return "5 分钟内响了 " + most + " 次，暂停 " + (rest < 3600000 ? rest / 60000 + " 分钟" : rest / 3600000 + " 小时");
     }
 
     /** 刚才在车外响了这么久 */

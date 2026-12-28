@@ -249,8 +249,8 @@ public class BoardActivity extends Activity {
                 Rescue.go(BoardActivity.this, factory, factory);
             }
         };
-        stuck = new AlertDialog.Builder(this).setTitle("软件卡住了").setMessage("点什么都没反应的话，退出再打开就好。\n一直乱响、怎么都停不下来，就用紧急恢复原厂：自动响的全部关掉，录音都留着。")
-                .setPositiveButton("退出", l).setNegativeButton("紧急恢复原厂", l).setNeutralButton("再等等", l).setCancelable(false).show();
+        stuck = new AlertDialog.Builder(this).setTitle("软件没有响应").setMessage("可以退出后重新打开。\n车外一直响、停不下来时，用紧急恢复原厂：关闭所有自动功能，录音保留。")
+                .setPositiveButton("退出", l).setNegativeButton("紧急恢复原厂", l).setNeutralButton("继续等待", l).setCancelable(false).show();
     }
 
     /** 返回键先关页面里开着的弹层；没有就退到后台，音乐和喊话不断 */

@@ -68,11 +68,11 @@ final class PhoneFiles {
     private static void say(Wire w, JSONObject o) throws IOException { w.send(Wire.JSON, o.toString()); }
 
     private static void check(String kind, long size) throws IOException {
-        if (size <= 0) throw new IOException("这是个空文件");
-        if (("sound".equals(kind) || "voice".equals(kind) || "play".equals(kind)) && size > 40 * MB) throw new IOException("超过 40 MB 了，长的请当歌曲传");
-        if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB 了");
-        if ("bg".equals(kind) && size > 320 * MB) throw new IOException("这个视频太大了，先剪短一点");
-        if ("song".equals(kind) && size > 400 * MB) throw new IOException("超过 400 MB 了");
+        if (size <= 0) throw new IOException("文件是空的");
+        if (("sound".equals(kind) || "voice".equals(kind) || "play".equals(kind)) && size > 40 * MB) throw new IOException("超过 40 MB，请作为歌曲传");
+        if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB");
+        if ("bg".equals(kind) && size > 320 * MB) throw new IOException("视频太大，请剪短");
+        if ("song".equals(kind) && size > 400 * MB) throw new IOException("超过 400 MB");
         if ("update".equals(kind) && size > 100 * MB) throw new IOException("这不是「车外喊话」的安装包");
     }
 
@@ -119,7 +119,7 @@ final class PhoneFiles {
                 try { save(in, size, part); return h.gotUpdate(part); } finally { part.delete(); }
             }
             default:
-                throw new IOException("车机端太旧，收不了这个");
+                throw new IOException("车机端版本太低，不支持");
         }
     }
 
@@ -134,8 +134,8 @@ final class PhoneFiles {
         String ext = dot > 0 && n.length() - dot < 12 ? n.substring(dot) : "", base = n.substring(0, n.length() - ext.length());
         if (base.length() > 80) base = base.substring(0, 80);
         File dir = downloads();
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("车机不让写存储，先在车机上打开「车外喊话」允许读写存储");
-        if (dir.getUsableSpace() < size + 200 * MB) throw new IOException("车机存储空间不够了");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("车机端没有存储权限，请在车机上打开「车外喊话」并允许");
+        if (dir.getUsableSpace() < size + 200 * MB) throw new IOException("车机存储空间不足");
         File part = new File(dir, "." + System.nanoTime() + ".part"), f = new File(dir, base + ext);
         for (int i = 2; f.exists(); i++) f = new File(dir, base + " " + i + ext);     // 同名的不覆盖
         try {
@@ -153,7 +153,7 @@ final class PhoneFiles {
             byte[] b = new byte[PIECE];
             for (long left = size; left > 0; ) {
                 int k = in.read(b, 0, (int) Math.min(b.length, left));
-                if (k < 0) throw new IOException("没传完，网络断了");
+                if (k < 0) throw new IOException("传输中断，请重试");
                 o.write(b, 0, k);
                 left -= k;
             }
@@ -163,7 +163,7 @@ final class PhoneFiles {
     /** 只认清单里真有的名字，带路径的一律找不到 */
     private static File find(Context c, String kind, String name) throws IOException {
         for (File f : files(c, kind)) if (f.getName().equals(name)) return f;
-        throw new IOException("这个文件已经不在了");
+        throw new IOException("文件不存在");
     }
 
     private static File[] files(Context c, String kind) {
@@ -188,7 +188,7 @@ final class PhoneFiles {
     }
 
     private static void del(Context c, String kind, String name) throws IOException {
-        if (!find(c, kind, name).delete()) throw new IOException("删不掉");
+        if (!find(c, kind, name).delete()) throw new IOException("删除失败");
         if ("song".equals(kind)) MusicEngine.get(c).lib.scanAsync();
     }
 
@@ -200,7 +200,7 @@ final class PhoneFiles {
                 SoundLib lib = TalkHost.get(c).lib();
                 SoundLib.Sound s = lib.byId(id);
                 Clip p = s == null ? null : lib.clip(s);
-                if (p == null) throw new IOException("这段声音已经不在了");
+                if (p == null) throw new IOException("这段声音不存在");
                 byte[] wav = WavUtil.pcmToWav(p.pcm, p.rate);
                 in = new java.io.ByteArrayInputStream(wav);
                 size = wav.length;
@@ -224,7 +224,7 @@ final class PhoneFiles {
             byte[] b = new byte[PIECE];
             for (long left = size; left > 0; ) {
                 int k = in.read(b, 0, (int) Math.min(b.length, left));
-                if (k < 0) throw new IOException("文件读到一半没有了");
+                if (k < 0) throw new IOException("文件读取中断");
                 w.send(Wire.FILE, b, k);
                 left -= k;
             }
@@ -248,7 +248,7 @@ final class PhoneFiles {
             if (at >= cur.length) {
                 if (left <= 0) return -1;
                 Wire.Msg m = w.read();
-                if (m.type != Wire.FILE || m.data.length == 0 || m.data.length > left) throw new IOException("手机中途停了");
+                if (m.type != Wire.FILE || m.data.length == 0 || m.data.length > left) throw new IOException("手机已停止传输");
                 cur = m.data;
                 at = 0;
                 left -= cur.length;
@@ -263,7 +263,7 @@ final class PhoneFiles {
             byte[] b = new byte[size];
             for (int n = 0; n < size; ) {
                 int k = read(b, n, size - n);
-                if (k < 0) throw new IOException("没传完，网络断了");
+                if (k < 0) throw new IOException("传输中断，请重试");
                 n += k;
             }
             return b;

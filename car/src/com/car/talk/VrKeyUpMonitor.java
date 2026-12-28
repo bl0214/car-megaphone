@@ -124,6 +124,7 @@ public final class VrKeyUpMonitor {
     }
 
     private static void loop(Context app, int myGen) {
+        final String mine = "keyCode = " + Cars.now(app).wheel + ",";
         long sleepMs = 300;
         while (true) {
             synchronized (LOCK) { if (gen != myGen) return; }
@@ -135,7 +136,7 @@ public final class VrKeyUpMonitor {
                 c.pump(new LocalAdb.LineSink() {
                     @Override public void onLine(String line) {
                         if (!fresh(line)) return;          // 历史回放，丢弃
-                        if (!line.contains("keyCode = 1005")) return;
+                        if (!line.contains(mine)) return;
                         if (line.contains("action = 2")) { BallTalk.beat(); return; }
                         if (!line.contains("action = 3")) return;
                         Log.w(TAG, "收到松开事件: " + line.trim());

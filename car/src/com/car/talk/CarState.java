@@ -7,15 +7,21 @@ import android.os.SystemClock;
 import android.provider.Settings;
 
 import com.car.talk.link.Book;
+import com.car.talk.link.Journal;
 import com.car.talk.link.Log;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -61,7 +67,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private final Listener to;
     private final Book book;
     private final BootLog boot;
-    private final CarLog car = new CarLog();
+    /** 这款车的配置：日志里哪一行是什么 */
+    private final CarFile file;
+    private final CarLog car;
     /** 这台车的日志里报过哪几种，记着，下次一开机就知道 */
     private final Set<String> known;
     private final ScheduledExecutorService clock = Executors.newSingleThreadScheduledExecutor();
@@ -79,6 +87,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private long flash;
     private long darkAt;
     private volatile String seen = "";
+    /** 车外日志里数字变过的都记在这里，见 CarTrace */
+    private static Journal flow;
+    private final CarTrace trace = new CarTrace();
 
     CarState(Context c, SharedPreferences sp, SceneLogic logic, Book book, Listener to) {
         app = c;
@@ -86,6 +97,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         this.book = book;
         this.logic = logic;
         this.to = to;
+        file = Cars.now(c);
+        car = new CarLog(file);
+        flow = new Journal(new File(c.getFilesDir(), "car-flow"), 1 << 20, 6);
+        logic.timing(file.ask, file.flash);
         boot = new BootLog(c);
         known = new TreeSet<String>(Arrays.asList(sp.getString("log_heard", "").split(",")));
         known.remove("");
@@ -106,6 +121,11 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if (past.length() == 0 || !any) return;
         ChannelStore.init(c);
         LogTail.ahead(sp.getString("log_from", ""), past.split("\n"), OLD_LINES);
+    }
+    /** 听日志时先写的是哪几个程序，靠它认出留在车外的是不是我们的。没在听就是空 */
+    static String hears(Context c) {
+        String s = Cars.now(c).sources;
+        return s.length() > 0 ? s : LogTail.main(c.getSharedPreferences("cartalk", Context.MODE_PRIVATE).getString("log_from", ""));
     }
     private static final int OLD_LINES = 40;
 
@@ -179,6 +199,22 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 正按哪个信号判断，没有就是空 */
     String key(String topic) { Sig x = sigs.get(topic); return x == null ? "" : x.key; }
 
+    /** 正用着的、识别出来的那几条，导出车型配置时带上 */
+    synchronized JSONArray learned() {
+        JSONArray a = new JSONArray();
+        for (Sig x : sigs.values()) {
+            String p = pre(x.topic);
+            try {
+                JSONObject o = new JSONObject().put("topic", x.topic).put("key", x.key).put("on", sp.getString(p + "_lock", "")).put("off", sp.getString(p + "_unlock", ""));
+                if (sp.getBoolean(p + "_steady", false)) o.put("steady", true);
+                if (x.hold > 0) o.put("hold", x.hold);
+                if (x.scale != 1) o.put("scale", x.scale);
+                a.put(o);
+            } catch (JSONException ignore) { }
+        }
+        return a;
+    }
+
     /** 识别时参考以前的经验 */
     final SignalMatch.Memory memory = new SignalMatch.Memory() {
         @Override public double of(String topic, SignalMatch.Hit h) {
@@ -193,7 +229,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 有一个场景真的触发了：记忆库里给它记一次 */
     void counted(String topic) {
         String k = key(topic);
-        if (k.length() == 0) for (JSONObject o : book.of(topic, Build.MODEL)) if ("built".equals(o.optString("from"))) { k = o.optString("key"); break; }
+        if (k.length() == 0) for (JSONObject o : book.of(topic, Build.MODEL)) if ("built".equals(o.optString("from")) && !file.foreign(o)) { k = o.optString("key"); break; }
         if (k.length() > 0) book.hit(topic, k);
     }
 
@@ -206,17 +242,20 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if ("hazard".equals(topic)) return VehicleMonitor.hazard() != null || known.contains("turn");
         if ("door".equals(topic)) return VehicleMonitor.doorOpen() != null || known.contains("door");
         if ("power".equals(topic)) return VehicleMonitor.ignition() >= 0 || known.contains("power");
-        if ("charge".equals(topic)) return VehicleMonitor.chargeConnected() != null;
-        return VehicleMonitor.battery() >= 0;
+        if ("charge".equals(topic)) return VehicleMonitor.chargeConnected() != null || known.contains("charge");
+        return VehicleMonitor.battery() >= 0 || known.contains("battery");
     }
 
     /** 挡位不用学就知道 */
     private boolean builtGear() { return VehicleMonitor.gearCanonical().length() > 0 || known.contains("lever") || car.prnd; }
 
-    /** 记忆库里的哪些可以顶上 */
+    /** 记忆库里的哪些可以顶上。别的车主认出来的，要正用着他那份配置才算，配置里的规则认得的也不用它 */
     private void recall() {
         List<JSONObject> l = new ArrayList<JSONObject>();
-        for (Topic t : Topic.ALL) if (!sigs.containsKey(t.id) && !sourced(t.id)) for (JSONObject o : book.of(t.id, Build.MODEL)) if (!"built".equals(o.optString("from"))) l.add(o);
+        for (Topic t : Topic.ALL) if (!sigs.containsKey(t.id) && !sourced(t.id)) for (JSONObject o : book.of(t.id, Build.MODEL)) {
+            String from = o.optString("from");
+            if (!"built".equals(from) && !file.foreign(o) && !("seed".equals(from) && file.covers(t.id))) l.add(o);
+        }
         spare = l;
     }
 
@@ -260,16 +299,16 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private void tidy() {
         Sig b = load(SignalMatch.BELT);
         if (Boolean.TRUE.equals(agrees())) forgetQuietly(SignalMatch.LOCK);
-        if (b != null && b.key.contains("seatWarn=#")) forgetQuietly(SignalMatch.BELT);
+        if (b != null && file.says("belt", b.key, b.on[0]) != null) forgetQuietly(SignalMatch.BELT);
         if (known.contains("lever")) for (String[] k : Sig.GEARS) {
             Sig g = load(k[0]);
-            if (g != null && g.key.contains("_TGS_LEVER") && g.part.length == 1 && k[1].equals(CarLog.lever(g.on[0]))) forgetQuietly(k[0]);
+            if (g != null && g.part.length == 1 && k[1].equals(file.says("gear", g.key, g.on[0]))) forgetQuietly(k[0]);
         }
     }
     /** 学会的锁车信号和自带的方向一不一样 */
     private Boolean agrees() {
         String p = pre(SignalMatch.LOCK);
-        return CarLog.agrees(sp.getString(p + "_key", ""), sp.getString(p + "_lock", ""), sp.getString(p + "_unlock", ""));
+        return file.agrees(sp.getString(p + "_key", ""), sp.getString(p + "_lock", ""), sp.getString(p + "_unlock", ""));
     }
     private void forgetQuietly(String topic) {
         Log.i(TAG, "学过的" + topic + "信号就是自带的那一行，用自带的");
@@ -292,30 +331,33 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if (watch != null) watch.stop();
         if (tail != null) tail.stop();
         watch = null;
+        tail = null;
         tidy();
         load();
         recall();
         List<String> logs = new ArrayList<String>(), rest = new ArrayList<String>();
-        StringBuilder past = new StringBuilder(CarLog.PAST[1]);
+        StringBuilder past = new StringBuilder(file.past[1]);
         for (Sig x : sigs.values()) for (String k : x.part) {
             (k.startsWith("log:") ? logs : rest).add(k);
             /* 刚接上时也找找它以前打的那几行，知道现在是什么样。车外一条命令不能太长 */
             String w = k.startsWith("log:") && x.hold == 0 ? word(k) : "";
-            if (w.length() > 0 && past.length() + w.length() < 150 && !past.toString().contains(w)) past.append('|').append(w);
+            if (w.length() > 0 && past.length() + w.length() < 150 && !past.toString().contains(w)) past.append(past.length() > 0 ? "|" : "").append(w);
         }
         if (!rest.isEmpty()) {
             watch = new SignalWatch(app, rest.toArray(new String[0]), this);
             watch.start();
         }
-        String from = sources(logs), old = CarLog.PAST[0] + "\n" + past;
+        String from = sources(logs), old = file.past[0] + "\n" + past;
+        if (from == null) return;                                                 // 这份配置什么日志都不认得，也没学过
         boolean must = !logs.isEmpty() || !known.isEmpty();
         tail = LogTail.join(from, old.split("\n"), OLD_LINES, must, this);
         if (must && !(from.equals(sp.getString("log_from", "")) && old.equals(sp.getString("log_past", "")))) sp.edit().putString("log_from", from).putString("log_past", old).apply();
     }
 
-    /** 听哪几个程序：自带认得的、学会的，还有记忆库里也许用得上的。空 = 全听 */
+    /** 听哪几个程序：配置里认得的、学会的，还有记忆库里也许用得上的；加号后面是只拿来看的。空 = 全听，null = 没有要听的 */
     private String sources(List<String> logs) {
-        List<String> l = new ArrayList<String>(Arrays.asList(CarLog.SOURCES.split(",")));
+        List<String> l = new ArrayList<String>();
+        if (file.sources.length() > 0) l.addAll(Arrays.asList(file.sources.split(",")));
         String mine = SignalMatch.logSource(logs.toArray(new String[0]));
         if (!logs.isEmpty() && mine.length() == 0) return "";                     // 名字不规矩，只能全听
         for (String s : mine.split(",")) if (s.length() > 0 && !l.contains(s)) l.add(s);
@@ -327,9 +369,14 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             l.add(s);
             size += s.length() + 1;
         }
-        StringBuilder b = new StringBuilder();
+        StringBuilder b = new StringBuilder(), more = new StringBuilder();
         for (String s : l) b.append(b.length() > 0 ? "," : "").append(s);
-        return b.toString();
+        for (String s : file.also.split(",")) {
+            if (s.length() == 0 || l.contains(s) || size + s.length() > 170) continue;
+            more.append(more.length() > 0 ? "," : "+").append(s);
+            size += s.length() + 1;
+        }
+        return b.length() + more.length() == 0 ? null : b.append(more).toString();
     }
 
     /** 一行日志里最长的那个词，拿去 grep */
@@ -361,6 +408,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             Boolean was = locked();
             int power = ignition();
             long t = System.currentTimeMillis() - Math.max(0, age);
+            String keep = age < 0 ? "" : trace.take(s, t);
+            if (keep.length() > 0) flow.put(t, keep);
             boolean got = car.line(s, t);
             String[] kv = null;
             if (!spare.isEmpty()) remind(kv = SignalMatch.splitLog(s));
@@ -410,6 +459,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         for (Sig x : sigs.values()) if (x.log() && x.hold > 0) x.forget();
     }
 
+    /** 这一条是跟着别的车型配置来的 */
+    boolean foreign(JSONObject o) { return file.foreign(o); }
+
     /** 头一回听到的也可能是刚变的：先把上一刻补成相反的样子，再看触发了什么 */
     private List<String> step(Boolean was, int power) {
         Boolean is = locked();
@@ -417,7 +469,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         Sig lock = sigs.get(SignalMatch.LOCK), pow = sigs.get("power");
         boolean settled = tail != null && tail.steadyMs() > SETTLED_MS;
         /* 刚开机时会把原来的样子报一遍，不算；可要是灯也跟着闪了，就是真有人在锁车、解锁 */
-        boolean flashed = car.flashAt > 0 && Math.abs(System.currentTimeMillis() - old - car.flashAt) <= LockRule.FLASH;
+        boolean flashed = car.flashAt > 0 && Math.abs(System.currentTimeMillis() - old - car.flashAt) <= file.flash;
         if (was == null && is != null && (lock != null ? lock.first() : settled || flashed || !is && !fresh())) logic.before(!is, -1);
         if (power < 0 && now >= 0 && (pow != null ? pow.first() : settled || car.power > 1)) logic.before(null, now >= 4 ? 1 : 4);
         return step();
@@ -524,7 +576,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         String mine = Sig.gear(sigs, System.currentTimeMillis(), !lever);       // 换挡杆自己报得出，就不用从别的挡去推
         if (mine.length() > 0 && !mine.equals("-")) return mine;
         String g = VehicleMonitor.gearCanonical();
-        if (g.length() == 0) g = lever ? CarLog.lever(car.gear) : car.prnd ? CarLog.letter(car.gear, "1", "0") : "";
+        if (g.length() == 0) g = lever ? car.lever() : car.prnd ? CarLog.letter(car.gear, "1", "0") : "";
         return g.length() > 0 ? g : mine;
     }
 
@@ -542,7 +594,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
 
     private Boolean charge(long t) {
         Sig x = sigs.get("charge");
-        return x != null ? x.known(t) : VehicleMonitor.chargeConnected();
+        return x != null ? x.known(t) : VehicleMonitor.chargeConnected() != null ? VehicleMonitor.chargeConnected() : car.charge;
     }
 
     private Boolean hazard(long t) {
@@ -563,7 +615,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 百分之几，-1 = 读不到 */
     private int battery() {
         Sig x = sigs.get("low");
-        return x != null ? x.now() == null ? -1 : SignalMatch.percent(x.now(), x.scale) : VehicleMonitor.battery();
+        return x != null ? x.now() == null ? -1 : SignalMatch.percent(x.now(), x.scale) : VehicleMonitor.battery() >= 0 ? VehicleMonitor.battery() : car.battery;
     }
 
     int kmh() {
@@ -593,7 +645,19 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if (now.equals(seen)) return;
         seen = now;
         Log.i(TAG, now);
+        flow.put("## " + now);
+        JSONArray a = now();
+        for (int i = 0; i < a.length(); i++) {
+            String n = a.optJSONArray(i).optString(0), v = a.optJSONArray(i).optString(1);
+            Object[] old = since.get(n);
+            if (old == null || !old[0].equals(v)) since.put(n, new Object[]{v, old == null ? 0L : s.now});
+        }
     }
+    /** 「现在」那几项：名字 → {读到的, 什么时候变的，0 = 一直是这样} */
+    private final Map<String, Object[]> since = new LinkedHashMap<String, Object[]>();
+
+    /** 车外日志的流水 */
+    static void copyFlow(OutputStream out) throws IOException { if (flow != null) flow.copy(out); }
     private static String tell(Boolean b) { return b == null ? "?" : b ? "1" : "0"; }
     /** 最近记下的样子 */
     String seen() { return seen; }
@@ -607,20 +671,20 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         int ig = ignition(), turn = turn(t), n = battery();
         String g = gear();
         JSONArray a = new JSONArray();
-        a.put(row("车门锁", l == null ? "" : l ? "锁着" : "开着", known.contains("lock")));
-        a.put(row("防盗", car.guard == null ? "" : car.guard ? "设着" : "没设", known.contains("guard")));
+        a.put(row("车门锁", l == null ? "" : l ? "已锁" : "未锁", known.contains("lock")));
+        a.put(row("防盗", car.guard == null ? "" : car.guard ? "已设防" : "未设防", known.contains("guard")));
         a.put(row("电源", ig < 0 ? "" : ig >= 4 ? "通电" : ig == 3 ? "ACC" : "断电", known.contains("power")));
-        a.put(row("挡位", g.equals("-") ? "不是 P 也不是 R" : g.length() > 0 ? g + " 挡" : car.gear.length() > 0 ? "数字 " + car.gear + "，还不知道是哪个挡" : "", known.contains("gear")));
+        a.put(row("挡位", g.equals("-") ? "非 P 非 R" : g.length() > 0 ? g + " 挡" : car.gear.length() > 0 ? "数值 " + car.gear + "，未识别" : "", known.contains("gear")));
         a.put(row("车速", kmh() < 0 ? "" : kmh() + " km/h", known.contains("speed")));
-        a.put(row("转向灯", Boolean.TRUE.equals(hz) ? "双闪" : turn < 0 ? "" : turn == 0 ? "没打" : turn == 2 ? "左转" : "右转", known.contains("turn")));
-        a.put(row("安全带", b == null ? "" : b ? "系着" : "没系", known.contains("belt")));
-        a.put(row("车门", d == null ? "" : d ? "开着" : "关着", known.contains("door")));
-        a.put(row("充电枪", c == null ? "" : c ? "插着" : "没插", false));
-        a.put(row("电量", n < 0 ? "" : n + "%", false));
+        a.put(row("转向灯", Boolean.TRUE.equals(hz) ? "双闪" : turn < 0 ? "" : turn == 0 ? "未打开" : turn == 2 ? "左转" : "右转", known.contains("turn")));
+        a.put(row("安全带", b == null ? "" : b ? "已系" : "未系", known.contains("belt")));
+        a.put(row("车门", d == null ? "" : d ? "打开" : "关闭", known.contains("door")));
+        a.put(row("充电枪", c == null ? "" : c ? "已插" : "未插", known.contains("charge")));
+        a.put(row("电量", n < 0 ? "" : n + "%", known.contains("battery")));
         return a;
     }
     private static JSONArray row(String name, String now, boolean known) {
-        return new JSONArray().put(name).put(now.length() > 0 ? now : known ? "这次还没听到" : "还没听到过");
+        return new JSONArray().put(name).put(now.length() > 0 ? now : known ? NONE : NEVER);
     }
 
     /**
@@ -629,41 +693,73 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
      */
     String[] signal(String k) {
         String topic = Topic.ofScene(k), by = key(topic);
-        String learned = by.length() == 0 ? "" : "按识别到的信号判断：" + SignalWatch.label(by);
+        String learned = by.length() == 0 ? "" : "使用识别到的信号：" + SignalWatch.label(by);
         if (SignalMatch.BELT.equals(topic)) {
             Boolean b = belted();
-            String is = b == null ? "" : b ? "，现在系着" : "，现在没系";
-            if (by.length() > 0) return new String[]{"ok", learned + (b == null ? "，还没收到过" : is)};
-            return b != null ? new String[]{"ok", "能读到主驾的安全带" + is}
-                    : new String[]{"guess", "读不到安全带，先改成每次开车头一回挂挡时提醒一次"};
+            String is = b == null ? "" : b ? "，当前已系" : "，当前未系";
+            if (by.length() > 0) return new String[]{"ok", learned + (b == null ? "，暂无数据" : is)};
+            return b != null ? new String[]{"ok", "能读取主驾安全带" + is}
+                    : new String[]{"guess", "读不到安全带，改为每次开车首次挂挡时提醒"};
         }
         if ("low".equals(topic)) {
             int n = battery();
-            if (by.length() > 0) return new String[]{"ok", learned + (n < 0 ? "，还没收到过" : "，现在 " + n + "%")};
-            return n >= 0 ? new String[]{"ok", "能读到电量，现在 " + n + "%"} : new String[]{"learn", "还读不到电量，照着仪表上的数字找一次就能用"};
+            if (by.length() > 0) return new String[]{"ok", learned + (n < 0 ? "，暂无数据" : "，当前 " + n + "%")};
+            return n >= 0 ? new String[]{"ok", "能读取电量，当前 " + n + "%"} : new String[]{"learn", "读不到电量，需要识别信号"};
         }
         if (SignalMatch.LOCK.equals(topic)) {
             Boolean l = locked();
             if (by.length() > 0) return new String[]{"ok", learned};
-            if (l != null || known.contains("lock")) return new String[]{"ok", (known.contains("guard") ? "车门锁和防盗对得上才响" : "能读到车门锁") + (l == null ? "" : l ? "，现在锁着" : "，现在开着")};
-            return new String[]{"guess", "还没读到过车门锁，暂时按“停车断电后中控熄屏”判断"};
+            if (l != null || known.contains("lock")) return new String[]{"ok", (known.contains("guard") ? "按车门锁和防盗判断" : "能读取车门锁") + (l == null ? "" : l ? "，当前已锁" : "，当前未锁")};
+            return new String[]{"guess", "读不到车门锁，按停车断电后中控熄屏判断"};
         }
         if (Topic.gear(topic)) {
             Sig r = sigs.get(SignalMatch.REVERSE);
-            String g = gear(), is = g.length() > 0 && !g.equals("-") ? "，现在是 " + g + " 挡" : "";
+            String g = gear(), is = g.length() > 0 && !g.equals("-") ? "，当前 " + g + " 挡" : "";
             if (by.length() > 0) return new String[]{"ok", learned + is};
-            if (builtGear()) return new String[]{"ok", "能读到挡位" + is};
+            if (builtGear()) return new String[]{"ok", "能读取挡位" + is};
             /* 倒挡和 P 紧挨着的，后面两个就是 N 和 D；学过任何一个挡位数字，P 就知道了 */
-            if (r != null && !CarLog.letter("99", r.on[0], r.off).equals("-") && SignalMatch.isGear(r.key)) return new String[]{"ok", "从倒挡推出来的" + is};
-            if ("park".equals(k)) for (Sig x : sigs.values()) if (Topic.gear(x.topic) && SignalMatch.isGear(x.key)) return new String[]{"ok", "从别的挡推出来的" + is};
-            return new String[]{"learn", "reverse".equals(k) ? "还不知道哪个是倒挡，要识别一次" : "还分不清哪个是 " + ("neutral".equals(k) ? "N" : "park".equals(k) ? "P" : "D") + " 挡，要识别一次"};
+            if (r != null && !CarLog.letter("99", r.on[0], r.off).equals("-") && SignalMatch.isGear(r.key)) return new String[]{"ok", "根据倒挡信号推算" + is};
+            if ("park".equals(k)) for (Sig x : sigs.values()) if (Topic.gear(x.topic) && SignalMatch.isGear(x.key)) return new String[]{"ok", "根据其他挡位推算" + is};
+            return new String[]{"learn", "reverse".equals(k) ? "无法判断倒挡，需要识别信号" : "无法判断 " + ("neutral".equals(k) ? "N" : "park".equals(k) ? "P" : "D") + " 挡，需要识别信号"};
         }
         String name = "charge".equals(topic) ? "充电枪" : "door".equals(topic) ? "车门" : "power".equals(topic) ? "电源状态" : "hazard".equals(topic) ? "双闪" : "转向灯";
         if (by.length() > 0) return new String[]{"ok", learned};
-        if ("hazard".equals(topic) && has("left") && has("right")) return new String[]{"ok", "左右转向灯一起闪就算"};
-        if (sourced(topic)) return new String[]{"ok", "能读到" + name};
-        if (!known.isEmpty() && !"charge".equals(topic)) return new String[]{"wait", "应该能读到" + name + "，还没碰上过一次"};       // 这台车的日志用得上，只是这一种还没碰上
-        return new String[]{"learn", "还没读到过" + name + "，识别一次就能用"};
+        if ("hazard".equals(topic) && has("left") && has("right")) return new String[]{"ok", "按左右转向灯同时闪判断"};
+        if (sourced(topic)) return new String[]{"ok", "能读取" + name};
+        if (!known.isEmpty() && !"charge".equals(topic)) return new String[]{"wait", "支持读取" + name + "，还没有触发过"};       // 这台车的日志用得上，只是这一种还没碰上
+        return new String[]{"learn", "读不到" + name + "，需要识别信号"};
+    }
+
+    /** 能读但还没有收到，和从来没读到过 */
+    private static final String NONE = "暂无数据", NEVER = "未读到";
+    /** 想要、但不是每款车都读得到的。配置里写了同名的就用配置的，否则问标准车辆属性 */
+    private static final String[] WANT = {"发动机转速", "能量模式", "能耗", "充电功率", "油量", "续航", "水温", "车外温度", "总里程", "驻车制动", "尾门", "车窗 左前", "主驾有人", "安全带 副驾", "大灯", "远光"};
+
+    /** 车上各处现在什么样，一行一项，导出日志时用 */
+    synchronized String parts() {
+        List<String[]> l = new ArrayList<String[]>();
+        Set<String> had = new HashSet<String>();
+        java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US);
+        JSONArray a = now();
+        for (int i = 0; i < a.length(); i++) {
+            String n = a.optJSONArray(i).optString(0), v = a.optJSONArray(i).optString(1);
+            Object[] o = since.get(n);
+            l.add(new String[]{n, v.equals(NONE) || v.equals(NEVER) ? "" : v, o == null || (Long) o[1] == 0 ? "" : f.format(new Date((Long) o[1]))});
+            had.add(n);
+        }
+        for (Object[] o : car.shown()) {
+            l.add(new String[]{(String) o[0], o[1].equals("") ? "" : o[1] + (o[2].equals("") ? "" : " " + o[2]), (Long) o[3] == 0 ? "" : f.format(new Date((Long) o[3]))});
+            had.add((String) o[0]);
+        }
+        for (String n : WANT) if (had.add(n)) l.add(new String[]{n, VehicleMonitor.known(n), ""});
+        int got = 0;
+        StringBuilder yes = new StringBuilder(), no = new StringBuilder();
+        for (String[] r : l) {
+            if (r[1].length() == 0) { no.append(no.length() > 0 ? "、" : "").append(r[0]); continue; }
+            got++;
+            yes.append(r[0]).append("：").append(r[1]).append(r[2].length() > 0 ? "（" + r[2] + " 变的）" : "").append('\n');
+        }
+        return "车型配置：" + file.name + "\n读到 " + got + " 项：\n" + yes + "\n读不到：" + (no.length() == 0 ? "没有" : no) + "\n";
     }
 
     /** 检查结果里用的几行 */

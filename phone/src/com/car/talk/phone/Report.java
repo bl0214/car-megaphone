@@ -54,6 +54,8 @@ final class Report {
             }
             z.putNextEntry(new ZipEntry("手机/手机情况.txt"));
             z.write(about(c, link, why).getBytes("UTF-8"));
+            z.putNextEntry(new ZipEntry("手机/操作记录.txt"));
+            Log.copyActs(z);
             z.putNextEntry(new ZipEntry("手机/运行记录.txt"));
             Log.copy(z);
             if (car != null) try (ZipInputStream in = new ZipInputStream(new FileInputStream(car))) {

@@ -21,6 +21,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (!boot && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(act)) return;
         Context app = ctx.getApplicationContext();
         Log.i("BootReceiver", boot ? "开机了" : "换上新版了");
+        Log.did("软件", boot ? "车机开机了" : "换上新版了");
         if (boot ? Rescue.boot(app) : Rescue.away(app)) { Log.i("BootReceiver", "完全退出过，等人打开"); return; }
         /* 抢在前面登录车外：等服务起来再连，要多花好几秒，解锁音就晚了 */
         if (boot) CarState.ahead(app);

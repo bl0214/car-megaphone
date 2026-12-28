@@ -8,6 +8,7 @@ import android.webkit.JavascriptInterface;
 
 import com.car.talk.link.Again;
 import com.car.talk.link.AppVersion;
+import com.car.talk.link.CarShop;
 import com.car.talk.link.Log;
 import com.car.talk.link.Own;
 import com.car.talk.link.Tell;
@@ -44,9 +45,9 @@ final class Host {
     }
 
     /** 定时来拉的不记，别的都记一笔，排查时好对时间 */
-    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "me/bg", "car/state", "car/setup", "car/scene", "car/music", "car/say", "car/takes", "car/bg"),
+    private static final List<String> POLL = Arrays.asList("me/state", "me/bar", "me/buzz", "me/ls", "me/bg", "car/state", "car/setup", "car/scene", "car/music", "car/say", "car/takes", "car/bg", "me/at"),
             /* 打的字、密钥在里面，只记是哪一种操作；光是来看看的不记 */
-            SHY = Arrays.asList("me/tts", "me/mind", "car/book", "me/logs");
+            SHY = Arrays.asList("me/tts", "me/mind", "me/shop", "car/book", "car/cars", "me/logs");
 
     @JavascriptInterface public String call(String s) {
         try {
@@ -56,8 +57,9 @@ final class Host {
             JSONObject b0 = r.optJSONObject("body");
             final JSONObject b = b0 == null ? new JSONObject() : b0;
             String op = b.optString("op"), more = " " + (SHY.contains(path) ? op : b);
-            if (!POLL.contains(path) && !op.equals("shown") && !(op.length() == 0 && path.matches("me/mind|car/book"))) {
+            if (!POLL.contains(path) && !op.equals("shown") && !(op.length() == 0 && path.matches("me/mind|car/book|car/cars"))) {
                 Log.i("点了", path + (more.length() > 400 ? more.substring(0, 400) + "…" : more));
+                Log.did("手机", path + (SHY.contains(path) ? " " + op : Log.brief(b)));
                 if (!path.equals("me/up")) hub.acted = SystemClock.elapsedRealtime();
             }
             if (path.startsWith("car/")) {
@@ -70,7 +72,7 @@ final class Host {
                 JSONObject x;
                 try { x = slow(path, b); }
                 catch (IOException e) { x = CarLink.err(e.getMessage()); }
-                catch (Exception e) { x = CarLink.err("没做成：" + e); }
+                catch (Exception e) { x = CarLink.err("操作失败：" + e); }
                 back(id, x);
             } });
             return "{\"sync\":false}";
@@ -80,7 +82,7 @@ final class Host {
     /** 「音波序号|新的高度|状态」，每帧来取 */
     @JavascriptInterface public String live(int from) { return Meter.since(from) + "|" + hub.talker.bits(); }
 
-    private void back(int id, JSONObject d) { ui.js("__res(" + id + "," + (d == null ? CarLink.err("车机没有回应") : d) + ")"); }
+    private void back(int id, JSONObject d) { ui.js("__res(" + id + "," + (d == null ? CarLink.err("车机没有响应") : d) + ")"); }
 
     private static JSONObject ok() throws JSONException { return new JSONObject().put("ok", true); }
     private static JSONObject done(String why) throws JSONException { return why == null ? ok() : CarLink.err(why); }
@@ -88,12 +90,13 @@ final class Host {
     private JSONObject quick(String path, JSONObject b) throws JSONException {
         switch (path) {
             case "me/state": return state();
+            case "me/at": Log.did("手机", Log.spot(b.optString("at"))); return ok();
             case "me/find": hub.link.again(); return ok();
             case "me/join": {
                 String host = b.optString("host").trim();
                 int port = b.optInt("port", Wire.TCP), i = host.indexOf(':');
                 if (i > 0) { try { port = Integer.parseInt(host.substring(i + 1)); } catch (NumberFormatException e) { return CarLink.err("端口不对"); } host = host.substring(0, i); }
-                if (!host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return CarLink.err("地址要像 192.168.43.1 这样");
+                if (!host.matches("\\d{1,3}(\\.\\d{1,3}){3}")) return CarLink.err("地址格式不对，例如 192.168.43.1");
                 Finder.Car c = new Finder.Car();
                 c.host = host;
                 c.port = port;
@@ -111,7 +114,7 @@ final class Host {
             }
             case "me/set": {
                 SharedPreferences.Editor e = sp.edit();
-                for (String k : new String[]{"defer", "nr", "awake", "opened"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
+                for (String k : new String[]{"defer", "nr", "awake", "opened", "guided"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
                 if (b.has("sense")) e.putInt("sense", Math.max(0, Math.min(2, b.optInt("sense"))));
                 if (b.has("mode")) e.putString("mode", "open".equals(b.optString("mode")) ? "open" : "hold");
                 e.apply();
@@ -123,7 +126,7 @@ final class Host {
             case "me/pick": ui.pick(b.optString("type", "*/*")); return ok();
             case "me/send": hub.files.send(b.optString("kind")); return ok();
             case "me/get": {
-                if (!ui.canSave()) return CarLink.err("先允许存储权限，再点一次");
+                if (!ui.canSave()) return CarLink.err("请允许存储权限后重试");
                 hub.files.get(b.optString("kind"), b.optString("name"), b.optString("id"), b.optLong("size"));
                 return ok();
             }
@@ -136,7 +139,7 @@ final class Host {
                     hub.voice.keep(hub.talker.phraseStop());
                     JSONArray o = new JSONArray();
                     if (hub.voice.ms() > 300) for (int v : hub.voice.outline()) o.put(v);
-                    return hub.voice.ms() > 300 ? ok().put("ms", hub.voice.ms()).put("wave", o) : CarLink.err("没录到声音，靠近一点再说一遍");
+                    return hub.voice.ms() > 300 ? ok().put("ms", hub.voice.ms()).put("wave", o) : CarLink.err("没有录到声音，请靠近一点重录");
                 }
                 if ("play".equals(op)) { hub.voice.listen(); return ok(); }
                 if ("drop".equals(op)) { hub.talker.phraseStop(); hub.voice.hush(); return ok(); }
@@ -148,7 +151,7 @@ final class Host {
                 if (b.optBoolean("again")) hub.files.again(); else hub.files.logs(b.optJSONObject("say"));
                 return ok();
             }
-            case "me/share": return done(ui.view(hub.files.share()));
+            case "me/share": return done(ui.view(hub.files.share(hub.files.pack(), "application/zip")));
             case "me/quit": hub.leave(); return ok();
             case "me/issues": return done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/shimmerjordan/car-megaphone/issues"))));
             case "me/bg": return ok().put("bg", hub.back.json());
@@ -157,7 +160,7 @@ final class Host {
             /* 到哪里申请密钥 */
             case "me/key": {
                 String url = b.optString("url");
-                return url.startsWith("https://") ? done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))) : CarLink.err("打不开这个地址");
+                return url.startsWith("https://") ? done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))) : CarLink.err("网页打不开");
             }
             case "me/buzz": ui.buzz(); return ok();
             case "me/bar": ui.bar(b.optString("top"), b.optString("bottom"), b.optBoolean("dark")); return ok();
@@ -170,7 +173,7 @@ final class Host {
             case "me/rec": return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", name(b, "手机录音"), hub.voice.wav(), true);
             case "me/tts": {
                 String t = b.optString("text").trim();
-                if (t.length() == 0) return CarLink.err("先打几个字");
+                if (t.length() == 0) return CarLink.err("请输入文字");
                 byte[] wav = hub.voice.speak(t);
                 return hub.files.blob("save".equals(b.optString("op")) ? "voice" : "play", t.length() > 24 ? t.substring(0, 24) : t, wav, false);
             }
@@ -182,22 +185,33 @@ final class Host {
             /* 背景：take 收拾刚挑的那个，等着取景 / set 用上、调位置 / clear 不用了（own 换回自带的） / send 传给车机 */
             case "me/bg/take": {
                 Files.Job j = hub.files.first();
-                if (j == null) return CarLink.err("重新选一次");
+                if (j == null) return CarLink.err("请重新选择");
                 return ok().put("bg", ("car".equals(b.optString("to")) ? hub.carBack : hub.back).take(j.uri, j.name));
             }
             case "me/bg/set": hub.back.set(b); return ok().put("bg", hub.back.json());
             case "me/bg/clear": hub.back.clear(b.optBoolean("own")); return ok().put("bg", hub.back.json());
             case "me/bg/send": {
                 File f = hub.carBack.ready();
-                if (f == null) return CarLink.err("重新选一次");
-                if (!hub.link.on()) return CarLink.err("先连上车机，再传");
+                if (f == null) return CarLink.err("请重新选择");
+                if (!hub.link.on()) return CarLink.err("请先连接车机");
                 hub.files.back(f, b.optString("name"), b);
                 return ok();
             }
             case "me/thanks": {
-                if (!ui.canSave()) return CarLink.err("先允许存储权限，再点一次");
+                if (!ui.canSave()) return CarLink.err("请允许存储权限后重试");
                 try (java.io.InputStream in = Own.open("ui/thanks.png")) { hub.files.album(in, "车外喊话赞赏码.png"); }
                 return ok();
+            }
+            /* 车型配置：online 网上有哪些 / fetch 取一份 / open 刚挑的那个文件 / save 存进「下载」 / share 发给别人。是不是真的配置由车机核对 */
+            case "me/cars": switch (b.optString("op")) {
+                case "online": return ok().put("list", CarShop.list(b.optString("model")));
+                case "fetch": return ok().put("text", CarShop.get(b.optString("id")));
+                case "open": return ok().put("text", hub.files.text());
+                case "save":
+                    if (!ui.canSave()) return CarLink.err("请允许存储权限后重试");
+                    hub.files.keep(b.optString("text"), b.optString("name"));
+                    return ok();
+                default: return done(ui.view(hub.files.share(hub.files.write(b.optString("text"), b.optString("name")), "application/json")));
             }
             case "me/ls": return hub.files.ask(new JSONObject().put("op", "list").put("kind", b.optString("kind")));
             case "me/rm": return hub.files.ask(new JSONObject().put("op", "del").put("kind", b.optString("kind")).put("name", b.optString("name")));
@@ -224,8 +238,8 @@ final class Host {
             case "install": ui.install(false); break;
             case "push": {
                 File f = hub.cars.ready();
-                if (f == null) return CarLink.err("安装包不在了，重新下载一次");
-                if (!hub.link.on()) return CarLink.err("先连上车机，再传");
+                if (f == null) return CarLink.err("安装包不存在，请重新下载");
+                if (!hub.link.on()) return CarLink.err("请先连接车机");
                 hub.files.push(f);
                 break;
             }
@@ -242,6 +256,11 @@ final class Host {
         return n.length() == 0 ? def : n;
     }
 
+    /** 这台是车机，不是手机 */
+    private boolean onCar() {
+        return ui.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_AUTOMOTIVE) || android.os.Build.MODEL.toLowerCase().matches(".*sa(8155|8195|8255|8295|6155).*");
+    }
+
     private JSONObject state() throws JSONException {
         CarLink l = hub.link;
         JSONArray found = new JSONArray(), cars = new JSONArray();
@@ -253,6 +272,7 @@ final class Host {
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
                 .put("mode", sp.getString("mode", "hold")).put("opened", sp.getBoolean("opened", false)).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
+                .put("guided", sp.getBoolean("guided", false)).put("wrong", onCar())
                 .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on()).put("tell", Tell.on())
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);

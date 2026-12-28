@@ -61,7 +61,9 @@ final class Rescue {
         spawn("rescue", new Runnable() {
             @Override public void run() {
                 try {
-                    Log.w(TAG, factory ? "紧急恢复原厂" : never ? "完全退出，开机也不自己运行" : "完全退出");
+                    String what = factory ? "紧急恢复原厂" : never ? "完全退出，开机也不自己运行" : "完全退出";
+                    Log.w(TAG, what);
+                    Log.did("软件", what);
                     mark(app, factory, never);
                     sleep(300);                 // 手机上点的，先让那句「好」发出去
                     final Thread soft = spawn("rescue-soft", new Runnable() { @Override public void run() { soft(app); } });
@@ -104,7 +106,7 @@ final class Rescue {
             await(soft, SOFT_MS);
             QnxClient.only(q);                  // 别处的连接全断开，也不许再连：不会再有新的声音放出来
             if (!in && (!q.reached() || !login(q))) { Log.w(TAG, "车外连不上，只退出这一边"); return; }
-            Sweep.all(q);
+            Sweep.all(q, CarState.hears(c));
             if (factory) {
                 String s = new FactorySound(c, prefs(c)).now(q);
                 if (s.length() > 0) Log.w(TAG, s);

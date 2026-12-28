@@ -101,7 +101,7 @@ public class MindCheck {
         check(c.json().length() == 300 && c.get("lock", k1) != null | c.about("door").size() >= 290, "最多留 300 条，先扔删掉的记号：剩 " + c.json().length() + "，好的 " + c.about("door").size());
 
         /* 软件自带的 */
-        JSONArray seeds = new JSONArray(new String(Files.readAllBytes(Paths.get(car, "assets/signals.json")), "UTF-8"));
+        JSONArray seeds = CarFile.read(new String(Files.readAllBytes(Paths.get(car, "assets/cars/tank400-hi4t-2024.json")), "UTF-8")).seeds(true);
         Book s = new Book(new File(dir, "seed.json"), null);
         s.seed(seeds);
         check(s.json().length() == seeds.length() && s.of("power", "noch sa8155_v35_p02").size() == 1, "自带的 " + seeds.length() + " 条都放进去了，写法都合规矩");
@@ -179,14 +179,14 @@ public class MindCheck {
         h = q.read("{\"pick\":[{\"id\":" + lck + ",\"on\":\"4\",\"off\":\"6\"},{\"id\":" + misc + ",\"on\":\"5\",\"off\":\"8\"},{\"id\":" + misc + ",\"on\":\"7\",\"off\":\"8\"}]}");
         check(h.size() == 2 && h.get(0).on.equals("6") && h.get(0).off.equals("4") && h.get(1).on.equals("5") && h.get(1).why.length() > 0, "两个值说反了，照记录改正；记录里没出现过的值不认");
         check(q.read("{\"pick\":[],\"say\":\"都不像\"}").isEmpty() && q.say.equals("都不像"), "它说都不像，就是没有");
-        check(q.read("{\"pick\":[{\"id\":" + misc + ",\"on\":\"7\",\"off\":\"9\"}],\"say\":\"找到了\"}").isEmpty() && q.say.contains("对不上"), "它说找到了，记录里却没有这回事：说清楚没有用上");
+        check(q.read("{\"pick\":[{\"id\":" + misc + ",\"on\":\"7\",\"off\":\"9\"}],\"say\":\"找到了\"}").isEmpty() && q.say.contains("不符"), "它说找到了，记录里却没有这回事：说清楚没有用上");
         List<SignalMatch.Ev> gun = new ArrayList<SignalMatch.Ev>();
         gun.add(new SignalMatch.Ev(23700, "log:bcmd bcmd # [chrg][#]ChrgGunConnSts value:#", "7,8,3"));
         gun.add(new SignalMatch.Ev(41800, "log:bcmd bcmd # [chrg][#]ChrgGunConnSts value:#", "7,8,0"));
         SignalAsk g = new SignalAsk(Topic.of("charge"), gun, new long[]{20100, 39800, 58900, 79000, 99400}, 0, null);
         h = g.read("{\"pick\":[{\"id\":1,\"on\":\"0\",\"off\":\"3\"}],\"say\":\"找到了\"}");
         check(h.size() == 1 && h.get(0).on.equals("3") && h.get(0).off.equals("0") && g.say.equals("找到了"), "只做了一遍的也能挑，两个值说反了照先后改正");
-        check(q.read("我觉得是第三个").isEmpty() && q.say.contains("没按要求") && q.read("").isEmpty() && q.read("}{").isEmpty() && q.read("{\"pick\":\"x\"}").isEmpty(), "没按要求回答的，不会出错");
+        check(q.read("我觉得是第三个").isEmpty() && q.say.contains("格式不对") && q.read("").isEmpty() && q.read("}{").isEmpty() && q.read("{\"pick\":\"x\"}").isEmpty(), "没按要求回答的，不会出错");
 
         e.clear();
         e.add(new SignalMatch.Ev(0, "log:ev slog # BMS#_XSt value:#", "2,634"));

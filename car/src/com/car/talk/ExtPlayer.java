@@ -141,7 +141,7 @@ final class ExtPlayer {
                         String f = humFile();
                         synchronized (linkLock) {
                             if (hum != Thread.currentThread()) return;
-                            int pid = QnxClient.parsePid(command(QnxClient.buildLaunchAfter(humPid, true, QnxClient.activeWaveArgs(), f)));
+                            int pid = QnxClient.parsePid(command(QnxClient.buildLaunchAfter(humPid, true, ChannelConfig.waveArgs(), f)));
                             if (pid <= 0) return;
                             humPid = pid;
                             if (humAt == 0) humAt = System.currentTimeMillis();
@@ -201,6 +201,8 @@ final class ExtPlayer {
         }
         j.lead = lead(j);
         long first = Fuse.now();
+        String what = j.id.matches("[\\w.:-]{1,40}") ? j.id : "一段声音";
+        Log.did("车外", "放 " + what);
         try {
             while (!j.stop && (j.rounds == 0 || j.round < j.rounds) && (j.hold == null || j.hold.ok())) {
                 j.durMs = src.ms();
@@ -212,7 +214,7 @@ final class ExtPlayer {
                     if (rest > 0) throw new IOException(Fuse.later(rest));
                     if (!playHd(j, src)) {
                         if (j.durMs > LONG_MS) playLong(j, src.get(RATE));
-                        else playShort(j, src.get(RATE), RATE, QnxClient.activeWaveArgs());
+                        else playShort(j, src.get(RATE), RATE, ChannelConfig.waveArgs());
                     }
                 }
                 j.rang += j.durMs;
@@ -220,7 +222,7 @@ final class ExtPlayer {
                 if (j.rounds == 0 || j.round < j.rounds) {
                     long gap = j.rounds == 0 ? Fuse.gap(j.most, j.rang, Fuse.now() - first, j.durMs, j.gapMs) : j.gapMs;
                     if (gap < 0) {
-                        if (!j.stop) j.over = j.most > 0 ? "重复了 " + j.most / 1000 + " 秒，先停了" : "循环放满 " + Fuse.LOOP_MS / 1000 + " 秒，自动停了";
+                        if (!j.stop) j.over = j.most > 0 ? "已重复 " + j.most / 1000 + " 秒，自动停止" : "已循环 " + Fuse.LOOP_MS / 1000 + " 秒，自动停止";
                         break;
                     }
                     /* 两遍之间停得久，喇叭又歇了，下一遍前面还要垫；垫的时间算在停顿里 */
@@ -233,6 +235,7 @@ final class ExtPlayer {
             j.sounding = false;
             j.done = true;
             synchronized (this) { if (current == j) current = null; }
+            Log.did("车外", "停 " + what + "，放了 " + j.round + " 遍" + (j.stop ? "，叫停的" : "") + (j.over.length() > 0 ? "，" + j.over : ""));
         }
     }
 
@@ -293,7 +296,7 @@ final class ExtPlayer {
         for (int miss = 0; !j.stop; ) {
             String out = command(QnxClient.buildLaunchAfter(endHum(), false, args, f));
             if (out.contains("CTMISS_")) {
-                if (++miss > 2) throw new IOException("车外的声音文件总是不见，稍后再试");
+                if (++miss > 2) throw new IOException("车外声音文件丢失，请稍后再试");
                 synchronized (known) { known.remove(f); }
                 f = ensure(wav, rate);
                 continue;
@@ -307,7 +310,7 @@ final class ExtPlayer {
             if (j.stop) { command(QnxClient.buildKill(pid)); return -1; }
             if (command(QnxClient.buildAlive(pid)).contains("CTUP_")) return pid;
             j.sounding = false;
-            if (System.currentTimeMillis() > giveUp) throw new IOException("车外喇叭正被占用，稍后再试");
+            if (System.currentTimeMillis() > giveUp) throw new IOException("车外喇叭被占用，请稍后再试");
             pause(j, 220);
         }
         return -1;

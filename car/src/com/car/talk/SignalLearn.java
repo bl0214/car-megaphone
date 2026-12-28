@@ -267,12 +267,12 @@ final class SignalLearn implements SignalWatch.Sink, LogTail.Sink {
     }
 
     private String detail(SignalMatch.Hit h) {
-        if (topic.number()) return "读数 " + h.on + (h.scale == 1 ? "" : "，换算过来是 " + SignalMatch.percent(h.on, h.scale) + "%");
-        if (h.key.contains("||")) return topic.one + "和" + topic.two + "时各出现一句";
-        if (h.key.contains(SignalMatch.AND)) return "两边一起亮才算";
-        if ("*".equals(h.on)) return topic.one + (h.hold > 0 && topic.blinks ? "时一直出现" : "时出现一句");
-        if (h.hold > 0) return topic.one + "时一直在闪，亮着是 " + show(h.on);
-        return topic.one + "是 " + show(h.on) + "，" + topic.two + "是 " + show(h.off);
+        if (topic.number()) return "读数 " + h.on + (h.scale == 1 ? "" : "，约 " + SignalMatch.percent(h.on, h.scale) + "%");
+        if (h.key.contains("||")) return topic.one + "和" + topic.two + "时各出现一条";
+        if (h.key.contains(SignalMatch.AND)) return "左右同时亮";
+        if ("*".equals(h.on)) return topic.one + (h.hold > 0 && topic.blinks ? "时一直出现" : "时出现一条");
+        if (h.hold > 0) return topic.one + "时闪烁，亮时为 " + show(h.on);
+        return topic.one + "为 " + show(h.on) + "，" + topic.two + "为 " + show(h.off);
     }
 
     private static String show(String v) { return v.length() == 0 ? "（空）" : v.replace("|", " 或 "); }

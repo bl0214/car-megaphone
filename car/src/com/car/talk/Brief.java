@@ -32,9 +32,11 @@ final class Brief {
         SharedPreferences sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
         TalkHost h = TalkHost.get(c);
         s.append("车机端 ").append(AppVersion.TEXT).append("，车机型号 ").append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE).append("，现在是 ").append(day("yyyy-MM-dd HH:mm:ss", System.currentTimeMillis())).append('\n');
+        CarFile f = Cars.now(c);
+        s.append("车型配置：").append(f.name).append(Cars.built(f.id) ? "，自带的" : "，导入的").append(f.knows().isEmpty() ? "，里面没有信号，都要自己识别" : "，不用识别就认得 " + f.knows()).append('\n');
         String link = ExtPlayer.linkState;
         s.append("车外喇叭：").append(link.equals("ok") ? "已接通" : link.length() == 0 ? "这次打开还没用过" : "接不通，" + link).append("。演练模式").append(TalkHost.isSandbox() ? "开着，所有声音只在车里响" : "关着")
-                .append("。").append(Outside.wakeMs == 0 ? "没有提前叫醒" : "提前 " + Outside.wakeMs + " 毫秒叫醒").append(sp.contains("wake_said") ? "，量过" : "，没量过").append('\n');
+                .append("。").append(Outside.wakeMs == 0 ? "喇叭没有预热" : "喇叭提前 " + Outside.wakeMs + " 毫秒预热").append(sp.contains("wake_said") ? "，测量过" : "，没有测量").append('\n');
         String way = h.shoutMode();
         s.append("喊话方式：").append(way.equals("live") ? "实时喊话" : way.equals("rec") ? "录音试听" : "松手播出").append("。喊话音量 ").append(WavUtil.volumeLevel).append("，音效音量 ").append(WavUtil.sfxVolumeLevel).append("，都是满分 10\n");
         s.append("响度").append(new String[]{"自然", "响亮", "最响"}[Math.max(0, Math.min(2, Loud.strength))]).append("，高清音质").append(on(ExtPlayer.hdWay > 0)).append("，喊话时降噪").append(on(sp.getBoolean("nr", false)))
@@ -42,7 +44,7 @@ final class Brief {
         s.append("权限：麦克风").append(has(c, Manifest.permission.RECORD_AUDIO)).append("，存储").append(has(c, Manifest.permission.READ_EXTERNAL_STORAGE)).append("，悬浮窗").append(FloatBallService.canDraw(c) ? "有" : "没有").append('\n');
         s.append("悬浮球").append(on(sp.getBoolean("ball", true))).append(FloatBallService.running ? "" : "，现在没显示").append("。开机自动显示").append(on(sp.getBoolean("autostart", false))).append("。方向盘语音键喊话").append(key(c, sp)).append('\n');
         PhoneLink p = PhoneLink.get(c);
-        try { s.append("让手机连进来").append(on(PhoneLink.wanted(c))).append("，配对过 ").append(p.list().length()).append(" 台，").append(p.peer().length() > 0 ? "现在有一台连着" : "现在没有连着的").append('\n'); }
+        try { s.append("允许手机连接").append(on(PhoneLink.wanted(c))).append("，配对过 ").append(p.list().length()).append(" 台，").append(p.peer().length() > 0 ? "现在有一台连着" : "现在没有连着的").append('\n'); }
         catch (Exception ignore) { }
         s.append("放歌和唱歌").append(on(h.musicOn())).append("。更新：").append(update(h.update().json(AppVersion.NAME))).append('\n');
         scenes(Scenes.get(c), s);
@@ -60,23 +62,23 @@ final class Brief {
             JSONObject x = a.optJSONObject(i);
             if (!x.optBoolean("on")) { off.append(off.length() == 0 ? "" : "、").append(x.optString("name")); continue; }
             String v = x.optString("sound");
-            s.append("场景 ").append(x.optString("name")).append("：开着，").append(v.startsWith("lib:") ? "用自己的声音" : v.startsWith("say:") ? "用行车语" : v.startsWith("chime:") ? "用自带提示音" : "用默认提示音")
+            s.append("场景 ").append(x.optString("name")).append("：已打开，").append(v.startsWith("lib:") ? "用自己的声音" : v.startsWith("say:") ? "用行车语" : v.startsWith("chime:") ? "用自带提示音" : "用默认提示音")
                     .append(x.isNull("out") ? "" : x.optBoolean("out") ? "，在车外响" : "，在车里响").append("。").append(x.optString("sig_text")).append('\n');
         }
-        s.append("关着的场景：").append(off.length() == 0 ? "没有" : off).append('\n');
-        s.append("现在读到的：");
+        s.append("未打开的场景：").append(off.length() == 0 ? "没有" : off).append('\n');
+        s.append("当前读数：");
         for (int i = 0; now != null && i < now.length(); i++) s.append(i == 0 ? "" : "，").append(now.optJSONArray(i).optString(0)).append(' ').append(now.optJSONArray(i).optString(1));
         s.append('\n');
         JSONObject l = o.optJSONObject("learn");
         if (l != null && !l.optString("state").equals("idle")) {
             int n = l.optJSONArray("items") == null ? 0 : l.optJSONArray("items").length();
-            s.append("识别").append(Topic.of(l.optString("topic")).name).append("信号：").append(l.optString("state").equals("run") ? "正在识别" : l.optInt("used") >= 0 ? "认出来了，已经用上" : n > 0 ? "有 " + n + " 条有点像的，还没选" : "没认出来")
+            s.append("识别").append(Topic.of(l.optString("topic")).name).append("信号：").append(l.optString("state").equals("run") ? "正在识别" : l.optInt("used") >= 0 ? "识别成功，已启用" : n > 0 ? "有 " + n + " 条接近的，还没选" : "没有识别到")
                     .append("，期间看到 ").append(l.optInt("count")).append(" 次变化\n");
         }
         if (o.optJSONObject("trial") != null && o.optJSONObject("trial").optBoolean("on")) s.append("正在试车\n");
         int[] n = count(all.book().json());
         s.append("信号记忆库：好的 ").append(n[0]).append(" 条，标成不对的 ").append(n[1]).append(" 条\n");
-        s.append("最近认出的动作，新的在前：").append(past == null || past.length() == 0 ? "还没有认出过\n" : "\n");
+        s.append("最近识别到的动作，新的在前：").append(past == null || past.length() == 0 ? "没有\n" : "\n");
         for (int i = 0; past != null && i < Math.min(12, past.length()); i++) s.append("  ").append(day("MM-dd HH:mm:ss", past.optJSONObject(i).optLong("at"))).append(' ').append(past.optJSONObject(i).optString("name")).append("：").append(past.optJSONObject(i).optString("did")).append('\n');
     }
 
@@ -91,6 +93,7 @@ final class Brief {
     }
 
     private static String key(Context c, SharedPreferences sp) {
+        if (Cars.now(c).wheel == 0) return "这款车没有接";
         if (!sp.getBoolean(VrKeyReceiver.PREF_KEY, false)) return "关着";
         String w = HardKeyBinderMonitor.isReady() ? "direct" : VrKeyUpMonitor.status();
         return "开着，" + (w.equals("direct") || w.equals("online") ? "已接上" : w.equals("auth") ? "车机屏幕上有一个允许 USB 调试要点一下" : "收不到松手信号，说完停一会儿自动结束") + (Iccoa.isEnabled(c) && !w.equals("direct") ? "，Carlink 也占着这个键" : "");
@@ -98,7 +101,7 @@ final class Brief {
 
     private static String update(JSONObject u) {
         String v = u.optString("ver"), why = u.optString("why");
-        return (v.length() == 0 ? u.optLong("at") == 0 ? "还没查过" : "已经是最新" : "有新版 " + v + (u.optBoolean("fell") ? "，换上以后没起来，退回来了" : "")) + (why.length() == 0 ? "" : "，" + why);
+        return (v.length() == 0 ? u.optLong("at") == 0 ? "未检查" : "已是最新" : "有新版 " + v + (u.optBoolean("fell") ? "，更新失败，已退回" : "")) + (why.length() == 0 ? "" : "，" + why);
     }
 
     private static String on(boolean b) { return b ? "开着" : "关着"; }

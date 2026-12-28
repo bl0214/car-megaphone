@@ -9,7 +9,7 @@ final class Idle {
     /** @return 该关了，要跟人说的话；null = 接着开 */
     String step(boolean speaking) {
         still = speaking ? 0 : still + 1;
-        if (++all >= MOST) return "开满半小时，自动关了。还要用就再点一下";
-        return still >= QUIET ? "五分钟没人说话，自动关了。还要用就再点一下" : null;
+        if (++all >= MOST) return "已打开半小时，自动关闭";
+        return still >= QUIET ? "5 分钟没人说话，已自动关闭" : null;
     }
 }

@@ -3,7 +3,6 @@ package com.car.talk;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.widget.Toast;
@@ -50,9 +49,7 @@ public class VrKeyReceiver extends BroadcastReceiver {
     private static volatile long lastBinderStartMs = -10000;
 
     static boolean isEnabled(Context ctx) {
-        if (ctx == null) return false;
-        return ctx.getSharedPreferences("cartalk", Context.MODE_PRIVATE)
-                .getBoolean(PREF_KEY, false);
+        return ctx != null && Cars.now(ctx).wheel > 0 && ctx.getSharedPreferences("cartalk", Context.MODE_PRIVATE).getBoolean(PREF_KEY, false);
     }
 
     /** Binder 长按成立 → 起喊 */
@@ -77,8 +74,7 @@ public class VrKeyReceiver extends BroadcastReceiver {
     /** 起喊入口：Binder 长按成立 或 系统广播 vr://long_press 触发 */
     private static void startTalk(Context ctx) {
         APP = ctx.getApplicationContext();
-        SharedPreferences sp = ctx.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
-        if (!sp.getBoolean(PREF_KEY, false)) {
+        if (!isEnabled(ctx)) {
             Log.w(TAG, "方向盘语音键未启用，长按事件交还系统");
             return;
         }
@@ -91,11 +87,13 @@ public class VrKeyReceiver extends BroadcastReceiver {
         BallTalk cur = BallTalk.CURRENT;
         if (BallTalk.isLive() && cur != null && !"phone".equals(cur.src())) {
             Log.w(TAG, "再次长按 → 提前结束喊话");
+            Log.did("方向盘", "又长按，结束喊话");
             BallTalk.endCurrent();
             toastIfBackground("喊话结束");
             return;
         }
 
+        Log.did("方向盘", "长按");
         Log.w(TAG, "长按 → 开始喊话（按住说话 · 松手结束）"
                 + " 松手监视=" + (HardKeyBinderMonitor.isReady()
                         ? (HardKeyBinderMonitor.isSwallowReady()
@@ -111,6 +109,7 @@ public class VrKeyReceiver extends BroadcastReceiver {
         BallTalk t = BallTalk.CURRENT;
         if (t == null || !"key".equals(t.src())) return;
         Log.w(TAG, "松手 → 结束喊话");
+        Log.did("方向盘", "松手");
         BallTalk.endCurrent();
         /* App 前台时按钮已经从红变回原样，再弹「喊话结束」是重复信息；
            后台看不到按钮，必须弹这一下，否则用户不知道已经停了。 */

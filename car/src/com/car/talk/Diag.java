@@ -60,7 +60,7 @@ final class Diag {
         s.append("局域网地址：").append(UploadServer.nics()).append("，二维码用 ").append(UploadServer.ips(c)).append('\n');
 
         s.append("\n== 车外系统 ").append(ChannelConfig.host()).append(':').append(ChannelConfig.port()).append('\n');
-        s.append("播放参数 ").append(QnxClient.activeWaveArgs()).append("，高清方式 ").append(ExtPlayer.hdWay).append("，能自己取文件 ").append(ExtPlayer.get().canPull() ? "能" : "不能或没试过").append('\n');
+        s.append("播放参数 ").append(ChannelConfig.waveArgs()).append("，高清方式 ").append(ExtPlayer.hdWay).append("，能自己取文件 ").append(ExtPlayer.get().canPull() ? "能" : "不能或没试过").append('\n');
         String d = ChannelConfig.shareDir();
         String[][] ask = {{"系统", "uname -a"}, {"播放程序", "ls -l /bin/wave"}, {"取文件程序", "which ftp"}, {"解码程序", "which awk stty dd cksum"}, {"声卡", "ls /dev/snd"},
                 {"混音组", "mix_ctl -a 0 groups 2>&1 | awk 'NR<13'"}, {"共享目录空间", "df -k " + d}, {"共享目录", "ls -l " + d + " | tail -n 25"}, {"正在放声音的程序", "pidin -F '%a %A' 2>&1 | grep -i wave | tail -n 5"},
@@ -83,7 +83,7 @@ final class Diag {
         if (p.isEmpty()) s.append("标准车辆属性用不上\n");
         String boots = BootLog.recent(c);
         if (boots.length() > 0) s.append("最近几次开机：\n").append(boots);
-        s.append("上次场景音：").append(Scenes.get(c).lastNote()).append("\n最近认出的动作，新的在前：\n").append(Scenes.get(c).recent());
+        s.append("上次场景音：").append(Scenes.get(c).lastNote()).append("\n最近识别到的动作，新的在前：\n").append(Scenes.get(c).recent());
 
         s.append("\n== 常见的车辆属性，一项项问\n").append(VehicleMonitor.table());
 

@@ -53,7 +53,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
             @Override public void got(File f) {
                 if (f == null) { Again.soon(swap); return; }
                 MainActivity a = ui;
-                if (a != null) a.install(false); else toast("新版下好了，打开「车外喊话」就能装");
+                if (a != null) a.install(false); else toast("新版已下载，请打开「车外喊话」安装");
             }
         });
         cars = new Update(c, "car", new Update.Ear() {
@@ -120,6 +120,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
     /** 完全退出：先把话筒、连接、后台服务都收了，再结束自己 */
     void leave() {
         Log.w("Hub", "完全退出");
+        Log.did("手机", "完全退出");
         quit();
         MicService.quit(app);
         main.post(new Runnable() {
@@ -167,6 +168,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
 
     private void tell(final String text, final boolean warn) {
         Log.i("Hub", "提示：" + text);
+        Log.did("手机", "提示：" + text);
         main.post(new Runnable() {
             @Override public void run() {
                 MainActivity a = ui;
@@ -183,11 +185,11 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
     @Override public void logs() {
         files.logs();
         MainActivity a = ui;
-        if (a != null) a.js("window.__logs&&__logs()"); else toast("正在取车机的日志，好了在手机的「下载」里");
+        if (a != null) a.js("window.__logs&&__logs()"); else toast("正在导出日志，完成后在手机的「下载」里");
     }
 
     @Override public void stopAll(String why) {
-        if (talker.on()) { if (why.length() > 0) warn(why); else toast("车机上点了停止"); }
+        if (talker.on()) { if (why.length() > 0) warn(why); else toast("车机停止了播放"); }
         talker.always(false);
         talker.hold(false, true);
     }

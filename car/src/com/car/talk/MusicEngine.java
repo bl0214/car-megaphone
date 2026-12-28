@@ -109,7 +109,7 @@ final class MusicEngine {
         h.post(new Runnable() {
             @Override public void run() {
                 MusicLib.Track t = lib.find(id);
-                if (t == null) { error = "这首歌不在列表里了，重新找一下歌"; return; }
+                if (t == null) { error = "歌曲不在列表里，请重新扫描"; return; }
                 open(t, 0);
             }
         });
@@ -157,6 +157,7 @@ final class MusicEngine {
         });
     }
 
+    int level() { return level; }
     void setLevel(int lv) {
         level = Math.max(0, Math.min(10, lv));
         sp.edit().putInt("music_level", level).apply();
@@ -210,7 +211,7 @@ final class MusicEngine {
         outError = "";
         long rest = quietAt - loudAt < MOST_MS || TalkHost.isSandbox() ? 0 : quietAt + REST_MS - Fuse.now();
         if (rest > 0) {
-            error = "连着放太久了，让车外喇叭歇一歇，" + (rest + 999) / 1000 + " 秒以后再放";
+            error = "连续播放太久，请 " + (rest + 999) / 1000 + " 秒后再放";
             return;
         }
         loading = true;
@@ -232,7 +233,7 @@ final class MusicEngine {
                 p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                     @Override public boolean onError(MediaPlayer x, int what, int extra) {
                         if (p != mp) return true;
-                        error = "这首歌放不出来（" + what + "）";
+                        error = "歌曲播放失败（" + what + "）";
                         doPause();
                         releasePlayer();
                         return true;
@@ -260,7 +261,7 @@ final class MusicEngine {
             Log.w(TAG, "打不开 " + t.path + ": " + e);
             loading = false;
             error = e instanceof IOException && e.getMessage() != null && e.getMessage().contains("找不到")
-                    ? e.getMessage() : "这首歌打不开，换一首试试";
+                    ? e.getMessage() : "歌曲打不开，请换一首";
             releasePlayer();
         }
     }
@@ -394,7 +395,7 @@ final class MusicEngine {
                     Log.w(TAG, "车外放歌失败: " + e.getMessage());
                     /* 整首放不下就一片一片放，每片只占几十 KB */
                     if (e instanceof QnxClient.NotWritten && !Boolean.FALSE.equals(ExtStream.rewriteOk)) ExtStream.rewriteOk = Boolean.FALSE;
-                    else if (g == gen && tries >= 1) { outError = "车外没有声音：" + TalkHost.plain(e, "连接断了"); return; }
+                    else if (g == gen && tries >= 1) { outError = "车外没有声音：" + TalkHost.plain(e, "连接断开"); return; }
                 } finally {
                     outOn = false;
                     out = null;
@@ -404,7 +405,7 @@ final class MusicEngine {
                 if (g != gen || !playing) return;
                 /* 连着断三次就不再试，车里照常放 */
                 if (up > 0 && System.currentTimeMillis() - up > 30000) tries = 0;
-                if (tries >= 3) { outError = "车外喇叭一直被占用，歌只在车里放"; return; }
+                if (tries >= 3) { outError = "车外喇叭被占用，只在车里播放"; return; }
                 restart = false;
                 int lead = leadMs(), ahead = Math.max(lead, 2600);
                 at = System.currentTimeMillis() + ahead;
@@ -428,7 +429,7 @@ final class MusicEngine {
             if (Fuse.now() - loudAt > MOST_MS) {
                 Log.w(TAG, "车外连着放歌到头了，停");
                 pause();
-                TalkHost.get(app).warn("车外连着放了 " + MOST_MS / 60000 + " 分钟的歌，先停了，免得烧坏喇叭。歇一会儿再放");
+                TalkHost.get(app).warn("已连续放歌 " + MOST_MS / 60000 + " 分钟，自动停止。请过一会儿再放");
                 return true;
             }
             if (playing) lagMs = Math.max(0, posMs() - o.heardByte() / B);

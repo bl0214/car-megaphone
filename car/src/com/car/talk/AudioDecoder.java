@@ -36,7 +36,7 @@ final class AudioDecoder {
         final ByteArrayOutputStream o = new ByteArrayOutputStream(1 << 17);
         Sink sink = new Sink() {
             @Override public boolean put(byte[] p) throws IOException {
-                if (o.size() + p.length > MAX_SEC * 2 * rate) throw new IOException("太长了，一个音效最多 " + MAX_SEC / 60 + " 分钟");
+                if (o.size() + p.length > MAX_SEC * 2 * rate) throw new IOException("音效最长 " + MAX_SEC / 60 + " 分钟");
                 o.write(p, 0, p.length);
                 return true;
             }
@@ -55,7 +55,7 @@ final class AudioDecoder {
                 tmp.delete();
             }
         }
-        if (o.size() < rate / 20) throw new IOException("这个文件里没有声音");
+        if (o.size() < rate / 20) throw new IOException("文件里没有声音");
         return new Clip(o.toByteArray(), rate, voice);
     }
 
@@ -65,14 +65,14 @@ final class AudioDecoder {
         MediaCodec codec = null;
         try {
             try { ex.setDataSource(path); }
-            catch (IOException e) { throw new IOException("这个文件打不开，可能不是音频，或者没下载完整"); }
+            catch (IOException e) { throw new IOException("文件打不开，可能不是音频或不完整"); }
             MediaFormat fmt = null;
             for (int i = 0; i < ex.getTrackCount() && fmt == null; i++) {
                 MediaFormat f = ex.getTrackFormat(i);
                 String m = f.getString(MediaFormat.KEY_MIME);
                 if (m != null && m.startsWith("audio/")) { ex.selectTrack(i); fmt = f; }
             }
-            if (fmt == null) throw new IOException("这个文件里没有声音");
+            if (fmt == null) throw new IOException("文件里没有声音");
             codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME));
             codec.configure(fmt, null, null, 0);
             codec.start();
@@ -114,12 +114,12 @@ final class AudioDecoder {
                     if (!more) return;
                     if ((info.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break;
                 }
-                if (System.currentTimeMillis() - moved > 8000) throw new IOException("车机解码没有反应，请再试一次");
+                if (System.currentTimeMillis() - moved > 8000) throw new IOException("车机解码超时，请重试");
             }
             if (conv != null) out.put(conv.flush());
         } catch (RuntimeException e) {
             Log.w(TAG, "解码失败 " + path + ": " + e);
-            throw new IOException("车机解不了这种格式，转成 MP3 再试");
+            throw new IOException("不支持这种格式，请转成 MP3");
         } finally {
             if (codec != null) {
                 try { codec.stop(); } catch (RuntimeException ignore) { }
@@ -162,7 +162,7 @@ final class AudioDecoder {
         }
         int bytes = bits / 8;
         boolean ok = (kind == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) || (kind == 3 && bits == 32);
-        if (!ok || off < 0 || ch < 1 || ch > 8 || rate < 4000 || rate > 192000) throw new IOException("这种 WAV 放不了，转成 MP3 再试");
+        if (!ok || off < 0 || ch < 1 || ch > 8 || rate < 4000 || rate > 192000) throw new IOException("不支持这种 WAV，请转成 MP3");
         int frames = len / (bytes * ch), chunk = 4096;
         RateStream conv = rate == outRate ? null : new RateStream(rate, 1, outRate, false);
         for (int f = 0; f < frames; f += chunk) {

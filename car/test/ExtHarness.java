@@ -12,6 +12,8 @@ import java.util.*;
 public class ExtHarness {
     static Path play;
     static int fails = 0;
+    /** 坦克 400 的配置 */
+    static CarFile CAR;
 
     static void check(boolean ok, String what) {
         System.out.println((ok ? "  通过  " : "  失败  ") + what);
@@ -55,6 +57,7 @@ public class ExtHarness {
 
     public static void main(String[] a) throws Exception {
         play = Paths.get(a[0], ".play");
+        CAR = CarFile.read(new String(Files.readAllBytes(Paths.get("assets/cars/tank400-hi4t-2024.json")), "UTF-8"));
         ChannelConfig.set("127.0.0.1", Integer.parseInt(a[1]), "root", "");
         Outside.wakeMs = 0;             // 别的场景要逐字节比对，前面不垫低音；垫的单独测，见 wake()
         guard(240);
@@ -103,6 +106,7 @@ public class ExtHarness {
             case "late": late(); break;
             case "wake": wake(); break;
             case "log": log(); break;
+            case "dump": dump(); break;
             case "fuse": fuse(); break;
             case "fuselive": fuseLive(); break;
             case "quit": quit(); break;
@@ -133,11 +137,12 @@ public class ExtHarness {
             @Override public void line(String s, long age) { got.add((age == 0 ? "" : age < 0 ? "?" : age / 1000 + "秒前 ") + s.replaceAll(".*(value:|cur=|seq )", "")); }
             @Override public void lost() { lost[0]++; }
         };
-        LogTail l = new LogTail("avasSvr,HMI", CarLog.PAST, 40, false, sink);
+        put.accept(1000L, "PRO.1634418                PRO       0  broadcast 1,0 DoorLockSts value:7");
+        LogTail l = new LogTail("avasSvr,HMI+PRO", CAR.past, 40, false, sink);
         l.start();
         for (int i = 0; i < 100 && l.steadyMs() < 300; i++) Thread.sleep(100);
         String old = got.toString();
-        check(old.matches("\\[(3600|3601|3602|3603|3604)秒前 2, [4-7]秒前 0,pre=1, [2-5]秒前 1\\]"), "刚接上先补听已有的，知道各是多久以前的，别的程序的不要：" + old);
+        check(old.matches("\\[(3600|3601|3602|3603|3604)秒前 2, [4-7]秒前 0,pre=1, [2-5]秒前 1\\]"), "刚接上先补听已有的，知道各是多久以前的，别的程序、只拿来看的程序不要：" + old);
         got.clear();
         long t0 = System.currentTimeMillis();
         put.accept(0L, at + 2);
@@ -145,6 +150,10 @@ public class ExtHarness {
         while (got.isEmpty() && System.currentTimeMillis() - t0 < 5000) Thread.sleep(10);
         long lag = System.currentTimeMillis() - t0;
         check(got.toString().equals("[2]") && lag < 1500, "新的一行马上就到（" + lag + " 毫秒）：" + got);
+        got.clear();
+        put.accept(0L, "PRO.1634418                PRO       0  broadcast 1,0 value:8");
+        for (int i = 0; i < 40 && got.isEmpty(); i++) Thread.sleep(50);
+        check(got.toString().equals("[8]"), "只拿来看的程序，新打的也听：" + got);
         got.clear();
         int n = 0;
         for (t0 = System.currentTimeMillis(); System.currentTimeMillis() - t0 < 9000; Thread.sleep(100)) put.accept(0L, "avasSvr.1749122                 slog      0  tick seq " + n++);
@@ -167,14 +176,14 @@ public class ExtHarness {
         /* 刚开机抢先听：还没有人要，先攒着；来领的时候一起交，旧的在前，也知道各是多久以前的 */
         LogTail.LIFE_MS = 600000;
         got.clear();
-        LogTail.ahead("avasSvr,HMI", CarLog.PAST, 40);
+        LogTail.ahead("avasSvr,HMI", CAR.past, 40);
         for (int i = 0; i < 60 && !live().startsWith("1 /"); i++) Thread.sleep(100);
         Thread.sleep(300);
         put.accept(0L, at + 3);
         Thread.sleep(1500);
         boolean quiet = got.isEmpty();
         String was = live();
-        LogTail e = LogTail.join("avasSvr,HMI", CarLog.PAST, 40, true, sink);
+        LogTail e = LogTail.join("avasSvr,HMI", CAR.past, 40, true, sink);
         for (int i = 0; i < 30 && got.size() < 5; i++) Thread.sleep(50);
         String first = got.toString();
         put.accept(0L, at + 1);
@@ -182,14 +191,41 @@ public class ExtHarness {
         check(quiet && first.matches("\\[36\\d\\d秒前 2, .*秒前 0,pre=1, .*秒前 1, .*秒前 2, [12]秒前 3\\]") && got.toString().equals(first.replace("]", ", 1]")) && live().equals(was) && e.steadyMs() > 1500,
                 "开机抢先听到的先攒着，接手时一行不少，也没有另开连接：" + got);
         e.stop();
-        LogTail.ahead("avasSvr,HMI", CarLog.PAST, 40);
+        LogTail.ahead("avasSvr,HMI", CAR.past, 40);
         Thread.sleep(1200);
-        LogTail other = LogTail.join("avasSvr", CarLog.PAST, 40, true, sink);
+        LogTail other = LogTail.join("avasSvr", CAR.past, 40, true, sink);
         Thread.sleep(3500);
         check(live().startsWith("1 /"), "要听的不一样了：抢先的那条停掉，自己从头来：" + live());
         other.stop();
         Thread.sleep(1500);
     }
+    /** 导出日志时把车外的日志从头翻一遍 */
+    static void dump() throws Exception {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 6000; i++) {
+            String at = String.format("Dec 28 15:%02d:%02d.%03d             ", i / 1200, i / 20 % 60, i % 20 * 50);
+            b.append(at).append(i % 3 == 0 ? "npa_drv.36876 npa_hi_rate_logging 16103 qcore:[npa_drv.c:428] client=" + i : i % 3 == 1 ? "avasSvr.17      slog      0  [signalAdapter][58]CSA2_SteerWheelAng value:" + i / 3 : "avasSvr.17 slog* 0  [signalAdapter][439]BCM8_PASWorkCmd value:" + i / 1500).append('\n');
+        }
+        for (int i = 0; i < 90; i++) b.append("Dec 28 15:05:0").append(i / 20).append(".").append(100 + i).append(" PRO.1634418 PRO 0 broadcast ").append(7340000 + i % 30).append(",0 ").append(i / 30).append(".500000 ;\n");
+        b.append("Dec 28 15:05:08.000 BT.5 slog 0 phone number 13812345678\nDec 28 15:05:09.000 HMI.9 HMI 0 battsta 0\n");
+        Files.write(play.resolveSibling("slog.txt"), b.toString().getBytes("UTF-8"));
+        long t0 = System.currentTimeMillis();
+        String s = CarDump.text();
+        long took = System.currentTimeMillis() - t0;
+        String[] l = s.split("\n");
+        int angle = 0, bus = 0, cmd = 0;
+        for (String x : l) { if (x.contains("SteerWheelAng")) angle++; if (x.contains("PRO.1634418")) bus++; if (x.contains("PASWorkCmd")) cmd++; }
+        check(!s.contains("没取全") && angle == 40 && s.contains("value:1999") && bus == 90 && cmd == 4 && !s.contains("npa_drv.36876"), "整本日志翻一遍（" + took + " 毫秒，" + l.length + " 行）：一直在变的留最近 " + angle + " 条，信号总线 " + bus + " 条，没变的只留 " + cmd + " 条");
+        check(!s.contains("1381234") && !s.contains("phone") && l[l.length - 1].contains("battsta 0") && l[l.length - 1].startsWith("Dec 28 15:05:09.000 HMI.9"), "电话那行不要，其余照先后排好、一直到最后一行");
+        long most = CarDump.MS;
+        CarDump.MS = 1;
+        check(CarDump.text().contains("没取全：翻得太久"), "到了时间就停，写明没取全");
+        CarDump.MS = most;
+        ChannelConfig.set("127.0.0.1", 1, "root", "");
+        String none = CarDump.text();
+        check(none.contains("没取全：") && none.split("\n").length < 5, "连不上也有一份，写明原因：" + none.replaceAll("(?s).*没取全：", "").trim());
+    }
+
     /** 还在跑几个 / 一共开过几个 */
     static String live() throws Exception {
         String s = new String(java.nio.file.Files.readAllBytes(play.resolveSibling("slog_live.txt")), "UTF-8");
@@ -280,7 +316,7 @@ public class ExtHarness {
         String[] why = {""};
         n0 = count();
         ms = until(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(ding), 5000, why);
-        check(count() == n0 && why[0].contains("歇"), "刚停下马上又点：先不放，说要歇几秒（" + why[0] + "）");
+        check(count() == n0 && why[0].contains("秒后再放"), "刚停下马上又点：先不放，说几秒后再放（" + why[0] + "）");
         long rest = Fuse.rest(700, Fuse.now());
         Thread.sleep(rest + 50);
         check(rest > 500 && rest < 4000 && until(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(ding), 5000, null) > 0 && count() == n0 + 1, "歇了 " + rest + "ms，又能放了");
@@ -308,7 +344,7 @@ public class ExtHarness {
         final long[] over = {0};
         Thread t = new Thread(() -> { try { ExtPlayer.get().play(j, src(tone(2500, 440, 20000))); } catch (IOException e) { } over[0] = System.currentTimeMillis(); });
         t.start();
-        LogTail l = new LogTail(CarLog.SOURCES, "", 0, true, new LogTail.Sink() {
+        LogTail l = new LogTail(CAR.sources, "", 0, true, new LogTail.Sink() {
             @Override public void line(String s, long age) { }
             @Override public void lost() { }
         });
@@ -330,7 +366,7 @@ public class ExtHarness {
         for (int i = 0; i < 80 && LogTail.left() > 0; i++) Thread.sleep(50);
         check(LogTail.left() == 0 && live().startsWith("0 /"), "听日志的好好断开了，车外没留下：" + live());
         QnxClient.only(q);
-        Sweep.all(q);
+        Sweep.all(q, CAR.sources);
         t.join(9000);
         check(!t.isAlive(), "别处还想接着放的，放不出来了");
         int n0 = count();

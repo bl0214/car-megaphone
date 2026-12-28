@@ -79,7 +79,7 @@ public final class Mind {
     /** 正忙着 */
     public boolean busy() { return busy.length() > 0; }
     /** 检查结果里用的一句话：连的哪里、哪个模型，没有密钥 */
-    public String about() { return on() ? Ai.host(cfg.optString("url")) + " " + cfg.optString("model") : "没有设置"; }
+    public String about() { return on() ? Ai.host(cfg.optString("url")) + " " + cfg.optString("model") : "未设置"; }
     /** 设置是什么时候定下来的，变了就是换过了 */
     public long at() { return cfg.optLong("at"); }
 
@@ -160,7 +160,7 @@ public final class Mind {
     // ---------------------------------------------------------------- 填设置
 
     private String link(JSONObject b) {
-        if (busy.length() > 0) return "正忙着，等它做完";
+        if (busy.length() > 0) return "正在处理，请稍候";
         final String url, model = b.optString("model").trim(), like = b.optString("like").trim();
         String key = b.optString("key").replaceAll("[\\s\\u3000]+", "").replaceFirst("(?i)^bearer:?", "");
         final JSONObject was = cfg;
@@ -168,8 +168,8 @@ public final class Mind {
         catch (Ai.Bad e) { return e.getMessage(); }
         boolean kept = false;
         if (key.length() == 0 && Ai.host(url).equals(Ai.host(was.optString("url")))) { key = was.optString("key"); kept = true; }      // 换了服务，原来的密钥不能跟着发过去
-        if (key.length() == 0 && !Ai.home(Ai.host(url))) return "还没填密钥";
-        if (!key.matches("[!-~]{0,400}")) return "密钥里有不认识的字，重新复制一次";
+        if (key.length() == 0 && !Ai.home(Ai.host(url))) return "请填写密钥";
+        if (!key.matches("[!-~]{0,400}")) return "密钥含有无效字符，请重新复制";
         final String k = key, by = kept ? was.optString("by") : me;
         final Ai a = new Ai(new Ai.Site(url, k, model));
         final int no = begin("link", a);
@@ -183,18 +183,18 @@ public final class Mind {
                     if (!live(no)) return;
                     synchronized (Mind.this) { models = new JSONArray(all); }
                     String use = model.length() > 0 ? model : all.isEmpty() || all.contains(like) ? like : Ai.pick(all);
-                    if (use.length() == 0) throw new Ai.Bad("这个服务没有给出模型清单，要自己填模型名");
-                    synchronized (Mind.this) { say = "正在试 " + use; }
+                    if (use.length() == 0) throw new Ai.Bad("服务没有提供模型列表，请填写模型名");
+                    synchronized (Mind.this) { say = "正在测试 " + use; }
                     Ai t = new Ai(new Ai.Site(url, k, use));
                     synchronized (Mind.this) { if (!live(no)) return; ai = t; }
                     t.ask(new JSONArray().put(new JSONObject().put("role", "user").put("content", "只回复两个字：好的")), null);
                     if (!live(no)) return;
                     save(new JSONObject().put("url", url).put("key", k).put("model", use).put("by", by).put("at", System.currentTimeMillis()));
                     Log.i("Mind", "AI 连上了：" + Ai.host(url) + " " + use);
-                    told = "连上了，用的是 " + use;
+                    told = "已连接，模型 " + use;
                     good = true;
                 } catch (IOException e) { told = e.getMessage(); }
-                catch (JSONException e) { told = "没连成，再试一次"; }
+                catch (JSONException e) { told = "连接失败，请重试"; }
                 synchronized (Mind.this) { if (live(no)) { say = told; fine = good; } }
                 over(no);
             }
@@ -228,9 +228,9 @@ public final class Mind {
     }
 
     private String ask(String text, final String acts) {
-        if (!on()) return "还没有设置 AI";
-        if (busy.length() > 0) return "等它把这一句说完";
-        if (text.length() == 0) return "先说说遇到了什么问题";
+        if (!on()) return "未设置 AI 助手";
+        if (busy.length() > 0) return "正在回答，请稍候";
+        if (text.length() == 0) return "请输入问题";
         final Ai a = new Ai(site());
         add("me", text.length() > ASK ? text.substring(0, ASK) : text);
         final int no = begin("ask", a);
@@ -239,7 +239,7 @@ public final class Mind {
                 String who = "ai", told;
                 try { told = a.ask(messages(acts), ear(no)); }
                 catch (IOException e) { who = "bad"; told = e.getMessage(); }
-                catch (JSONException e) { who = "bad"; told = "问题没拼好，再问一次"; }
+                catch (JSONException e) { who = "bad"; told = "请求生成失败，请重试"; }
                 synchronized (Mind.this) { if (live(no)) add(who, told); }
                 over(no);
             }
@@ -265,9 +265,9 @@ public final class Mind {
     /** 别处要问的，和聊天分开。@return 没开始的原因 */
     public interface Then { void on(String text, String bad); }
     public String once(final JSONArray messages, final Then then) {
-        if (!on()) return "还没有设置 AI";
-        if (busy.length() > 0) return "AI 正忙着，等一下再点";
-        if (messages == null || messages.length() == 0) return "没有要问的";
+        if (!on()) return "未设置 AI 助手";
+        if (busy.length() > 0) return "AI 正在处理，请稍候";
+        if (messages == null || messages.length() == 0) return "没有内容";
         final Ai a = new Ai(site());
         final int no = begin("once", a);
         try { synchronized (this) { once = new JSONObject().put("id", no).put("done", false); } } catch (JSONException ignore) { }
@@ -276,7 +276,7 @@ public final class Mind {
                 String text = "", bad = "";
                 try { text = a.ask(messages, ear(no)); }
                 catch (IOException e) { bad = e.getMessage(); }
-                if (!live(no)) { bad = "停了"; text = ""; }
+                if (!live(no)) { bad = "已停止"; text = ""; }
                 try { synchronized (Mind.this) { if (once.optInt("id") == no) once = new JSONObject().put("id", no).put("done", true).put("text", text).put("bad", bad); } } catch (JSONException ignore) { }
                 if (then != null) then.on(text, bad);
                 over(no);

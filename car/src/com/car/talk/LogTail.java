@@ -52,7 +52,7 @@ final class LogTail {
     private int fails;
 
     /**
-     * @param from 只听这几个程序，逗号隔开；空 = 全听
+     * @param from 只听这几个程序，逗号隔开；空 = 全听。加号后面的只听新打的，刚接上时不去旧日志里找它们
      * @param past 刚接上时先从已有的日志里找这几种（grep -E 的写法，前面加 (?i) 就不分大小写）；空 = 不找。写得太长时，后面几种不要。
      *             分成几份就一份份找，一直在打的那种才不会把很少打的挤掉
      * @param most 每一份最多补听多少行旧的
@@ -135,7 +135,7 @@ final class LogTail {
             QnxClient q = new QnxClient();
             try {
                 q.connect();
-                if (gap && live()) older(q);
+                if (gap && live() && !from.startsWith("+")) older(q);
                 if (since == 0) since = ms();
                 fails = 0;
                 q.tail(command() + " -W 2>/dev/null", new QnxClient.LineSink() {
@@ -179,7 +179,9 @@ final class LogTail {
         }
     }
 
-    private String command() { return CMD + (from.length() > 0 ? " -b " + from : ""); }
+    private String command() { return CMD + (from.length() > 0 ? " -b " + (from.startsWith("+") ? from.substring(1) : from.replace('+', ',')) : ""); }
+    /** 加号前面的：要紧的那几个程序 */
+    static String main(String from) { return from.indexOf('+') > 0 ? from.substring(0, from.indexOf('+')) : from.startsWith("+") ? from.substring(1) : from; }
 
     /** 去已有的日志里找这几种的命令 */
     static String find(String from, String past, int most) {
@@ -207,6 +209,7 @@ final class LogTail {
     }
 
     private String[] found(QnxClient q) throws IOException {
+        String from = main(this.from);
         List<String> cmds = both(from, past, most);
         String out = "";
         for (String c : cmds) out = q.run(c, 9000);

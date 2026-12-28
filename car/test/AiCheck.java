@@ -191,11 +191,11 @@ public class AiCheck {
         s = ask(base, "think");
         check(s.equals("答案 a<b") && mused.toString().equals("先看看情况"), "写在 <think> 里的思考过程，标记断成两截也认得：" + s);
         check(ask(base, "whole").equals("一次给完的回答") && ask(base, "parts").equals("分成两段"), "不会一截一截给的，一次给完也行");
-        String[][] bad = {{"401", "密钥不对"}, {"402", "余额"}, {"403", "实名或者充值"}, {"404", "没有这个模型"}, {"429", "额度"}, {"503", "太忙"}, {"400", "模型名"}, {"fake200", "系统繁忙"}, {"junk", "不兼容"}, {"broken", "overloaded"}, {"onlythink", "想了半天"}, {"empty", "不肯回答"}, {"302", "跳到别处"}};
+        String[][] bad = {{"401", "密钥不对"}, {"402", "余额"}, {"403", "实名或充值"}, {"404", "不存在"}, {"429", "额度"}, {"503", "繁忙"}, {"400", "模型名"}, {"fake200", "系统繁忙"}, {"junk", "不兼容"}, {"broken", "overloaded"}, {"onlythink", "没有给出答案"}, {"empty", "拒绝回答"}, {"302", "会跳转"}};
         for (String[] x : bad) { s = ask(base, x[0]); check(s.startsWith("!") && s.contains(x[1]) && !s.contains(KEY) && !s.contains("<"), x[0] + " → " + s.substring(1)); }
         s = ask(base, "redirect");
         check(s.startsWith("!") && !last()[0].startsWith("/leak"), "叫它去别的地址，不跟着去，密钥不会带过去");
-        check(ask(base, "cut").equals("写到上限……（太长了，没说完）"), "写到上限的说明没说完");
+        check(ask(base, "cut").equals("写到上限……（内容过长，已截断）"), "写到上限的说明被截断");
 
         final Ai a = new Ai(new Ai.Site(base + "/hang/v1", KEY, "m-1"));
         long t = System.currentTimeMillis();
@@ -203,15 +203,15 @@ public class AiCheck {
         new Thread(new Runnable() { @Override public void run() { nap(500); long x = System.currentTimeMillis(); a.stop(); hold[0] = System.currentTimeMillis() - x; } }).start();
         try { a.ask(hello(), null); s = ""; } catch (Ai.Bad e) { s = e.getMessage(); }
         t = System.currentTimeMillis() - t;
-        check(s.equals("停了") && hold[0] < 300 && (t < 1500 || how.equals("https")), "点了停，马上就停：" + s + "，" + t + " 毫秒");        // 电脑上的 https 断不开正在读的连接，车机、手机上的可以
+        check(s.equals("已停止") && hold[0] < 300 && (t < 1500 || how.equals("https")), "点了停，马上就停：" + s + "，" + t + " 毫秒");        // 电脑上的 https 断不开正在读的连接，车机、手机上的可以
         int read = Ai.READ_MS, most = Ai.LONG_MS;
         Ai.READ_MS = 800;
         s = ask(base, "hang");
-        check(s.contains("等太久"), "一直不出声的不等：" + s);
+        check(s.contains("响应超时"), "一直不出声的不等：" + s);
         Ai.READ_MS = read;
         Ai.LONG_MS = 1000;
         s = ask(base, "endless");
-        check(s.startsWith("啊啊") && s.endsWith("没说完）"), "说个没完的到时间就收：" + s.length() + " 个字");
+        check(s.startsWith("啊啊") && s.endsWith("已截断）"), "说个没完的到时间就收：" + s.length() + " 个字");
         Ai.LONG_MS = most;
     }
 
@@ -292,7 +292,7 @@ public class AiCheck {
         File f = new File(dir, "a/mind.json");
         Mind m = make(f, "甲机", "连着 192.168.43.1，手机「小明的手机」");
         check(!m.on() && !m.handle(op("ask").put("text", "在吗")).optBoolean("ok"), "没设置就问，说没设置");
-        check(link(m, "", KEY, "").optString("error").contains("接口地址") && link(m, "https://api.siliconflow.cn/v1", "", "").optString("error").contains("密钥") && link(m, "https://api.siliconflow.cn/v1", "密钥", "").optString("error").contains("不认识"), "缺什么说什么");
+        check(link(m, "", KEY, "").optString("error").contains("接口地址") && link(m, "https://api.siliconflow.cn/v1", "", "").optString("error").contains("密钥") && link(m, "https://api.siliconflow.cn/v1", "密钥", "").optString("error").contains("无效字符"), "缺什么说什么");
         JSONObject r = link(m, PLAIN + "/401/v1", KEY, "");
         check(!m.on() && !r.optBoolean("fine") && r.optString("say").contains("密钥不对") && !f.exists(), "连不上的不存：" + r.optString("say"));
         r = link(m, PLAIN + "/good/v1/", " Bearer " + KEY + "\n", "");
@@ -300,7 +300,7 @@ public class AiCheck {
         check(r.optString("tail").equals("WXYZ") && r.optBoolean("key") && r.optBoolean("mine") && !r.toString().contains(KEY) && !m.card().toString().contains(KEY), "界面和另一头都只看得到末尾四位");
         check(text(f).contains(KEY), "存在本机");
         r = link(m, PLAIN + "/nolist/v1", "", "");
-        check(!r.optBoolean("fine") && r.optString("say").contains("自己填模型名") && m.card().optString("url").contains("/good/"), "没有清单又没填模型，说要自己填；原来那份还在用");
+        check(!r.optBoolean("fine") && r.optString("say").contains("请填写模型名") && m.card().optString("url").contains("/good/"), "没有清单又没填模型，说要自己填；原来那份还在用");
         r = link(m, PLAIN + "/nolist/v1", "", "my-model");
         check(r.optBoolean("fine") && r.optString("model").equals("my-model") && last()[1].contains(KEY), "密钥空着就是不改");
         r = link(m, PLAIN.replace("127.0.0.1", "localhost") + "/good/v1", "", "x");
@@ -313,7 +313,7 @@ public class AiCheck {
         check(t.length() == 2 && t.getJSONObject(0).optString("text").equals("声音太小") && t.getJSONObject(1).optString("who").equals("ai") && t.getJSONObject(1).optString("text").contains("操作：page voice"), "一问一答");
         JSONArray sent = new JSONObject(last()[2]).getJSONArray("messages");
         String sys = sent.getJSONObject(0).optString("content");
-        check(sent.length() == 2 && sys.startsWith("你是「车外喊话」里的助手") && sys.contains("page voice") && sys.contains("现在的情况") && !sys.contains("192.168") && !sys.contains("小明"), "说明书、能做的操作、现在的情况都带上了，地址和名字抹掉了");
+        check(sent.length() == 2 && sys.startsWith("你是「车外喊话」的助手") && sys.contains("page voice") && sys.contains("现在的情况") && !sys.contains("192.168") && !sys.contains("小明"), "说明书、能做的操作、现在的情况都带上了，地址和名字抹掉了");
         check(m.look("page voice").equals(sys), "「看看会发什么」看到的就是发出去的");
         for (int i = 0; i < 6; i++) { m.handle(op("ask").put("text", "第 " + i + " 问")); wait(m); }
         sent = new JSONObject(last()[2]).getJSONArray("messages");
@@ -327,9 +327,9 @@ public class AiCheck {
         boolean thought = false;
         for (int i = 0; i < 100 && now.length() < 6; i++) { nap(20); r = m.json(); now = r.optString("now"); thought |= r.optBoolean("think"); }
         check(thought && "车窗关上，再换成松手播出。".startsWith(now.substring(0, Math.min(now.length(), 12))) && r.optString("busy").equals("ask"), "先看到它在想，再一点一点看到它说：" + now);
-        check(m.handle(op("ask").put("text", "插一句")).optString("error").contains("说完"), "没说完不能再问");
+        check(m.handle(op("ask").put("text", "插一句")).optString("error").contains("正在回答"), "没说完不能再问");
         final String[] on = {null, null};
-        check(m.once(hello(), null).contains("正忙"), "也不能替别处问");
+        check(m.once(hello(), null).contains("正在处理"), "也不能替别处问");
         m.handle(op("stop"));
         t = m.json().getJSONArray("turns");
         check(!m.busy() && t.getJSONObject(1).optString("text").endsWith("……"), "点停，留下说了的那半句：" + t.getJSONObject(1).optString("text"));

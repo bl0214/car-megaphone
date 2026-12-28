@@ -13,7 +13,7 @@ function phone(f, q, r) {
   q.on('data', b => { n += b.length; }).on('end', () => setTimeout(() => {
     if (f === '/api/list') return say(Object.assign({ok: true}, box, /nomusic/.test(q.headers.referer) ? {music: false} : {}));
     if (f === '/up') box.sounds.push({id: 'n' + box.sounds.length, name: name.replace(/\.\w+$/, ''), sec: 3});
-    else if (f === '/up_song') { if (!/\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4)$/i.test(name)) return say({ok: false, error: '放不了这种格式，请传 MP3、M4A、FLAC 或 WAV'}); box.songs.push({name, mb: Math.round(n / 104857.6) / 10}); }
+    else if (f === '/up_song') { if (!/\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4)$/i.test(name)) return say({ok: false, error: '不支持这种格式，请用 MP3、M4A、FLAC 或 WAV'}); box.songs.push({name, mb: Math.round(n / 104857.6) / 10}); }
     else if (f === '/del') box.sounds = box.sounds.filter(x => x.id !== arg.get('id'));
     else if (f === '/del_song') box.songs = box.songs.filter(x => x.name !== name);
     say({ok: true, name});

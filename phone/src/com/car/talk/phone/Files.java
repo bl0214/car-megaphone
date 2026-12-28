@@ -241,7 +241,7 @@ final class Files {
             } catch (Exception e) {
                 Log.w(TAG, "传「" + j.name + "」: " + e);
                 j.state = "bad";
-                j.why = j.quit ? "已取消" : e instanceof Said ? e.getMessage() : link.on() ? e instanceof IOException && e.getMessage() != null && e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? e.getMessage() : "没传完，网络断了" : "没连上车机";
+                j.why = j.quit ? "已取消" : e instanceof Said ? e.getMessage() : link.on() ? e instanceof IOException && e.getMessage() != null && e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? e.getMessage() : "传输中断，请重试" : "没连上车机";
                 if (!(e instanceof Said) && w != null) { w.close(); w = null; }      // 传到一半的连接不能接着用
             }
             ear.changed();
@@ -258,7 +258,7 @@ final class Files {
     private static JSONObject reply(Wire w) throws IOException, JSONException {
         Wire.Msg m = w.read();
         JSONObject o = new JSONObject(m.text());
-        if (!o.optBoolean("ok")) throw new Said(o.optString("error", "车机没有接受"));
+        if (!o.optBoolean("ok")) throw new Said(o.optString("error", "车机拒绝接收"));
         return o;
     }
 
@@ -268,10 +268,10 @@ final class Files {
             if (j.size > 0) { j.tap = push(w, j.kind, j.name, in, j.size, j, j.more).optBoolean("tap", true); return; }
             copy = new File(app.getCacheDir(), "send-" + j.id + ".tmp");        // 有的来源不说多大，先存一份量一量
             try (OutputStream o = new FileOutputStream(copy)) { byte[] b = new byte[PIECE]; for (int k; !j.quit && (k = in.read(b)) > 0; ) o.write(b, 0, k); }
-            catch (IOException e) { throw new Said("读不出这个文件，也可能是手机存储满了"); }
+            catch (IOException e) { throw new Said("文件读取失败，也可能是手机存储已满"); }
             if (j.quit) throw new Said("已取消");
             j.size = copy.length();
-            if (j.size == 0) throw new Said("这是个空文件");
+            if (j.size == 0) throw new Said("文件是空的");
             try (InputStream c = new FileInputStream(copy)) { push(w, j.kind, j.name, c, j.size, j, j.more); }
         } finally { if (copy != null) copy.delete(); }
     }
@@ -283,7 +283,7 @@ final class Files {
             if (f == null) throw new IOException();
             if (f.getLength() >= 0) j.size = f.getLength();
             return f.createInputStream();
-        } catch (IOException | RuntimeException e) { Log.w(TAG, "打不开「" + j.name + "」: " + e); throw new Said("手机读不到这个文件，重新选一次"); }
+        } catch (IOException | RuntimeException e) { Log.w(TAG, "打不开「" + j.name + "」: " + e); throw new Said("文件读取失败，请重新选择"); }
     }
 
     private JSONObject push(Wire w, String kind, String name, InputStream in, long size, Job j, JSONObject more) throws IOException, JSONException {
@@ -294,7 +294,7 @@ final class Files {
         for (long left = size; left > 0; ) {
             int k;
             try { k = in.read(b, 0, (int) Math.min(b.length, left)); } catch (IOException e) { k = -1; }
-            if (k < 0) throw new IOException("文件读到一半，读不出来了");
+            if (k < 0) throw new IOException("文件读取中断");
             w.send(Wire.FILE, b, k);
             left -= k;
             if (j == null) continue;
@@ -325,7 +325,7 @@ final class Files {
         long told = 0;
         for (long left = j.size; left > 0; ) {
             Wire.Msg m = w.read();
-            if (m.type != Wire.FILE || m.data.length == 0 || m.data.length > left) throw new IOException("车机中途停了");
+            if (m.type != Wire.FILE || m.data.length == 0 || m.data.length > left) throw new IOException("车机已停止传输");
             out.write(m.data);
             left -= m.data.length;
             if (j.quit) throw new IOException("已取消");
@@ -338,7 +338,7 @@ final class Files {
     private void pack(Job j) throws IOException, JSONException {
         File car = new File(app.getCacheDir(), "car-logs.zip");
         try {
-            j.why = !link.on() ? "没连上车机" : oldCar() ? "车机端还是 " + link.version + "，更新以后才会发日志" : "";
+            j.why = !link.on() ? "没连上车机" : oldCar() ? "车机端 " + link.version + " 不支持，请先更新" : "";
             if (j.why.length() == 0) {
                 Wire w = null;
                 try {
@@ -349,7 +349,7 @@ final class Files {
                 } catch (IOException e) {
                     if (j.quit) throw new Said("已取消");
                     Log.w(TAG, "车机的日志没取到: " + e);
-                    j.why = e instanceof Said ? e.getMessage() : "和车机的连接断了";
+                    j.why = e instanceof Said ? e.getMessage() : "和车机的连接断开了";
                 } finally { if (w != null) w.close(); }
             }
             File out = Report.make(app, link, j.name, j.why.length() == 0 ? car : null, j.why, j.more);
@@ -368,7 +368,7 @@ final class Files {
             j.no = Tell.send(pack());
             Log.i(TAG, "问题上报好了 " + j.no);
         } catch (IOException e) {
-            j.fail = e.getMessage() == null || !e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? "网络断了" : e.getMessage();
+            j.fail = e.getMessage() == null || !e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? "网络中断" : e.getMessage();
             Log.w(TAG, "问题没报上去: " + e);
         }
     }
@@ -391,14 +391,34 @@ final class Files {
         return null;
     }
 
-    /** 把最近导出的日志包发给别人：微信、邮件之类 */
-    Intent share() {
-        File f = pack();
+    /** 刚挑的那个文件里的字：车型配置 */
+    String text() throws IOException {
+        Job j = first();
+        if (j == null) throw new Said("请重新选择");
+        byte[] b = new byte[65537];
+        int n = 0;
+        try (InputStream in = app.getContentResolver().openInputStream(j.uri)) { for (int k; in != null && n < b.length && (k = in.read(b, n, b.length - n)) > 0; ) n += k; }
+        catch (RuntimeException e) { throw new Said("打不开这个文件"); }
+        if (n == b.length) throw new Said("文件太大，不是车型配置");
+        return new String(b, 0, n, "UTF-8");
+    }
+    /** 写成一个文件，等着发给别人。上一次的不留 */
+    File write(String text, String name) throws IOException {
+        File dir = Give.dir(app), f = new File(dir, name.replaceAll("[\\\\/:*?\"<>|]+", " ").replaceFirst("^[. ]+", ""));
+        File[] old = dir.listFiles();
+        for (File x : old == null ? new File[0] : old) if (x.getName().endsWith(".json")) x.delete();
+        try (OutputStream o = new FileOutputStream(f)) { o.write(text.getBytes("UTF-8")); }
+        return f;
+    }
+    void keep(String text, String name) throws IOException { keep(write(text, name), name); }
+
+    /** 把一个文件发给别人：微信、邮件之类。没有这个文件返回空 */
+    Intent share(File f, String type) {
         if (f == null) return null;
         Uri u = Give.uri(app, f);
-        Intent i = new Intent(Intent.ACTION_SEND).setType("application/zip").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Intent i = new Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         i.setClipData(ClipData.newRawUri("", u));           // 读这个文件的许可跟着它走
-        return Intent.createChooser(i, "发给谁").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{new ComponentName(app, MainActivity.class)});
+        return Intent.createChooser(i, "发送到").putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[]{new ComponentName(app, MainActivity.class)});
     }
 
     /** 传完的文件用手机上的软件打开 */
@@ -431,7 +451,7 @@ final class Files {
             w = link.second("file");
             w.timeout(30000);
             return push(w, kind, name, new java.io.ByteArrayInputStream(wav), wav.length, null, new JSONObject().put("rec", rec));
-        } catch (Exception e) { return CarLink.err(e instanceof Said ? e.getMessage() : "没传过去，看看还连着车机没有"); }
+        } catch (Exception e) { return CarLink.err(e instanceof Said ? e.getMessage() : "传输失败，请检查和车机的连接"); }
         finally { if (w != null) w.close(); }
     }
 
@@ -452,7 +472,7 @@ final class Files {
         v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/车外喊话");
         Uri u = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
         try (OutputStream o = u == null ? null : cr.openOutputStream(u)) {
-            if (o == null) throw new IOException("手机不让存图片");
+            if (o == null) throw new IOException("无法保存图片");
             for (int n; (n = png.read(b)) > 0; ) o.write(b, 0, n);
         }
     }
@@ -476,7 +496,7 @@ final class Files {
                 v.put(MediaStore.Downloads.IS_PENDING, 1);
                 uri = c.getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
                 OutputStream o = uri == null ? null : c.getContentResolver().openOutputStream(uri);
-                if (o == null) throw new Said("手机不让存文件");
+                if (o == null) throw new Said("无法保存文件");
                 out = o;
             } else {
                 File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
@@ -486,7 +506,7 @@ final class Files {
                 for (int i = 2; f.exists(); i++) f = new File(dir, base + " " + i + ext);
                 file = f;
                 part = new File(dir, "." + System.nanoTime() + ".part");
-                try { out = new FileOutputStream(part); } catch (IOException e) { throw new Said("没有存储权限，存不进手机"); }
+                try { out = new FileOutputStream(part); } catch (IOException e) { throw new Said("没有存储权限"); }
                 uri = Uri.fromFile(f);
             }
         }
@@ -498,7 +518,7 @@ final class Files {
                 else c.getContentResolver().delete(uri, null, null);
             } else if (!ok || !part.renameTo(file)) {
                 part.delete();
-                if (ok) throw new Said("存不进手机");
+                if (ok) throw new Said("保存失败");
             }
         }
     }

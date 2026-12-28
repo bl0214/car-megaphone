@@ -65,7 +65,7 @@ public final class Pair {
         w.timeout(8000);
         Map<String, String> hi = get(w);
         String id = need(hi, "id"), name = clip(need(hi, "name")), np = need(hi, "n"), nc = hex(random(16));
-        if (Integer.parseInt(need(hi, "v")) > Wire.VERSION) { put(w, "err", "手机端比车机端新，先更新车机上的「车外喊话」"); throw new Refused("手机端版本太新"); }
+        if (Integer.parseInt(need(hi, "v")) > Wire.VERSION) { put(w, "err", "手机端版本更高，请先更新车机端"); throw new Refused("手机端版本太新"); }
         byte[] token = book.token(id);
         if (token != null) put(w, "v", "" + Wire.VERSION, "id", myId, "name", myName, "n", nc, "mac", hex(mac(token, "car|" + np + "|" + nc)));
         else put(w, "v", "" + Wire.VERSION, "id", myId, "name", myName, "n", nc);
@@ -96,10 +96,10 @@ public final class Pair {
             long now = System.currentTimeMillis();
             if (w.available() > 0) { get(w); heard = now; continue; }
             if (now - heard > GONE) throw new Refused("手机那边取消了");
-            if (now - since > WAIT) { put(w, "err", "车机上一直没有人点允许"); throw new Refused("没有人点允许"); }
+            if (now - since > WAIT) { put(w, "err", "车机上没有点「允许」"); throw new Refused("没有人点允许"); }
             pause(STEP);
         }
-        if (say < 0) { put(w, "err", "车机上点了不允许"); throw new Refused("用户不允许"); }
+        if (say < 0) { put(w, "err", "车机拒绝了连接"); throw new Refused("用户不允许"); }
         put(w, "ok", "1");
         while (true) {          // 点允许之前路上的平安消息读掉，手机收到 ok 后会回一个 done
             Map<String, String> m = get(w);
@@ -119,7 +119,7 @@ public final class Pair {
         String id = need(hi, "id"), name = clip(need(hi, "name")), nc = need(hi, "n");
         byte[] token = book.token(id);
         if (token != null && hi.containsKey("mac")) {
-            if (!same(unhex(hi.get("mac")), mac(token, "car|" + np + "|" + nc))) throw new IOException("这不是配对过的那台车");
+            if (!same(unhex(hi.get("mac")), mac(token, "car|" + np + "|" + nc))) throw new IOException("不是配对过的车机");
             put(w, "mac", hex(mac(token, "phone|" + nc + "|" + np)));
             ok(get(w));
             w.secure(mac(token, "key|" + np + "|" + nc), false);

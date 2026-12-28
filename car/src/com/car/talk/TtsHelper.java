@@ -28,9 +28,9 @@ public final class TtsHelper {
     private TtsHelper() { }
 
     static Clip say(Context ctx, String text) throws Exception {
-        if (text == null || text.trim().isEmpty()) throw new Exception("先打几个字");
+        if (text == null || text.trim().isEmpty()) throw new Exception("请输入文字");
         final String clean = text.trim();
-        if (clean.length() > 80) throw new Exception("太长了，最多 80 个字");
+        if (clean.length() > 80) throw new Exception("最多 80 个字");
 
         final CountDownLatch initLatch = new CountDownLatch(1);
         final int[] initStatus = {-1};
@@ -85,7 +85,7 @@ public final class TtsHelper {
                 throw new Exception(NO_VOICE);
             }
             if (!doneLatch.await(12, TimeUnit.SECONDS)) {
-                throw new Exception("车机的语音引擎没有反应，请再试一次");
+                throw new Exception("车机语音引擎没有响应，请重试");
             }
             if (errRef.get() != null) throw new Exception(errRef.get());
             if (!tmp.exists() || tmp.length() < 64) {

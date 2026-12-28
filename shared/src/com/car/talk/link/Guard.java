@@ -32,7 +32,7 @@ public final class Guard {
             @Override public void run() { cut.set(true); try { s.close(); } catch (IOException ignore) { } }
         }, ms, TimeUnit.MILLISECONDS);
         try { out.write(b, off, len); }
-        catch (IOException e) { throw cut.get() ? new IOException("对方一直没反应，连接断开了") : e; }
+        catch (IOException e) { throw cut.get() ? new IOException("对方没有响应，连接断开了") : e; }
         finally { f.cancel(false); }
     }
 }

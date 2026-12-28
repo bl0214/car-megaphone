@@ -57,9 +57,9 @@ final class PhoneLink {
             "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
             "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
             "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test", "scene/learn", "scene/trial",
-            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "quit"));
+            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "cars", "quit"));
     /** 要好几秒的，另开线程，别挡住调音量 */
-    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind", "quit"));
+    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind", "cars", "quit"));
 
     private final Context app;
     private final SharedPreferences sp, book;
@@ -170,7 +170,7 @@ final class PhoneLink {
         Ask a = ask;
         if ("allow".equals(op) && a != null) a.say = 1;
         else if ("deny".equals(op) && a != null) a.say = -1;
-        else if ("kick".equals(op)) { Session s = main; if (s != null) s.bye("车机上点了断开"); }
+        else if ("kick".equals(op)) { Session s = main; if (s != null) s.bye("车机断开了连接"); }
         else if ("forget".equals(op)) {
             JSONArray r = new JSONArray(), all = phones();
             for (int i = 0; i < all.length(); i++) if (!all.getJSONObject(i).getString("id").equals(id)) r.put(all.getJSONObject(i));
@@ -178,7 +178,7 @@ final class PhoneLink {
             m.remove(id);
             book.edit().putString("list", r.toString()).putStringSet("minds", m).apply();
             Session s = main;
-            if (s != null && s.id.equals(id)) s.bye("车机不再允许这台手机，要重新配对");
+            if (s != null && s.id.equals(id)) s.bye("车机已移除这台手机，请重新配对");
         }
     }
 
@@ -273,7 +273,7 @@ final class PhoneLink {
             if (a == null || !a.id.equals(id) || !a.code.equals(code)) {
                 if (a != null && a.say == 0) return -1;          // 正在问另一台
                 ask = new Ask(id, name, code);
-                if (!BoardActivity.isForeground()) TalkHost.get(app).notice("「" + name + "」想连接车外喊话，打开「车外喊话」点允许");
+                if (!BoardActivity.isForeground()) TalkHost.get(app).notice("「" + name + "」请求连接，请打开「车外喊话」点「允许」");
                 return 0;
             }
             return a.say;
@@ -320,7 +320,7 @@ final class PhoneLink {
         Pair.Peer p;
         try { p = Pair.car(w, myId, carName(), known); }
         finally { ask = null; }
-        if (p.fresh) { remember(p); TalkHost.get(app).notice("「" + p.name + "」已连上"); }
+        if (p.fresh) { remember(p); TalkHost.get(app).notice("「" + p.name + "」已连接"); }
         w.timeout(QUIET_MS);
         JSONObject first = new JSONObject(w.read().text());
         if ("file".equals(first.optString("open"))) { PhoneFiles.serve(app, w); return; }
@@ -328,7 +328,7 @@ final class PhoneLink {
         Session old = main;
         if (old != null) {
             if (!old.id.equals(p.id)) {
-                w.send(Wire.JSON, new JSONObject().put("t", "bye").put("why", "「" + old.name + "」正连着，先把那台断开").toString());
+                w.send(Wire.JSON, new JSONObject().put("t", "bye").put("why", "「" + old.name + "」已连接，请先断开那台手机").toString());
                 return;
             }
             old.wire.close();           // 同一台手机断线重连，旧的那条不要了
@@ -343,7 +343,7 @@ final class PhoneLink {
         }
     }
 
-    static String carName() { return "坦克 400"; }
+    private String carName() { return Cars.now(app).brief; }
 
     /** 手机来找车：告诉它我在这儿。只应同网段的，回答里没有别的信息 */
     private void answer(DatagramSocket ds) {
@@ -378,6 +378,7 @@ final class PhoneLink {
 
         void run() throws Exception {
             Log.w(TAG, "手机连上了：" + name);
+            Log.did("手机", "连上了");
             wire.send(Wire.JSON, new JSONObject().put("t", "hi").put("car", carName()).put("version", AppVersion.NAME)
                     .put("android", Build.VERSION.SDK_INT).toString());
             new Thread(new Runnable() { @Override public void run() { watch(); } }, "phone-watch").start();
@@ -408,7 +409,7 @@ final class PhoneLink {
                     JSONObject b = body == null ? new JSONObject() : body;
                     /* 别处可能已经卡死了，退出不从那里绕 */
                     JSONObject d = "quit".equals(path) ? Rescue.ask(app, b) : OPEN.contains(path) ? TalkHost.get(app).rpc("/api/" + path, b)
-                            : TalkHost.errObj("手机上用不了这个功能");
+                            : TalkHost.errObj("手机上不能用这个功能");
                     try { event(new JSONObject().put("t", "res").put("id", no).put("data", d).toString()); }
                     catch (Exception e) { Log.w(TAG, "回不了手机: " + e); }
                 }
@@ -481,6 +482,7 @@ final class PhoneLink {
             mic = null;
             if (m != null) BallTalk.endPhone(m, false);
             Log.w(TAG, "手机断开了：" + name);
+            Log.did("手机", "断开了");
         }
     }
 }

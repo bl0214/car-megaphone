@@ -22,10 +22,11 @@ import java.util.regex.Pattern;
  * 信号记忆库：哪一行日志、哪个读数就是锁车、倒挡……，在哪种车机上确认过，触发过几次，哪些试过不对。
  * 只存在本机的一个文件里，车机和手机各有一份，连上时合到一起：车机恢复出厂、换了车机，手机上那份还能带回去。
  *
- * 一条的样子（格式也写在 docs/development.md，别的车认出来的可以照着加进自带的 signals.json）：
+ * 一条的样子（格式也写在 docs/development.md，车型配置里的 signals 也是这种写法）：
  *   topic  哪一种信号        key 信号的写法，见车机端的 SignalMatch
  *   on off 两个动作做完时的值  hold 隔多久没出现算停了（毫秒）  scale 电量乘以多少是百分比  steady 一直在重复打印
  *   car    车机型号          from built 软件自带 / seed 别的车主认出来的 / learn 跟着提示认出来的 / pick 自己挑的 / ai AI 挑的
+ *   cfg    跟着哪一份车型配置来的
  *   at     什么时候定的       n 靠它触发过几次
  *   state  空 = 好的，bad = 试过不对，gone = 删掉了（留个记号，合并时才不会又冒出来）
  */

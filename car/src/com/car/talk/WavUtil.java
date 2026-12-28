@@ -235,9 +235,9 @@ public class WavUtil {
        （G 与档位严格线性）。预设音效不形成闭环，仍走
        TalkHost.normalize(pcm, level/10) 峰值归一化，两条链 10 档峰值一致。
        ================================================================ */
-    public static final int VOLUME_DEFAULT = 7;
+    public static final int VOLUME_DEFAULT = 6;
     /** 预设音效独立默认音量（0~10 档）：与实时喊话分开调节，避免音效过响或喊话过轻 */
-    public static final int SFX_VOLUME_DEFAULT = 7;
+    public static final int SFX_VOLUME_DEFAULT = 6;
     /** 0~10 档 → 线性增益 0~8.0。10 档正好是上限，不留「后几档没变化」的死区。 */
     public static final double VOLUME_MAX_GAIN = 8.0;
     /** 0~10 档（实时喊话音量）。TalkHost 在 loadSettings()/api/volume 里读写，其它链只读。 */

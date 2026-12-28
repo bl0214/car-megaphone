@@ -67,9 +67,9 @@ final class Voice {
             final int[] st = {TextToSpeech.ERROR};
             TextToSpeech t = new TextToSpeech(app, new TextToSpeech.OnInitListener() { @Override public void onInit(int s) { st[0] = s; up.countDown(); } });
             try { up.await(8, TimeUnit.SECONDS); } catch (InterruptedException e) { throw new IOException("已取消"); }
-            if (st[0] != TextToSpeech.SUCCESS) { t.shutdown(); throw new IOException("手机上没有能用的朗读引擎，到系统设置里装一个"); }
+            if (st[0] != TextToSpeech.SUCCESS) { t.shutdown(); throw new IOException("手机没有语音引擎，请在系统设置里安装"); }
             int l = t.setLanguage(Locale.CHINA);
-            if (l == TextToSpeech.LANG_MISSING_DATA || l == TextToSpeech.LANG_NOT_SUPPORTED) { t.shutdown(); throw new IOException("手机的朗读引擎不会说中文，到系统设置里换一个"); }
+            if (l == TextToSpeech.LANG_MISSING_DATA || l == TextToSpeech.LANG_NOT_SUPPORTED) { t.shutdown(); throw new IOException("手机语音引擎不支持中文，请在系统设置里更换"); }
             tts = t;
         }
         File f = new File(app.getCacheDir(), "say.wav");
@@ -81,7 +81,7 @@ final class Voice {
             @Override public void onError(String id) { end.countDown(); }
         });
         try {
-            if (tts.synthesizeToFile(text, new Bundle(), f, "say") != TextToSpeech.SUCCESS || !end.await(20, TimeUnit.SECONDS) || !ok[0]) throw new IOException("朗读引擎没有念出来");
+            if (tts.synthesizeToFile(text, new Bundle(), f, "say") != TextToSpeech.SUCCESS || !end.await(20, TimeUnit.SECONDS) || !ok[0]) throw new IOException("语音合成失败");
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             try (FileInputStream in = new FileInputStream(f)) { byte[] b = new byte[8192]; for (int k; (k = in.read(b)) > 0; ) o.write(b, 0, k); }
             return o.toByteArray();

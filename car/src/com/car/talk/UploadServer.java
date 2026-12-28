@@ -160,12 +160,12 @@ public class UploadServer {
         String name = param(query, "name");
         try {
             if (path.equals("/up")) {
-                if (len <= 0 || len > MAX_SOUND) throw new Exception("音效文件最大 40 MB，长的请当歌曲传");
+                if (len <= 0 || len > MAX_SOUND) throw new Exception("音效最大 40 MB，更大的请作为歌曲传");
                 SoundLib.Sound snd = lib.add(name, readBody(in, (int) len));
                 received(snd.name);
                 json(out, TalkHost.ok().put("name", snd.name));
             } else if (path.equals("/up_song")) {
-                if (len <= 0 || len > MAX_SONG) throw new Exception("歌曲文件最大 400 MB");
+                if (len <= 0 || len > MAX_SONG) throw new Exception("歌曲最大 400 MB");
                 File f = MusicLib.receive(ctx, name, in, len);
                 MusicEngine.get(ctx).lib.scanAsync();
                 received(f.getName());
@@ -216,7 +216,7 @@ public class UploadServer {
     private static final String APP = "phone/CarTalkPhone.apk";
 
     private void app(OutputStream out) throws Exception {
-        if (Own.size(APP) == 0) { fail(out, 404, "这个版本里没有带手机端"); return; }
+        if (Own.size(APP) == 0) { fail(out, 404, "当前版本不含手机端"); return; }
         byte[] b = asset(APP);
         head(out, 200, "application/vnd.android.package-archive", b.length, "Content-Disposition: attachment; filename=" + Update.apk("phone", AppVersion.NAME) + "\r\n");
         out.write(b);
@@ -226,7 +226,7 @@ public class UploadServer {
     private void download(OutputStream out, String id) throws Exception {
         SoundLib.Sound s = lib.byId(id);
         Clip c = s == null ? null : lib.clip(s);
-        if (c == null) { fail(out, 404, "这个音效已经不在了"); return; }
+        if (c == null) { fail(out, 404, "音效不存在"); return; }
         byte[] wav = WavUtil.pcmToWav(c.pcm, c.rate);
         String n = java.net.URLEncoder.encode(s.name + ".wav", "UTF-8").replace("+", "%20");
         head(out, 200, "audio/wav", wav.length, "Content-Disposition: attachment; filename*=UTF-8''" + n + "\r\n");
@@ -263,7 +263,7 @@ public class UploadServer {
         int off = 0;
         while (off < len) {
             int r = in.read(out, off, len - off);
-            if (r < 0) throw new Exception("没传完，网络断了");
+            if (r < 0) throw new Exception("传输中断，请重试");
             off += r;
         }
         return out;
@@ -422,7 +422,7 @@ public class UploadServer {
     }
 
     public static byte[] readFile(File f) throws Exception {
-        if (f.length() > 40L * 1024 * 1024) throw new Exception("这个文件超过 40 MB，当音效太大了，先剪短再导入");
+        if (f.length() > 40L * 1024 * 1024) throw new Exception("文件超过 40 MB，请剪短后导入");
         byte[] out = new byte[(int) f.length()];
         InputStream in = new FileInputStream(f);
         try {

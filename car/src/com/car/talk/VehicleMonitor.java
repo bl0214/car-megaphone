@@ -502,7 +502,19 @@ public final class VehicleMonitor {
             {"车门锁 左前", PROP_DOOR_LOCK, 0x1}, {"车门锁 右前", PROP_DOOR_LOCK, 0x4}, {"车门 左前", PROP_DOOR_POS, 0x1}, {"尾门", PROP_DOOR_POS, 0x20000000},
             {"电量", PROP_BATTERY, 0}, {"电池容量", PROP_CAPACITY, 0}, {"充电枪", PROP_CHARGE_CONN, 0}, {"充电功率", 0x1160030C, 0},
             {"油量", 0x11600307, 0}, {"油量低", 0x11200405, 0}, {"续航", 0x11600308, 0}, {"车外温度", 0x11600703, 0},
+            {"发动机转速", 0x11600305, 0}, {"水温", 0x11600301, 0}, {"总里程", 0x11600204, 0}, {"车窗 左前", 0x13400BC0, 0x10},
     };
+
+    /** 标准属性里这一项现在的值。样板数据、读不到的返回空 */
+    static String known(String name) {
+        VehicleMonitor m = sharedInstance;
+        if (m == null || m.propIface == null || toy) return "";
+        for (Object[] k : KNOWN) if (k[0].equals(name)) {
+            String v = m.readText((Integer) k[1], (Integer) k[2]);
+            return v == null ? "" : v;
+        }
+        return "";
+    }
 
     static String table() {
         VehicleMonitor m = sharedInstance;

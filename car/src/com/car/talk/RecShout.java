@@ -96,13 +96,13 @@ final class RecShout {
                 rec = null;
                 Thread.sleep(100);
             }
-            if (rec == null) throw new Exception("麦克风正被别的软件占用");
+            if (rec == null) throw new Exception("麦克风被其他软件占用");
             rec.startRecording();
             startAt = System.currentTimeMillis();
             byte[] buf = new byte[REC_RATE / 50 * 2];
             while (recording && all.size() < MAX_MS / 1000 * REC_RATE * 2) {
                 int n = rec.read(buf, 0, buf.length);
-                if (n < 0) throw new Exception("麦克风中断了");
+                if (n < 0) throw new Exception("麦克风中断");
                 if (n == 0) continue;
                 LiveMeter.push(buf, n, REC_RATE);
                 all.write(buf, 0, n);

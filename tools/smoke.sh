@@ -13,7 +13,7 @@ api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
 say() { if [ "$1" = 0 ]; then echo "  通过  $2"; else echo "  失败  $2"; echo "::error::API $api：$2"; bad=1; fi; }
 
 declare -A PKG=([car]=com.car.talk [phone]=com.car.talk.phone) UI=([car]=.BoardActivity [phone]=.MainActivity) \
-  SIZE=([car]=2880x1080 [phone]=1080x2340) DPI=([car]=160 [phone]=440) SEE=([car]=喊话 [phone]='车机\|车外') NEW=([car]=$CAR [phone]=$PHONE)
+  SIZE=([car]=2880x1080 [phone]=1080x2340) DPI=([car]=160 [phone]=440) SEE=([car]='喊话\|车机端' [phone]='车机\|车外') NEW=([car]=$CAR [phone]=$PHONE)
 
 screen() { adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml" > /dev/null 2>&1; adb shell cat /sdcard/ui.xml 2> /dev/null; }      # 画面一直在动时会失败，过一会儿再试
 code() { adb shell dumpsys package "$1" | grep -oE 'versionCode=[0-9]+' | head -1 | cut -d= -f2; }
@@ -42,24 +42,34 @@ well() {   # 截图名 car|phone。没有闪退，还在运行
   [ -n "$(adb shell pidof "${PKG[$2]}")" ]; say $? "$1：还在运行"
 }
 
-# 点画面上的一个按钮，按钮上的字要整个对上。一直没有就返回 1
+# 点画面上的一个按钮，按钮上的字要整个对上。一直没有就返回 1。第一次打开的引导挡在前面的话，先点「跳过」
 press() {   # 字（正则） [最多看几次]
   local i at
   for ((i = 0; i < ${2:-15}; i++)); do
     at=$(screen | python3 -I -c "
 import html, re, sys
-want = re.compile(sys.argv[1])
-for n in re.findall(r'<node [^>]*>', sys.stdin.buffer.read().decode('utf-8', 'replace')):
-    a = dict(re.findall(r'(\S+?)=\"([^\"]*)\"', n))
-    if any(want.fullmatch(html.unescape(a.get(k, '')).strip()) for k in ('text', 'content-desc')):
-        b = list(map(int, re.findall(r'\d+', a['bounds'])))
-        print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
-        break
+nodes = [dict(re.findall(r'(\S+?)=\"([^\"]*)\"', n)) for n in re.findall(r'<node [^>]*>', sys.stdin.buffer.read().decode('utf-8', 'replace'))]
+for want in ('跳过', sys.argv[1]):
+    for a in nodes:
+        if any(re.fullmatch(want, html.unescape(a.get(k, '')).strip()) for k in ('text', 'content-desc')):
+            b = list(map(int, re.findall(r'\d+', a['bounds'])))
+            print((b[0] + b[2]) // 2, (b[1] + b[3]) // 2, 'skip' if want != sys.argv[1] else '')
+            sys.exit()
 " "$1" | tr -d '\r')
-    [ -z "$at" ] || { sleep 1; adb shell input tap $at; return 0; }
+    [ -z "$at" ] || { sleep 1; adb shell input tap ${at% skip}; [[ $at == *skip ]] || return 0; }
     sleep 2
   done
   return 1
+}
+
+# 第一次打开有引导，跳过以后再打开就没有了
+guide() {   # car|phone
+  local p=${PKG[$1]} i
+  press '跳过' 6; say $? "$1：第一次打开有使用引导"
+  sleep 2; adb shell am force-stop "$p"; adb shell am start -W -n "$p/${UI[$1]}" > /dev/null
+  for i in 1 2 3 4 5 6; do sleep 3; screen > "$OUT/$1.xml"; grep -q "${SEE[$1]}" "$OUT/$1.xml" && break; done
+  grep -q "${SEE[$1]}" "$OUT/$1.xml" && ! grep -q '"跳过"' "$OUT/$1.xml"; say $? "$1：看过以后不再出来"
+  adb exec-out screencap -p > "$OUT/$1-home.png"
 }
 
 # 新版已经下好的样子：安装包放在软件自己的目录里，记着它的大小和哈希。先断网，不然它又去问 GitHub，会把这一份当成多余的清掉
@@ -125,7 +135,7 @@ for w in $WHO; do
   adb shell appops set "${PKG[$w]}" SYSTEM_ALERT_WINDOW allow
 done
 declare -A CODE NAME
-for w in $WHO; do CODE[$w]=$(code "${PKG[$w]}"); NAME[$w]=$(name "${PKG[$w]}"); open $w $w; done
+for w in $WHO; do CODE[$w]=$(code "${PKG[$w]}"); NAME[$w]=$(name "${PKG[$w]}"); open $w $w; guide $w; done
 
 if [ -n "$LAST" ]; then
   echo "== 从上一个发布版换过来"
@@ -163,7 +173,7 @@ if [ -n "$LADDER" ]; then
     if press '更新' 20; then
       for ((i = 0; i < 60; i++)); do sleep 3; adb logcat -d -s Update | grep -qE '下好了|没成' && break; done
       adb logcat -d -s Update | grep -q '下好了'; say $? "$w-net：从 GitHub 下好了一个新版"
-      sleep 2; adb logcat -d -s Update | grep -q '签名和现在用的不一样'; say $? "$w-net：签名不对的不装"
+      sleep 2; adb logcat -d -s Update | grep -q '签名不一致'; say $? "$w-net：签名不对的不装"
       adb logcat -d -s Update | sed 's/^/    /' | tail -8
     else echo "  跳过  $w-net：没问要不要更新，多半是连不上 GitHub"; adb logcat -d -s Update | tail -3; fi
     put $w "$LADDER/old-$w.apk"      # 重新装一遍。只清数据的话权限也没了，系统问权限的框会挡在更新的弹窗前面

@@ -86,16 +86,16 @@ public final class Ai {
     /** 用户填的地址收拾一下：全角符号改过来，去掉多余的尾巴，没写 https 的补上，没写 /v1 的补上 */
     public static String url(String s) throws Bad {
         s = s.replaceAll("[\\s\\u3000]+", "").replace('。', '.').replace('：', ':').replace('／', '/').replaceFirst("(?i)(/chat/completions|/completions|/models)?/*$", "");
-        if (s.matches("(?i)(https?:?)?")) throw new Bad("还没填接口地址");
+        if (s.matches("(?i)(https?:?)?")) throw new Bad("请填写接口地址");
         try {
             if (!s.contains("://")) s = (home(new URL("http://" + s).getHost()) ? "http://" : "https://") + s;
             URL u = new URL(s);
             String host = u.getHost();
             boolean safe = u.getProtocol().equalsIgnoreCase("https");
-            if (!safe && !u.getProtocol().equalsIgnoreCase("http") || !host.matches("[A-Za-z0-9._-]+") || u.getUserInfo() != null || u.getQuery() != null || u.getRef() != null) throw new Bad("这个地址看不懂，要像 https://api.siliconflow.cn/v1 这样");
-            if (!safe && !home(host)) throw new Bad("这个地址不是 https 开头的，密钥会在路上被人看见。只有自己家里、车里网络上的地址才能用 http");
+            if (!safe && !u.getProtocol().equalsIgnoreCase("http") || !host.matches("[A-Za-z0-9._-]+") || u.getUserInfo() != null || u.getQuery() != null || u.getRef() != null) throw new Bad("地址格式不对，例如 https://api.siliconflow.cn/v1");
+            if (!safe && !home(host)) throw new Bad("公网地址必须用 https，http 只能用于局域网");
             return u.getPath().length() == 0 && !host.equals("api.deepseek.com") ? s + "/v1" : s;
-        } catch (MalformedURLException e) { throw new Bad("这个地址看不懂，要像 https://api.siliconflow.cn/v1 这样"); }
+        } catch (MalformedURLException e) { throw new Bad("地址格式不对，例如 https://api.siliconflow.cn/v1"); }
     }
     static String host(String url) {
         try { return new URL(url).getHost(); } catch (MalformedURLException e) { return ""; }
@@ -147,13 +147,13 @@ public final class Ai {
         long end = System.currentTimeMillis() + LONG_MS;
         Reply r;
         try { r = open("/chat/completions", new JSONObject().put("model", site.model).put("messages", messages).put("stream", true).toString().getBytes("UTF-8")); }
-        catch (JSONException e) { throw new Bad("问题没拼好"); }
+        catch (JSONException e) { throw new Bad("请求生成失败"); }
         try {
             if (r.code != 200) throw bad(r.code, all(r.in));
             Talk t = new Talk(ear);
             StringBuilder rest = new StringBuilder();
             for (String s; (s = line(r.in)) != null; ) {
-                if (off) throw new Bad("停了");
+                if (off) throw new Bad("已停止");
                 if (System.currentTimeMillis() > end || t.out.length() > MOST) { t.finish = "length"; break; }
                 if (s.startsWith("data:")) {
                     s = s.substring(5).trim();
@@ -161,11 +161,11 @@ public final class Ai {
                     if (s.length() > 0) t.take(s);
                 } else if (t.quiet && !s.startsWith(":") && !s.startsWith("event:") && rest.length() < BODY) rest.append(s).append('\n');      // 有的服务不会一截一截给，一次给完
             }
-            if (off) throw new Bad("停了");
+            if (off) throw new Bad("已停止");
             if (t.quiet && rest.toString().trim().length() > 0) t.take(rest.toString());
             return t.end();
         } catch (JSONException e) {
-            throw new Bad("它的回答看不懂，这个服务可能不兼容 OpenAI 的接口");
+            throw new Bad("返回内容无法识别，服务可能不兼容 OpenAI 接口");
         } catch (IOException e) { throw tell(e); }
         finally { r.close(); }
     }
@@ -224,8 +224,8 @@ public final class Ai {
         String end() throws Bad {
             tell(hold, inside);
             String s = out.toString().trim();
-            if (s.length() == 0) throw new Bad(finish.matches("content_filter|sensitive") ? "这个问题服务不肯回答，换个说法试试" : thought ? "它想了半天没说出答案，再问一次，或者换个模型" : "它什么都没说，再问一次，或者换个模型");
-            return finish.equals("length") ? s + "……（太长了，没说完）" : s;
+            if (s.length() == 0) throw new Bad(finish.matches("content_filter|sensitive") ? "服务拒绝回答，请换个说法" : thought ? "没有给出答案，请重试或换个模型" : "回答为空，请重试或换个模型");
+            return finish.equals("length") ? s + "……（内容过长，已截断）" : s;
         }
     }
 
@@ -248,9 +248,9 @@ public final class Ai {
             for (JSONObject x : new JSONObject[]{e, o}) for (String k : new String[]{"message", "msg", "error", "detail"}) if (m.length() == 0 && x != null && x.optJSONObject(k) == null) m = text(x, k);
         } catch (JSONException e) { m = body.trim().startsWith("<") ? "" : body; }
         m = clean(m);
-        String why = code == 400 || code == 422 ? "服务说这次的请求不对，多半是模型名不对" : code == 401 ? "密钥不对，或者已经作废了" : code == 402 ? "账户里没有余额了"
-                : code == 403 ? "这把密钥没有权限，有的要先实名或者充值" : code == 404 ? "没有这个模型，或者接口地址不对" : code == 413 ? "一次发的内容太多了"
-                : code == 429 ? "问得太快，或者额度用完了，过一会儿再试" : code >= 500 && code < 600 ? "服务那边太忙，或者出了故障，过一会儿再试" : code >= 300 && code < 400 ? "这个地址会跳到别处，要填最后那个地址" : "服务说不行";
+        String why = code == 400 || code == 422 ? "请求有误，模型名可能不对" : code == 401 ? "密钥不对或已失效" : code == 402 ? "账户余额不足"
+                : code == 403 ? "密钥没有权限，可能需要实名或充值" : code == 404 ? "模型或接口地址不存在" : code == 413 ? "内容过长"
+                : code == 429 ? "请求太频繁或额度已用完，请稍后再试" : code >= 500 && code < 600 ? "服务繁忙或故障，请稍后再试" : code >= 300 && code < 400 ? "地址会跳转，请填写跳转后的地址" : "服务返回错误";
         Log.w("Ai", "服务回了 " + code + "：" + m);
         return new Bad(code, why + (m.length() > 0 ? "（" + m + "）" : ""));
     }
@@ -262,11 +262,11 @@ public final class Ai {
     }
 
     private Bad tell(IOException e) {
-        if (off) return new Bad("停了");
+        if (off) return new Bad("已停止");
         if (e instanceof Bad) return (Bad) e;
         Log.w("Ai", "没连成: " + e);
-        return new Bad(e instanceof UnknownHostException ? "找不到这个地址：没有网，或者地址写错了" : e instanceof SocketTimeoutException ? "等太久没有回应，网络不好，或者服务太忙"
-                : e instanceof SSLException ? "加密连接没建立起来。看看日期时间对不对，或者换个网络" : e instanceof java.net.ConnectException || e instanceof java.net.NoRouteToHostException ? "连不上这个地址" : "网络断了一下，再试一次");
+        return new Bad(e instanceof UnknownHostException ? "找不到这个地址，请检查网络和地址" : e instanceof SocketTimeoutException ? "响应超时，请检查网络或稍后再试"
+                : e instanceof SSLException ? "加密连接失败，请检查日期时间或换个网络" : e instanceof java.net.ConnectException || e instanceof java.net.NoRouteToHostException ? "连不上这个地址" : "网络中断，请重试");
     }
 
     // ---------------------------------------------------------------- 收发
@@ -280,7 +280,7 @@ public final class Ai {
 
     /** @param body null = 只是取东西 */
     private Reply open(String path, byte[] body) throws IOException {
-        if (off) throw new Bad("停了");
+        if (off) throw new Bad("已停止");
         try {
             URL u = new URL(site.url + path);
             return u.getProtocol().equalsIgnoreCase("https") ? safe(u, body) : plain(u, body);
@@ -338,7 +338,7 @@ public final class Ai {
 
         final InputStream in = new BufferedInputStream(s.getInputStream());
         Matcher m = Pattern.compile("HTTP/1\\.\\d (\\d{3}).*").matcher(String.valueOf(line(in)));
-        if (!m.matches()) throw new Bad("这个地址上的不是 AI 服务");
+        if (!m.matches()) throw new Bad("这个地址不是 AI 服务");
         r.code = Integer.parseInt(m.group(1));
         boolean pieces = false;
         long size = -1;

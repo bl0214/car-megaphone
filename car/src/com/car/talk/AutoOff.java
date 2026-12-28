@@ -86,12 +86,12 @@ final class AutoOff {
 
     /** 要跟人说一声的；空 = 不用说。@param kept 先录后播的，说过的话留着，还能播 */
     String say(int why, boolean kept) {
-        String there = defer && kept ? "。刚才说的没有播，在「最近说过的」里" : "";
+        String there = defer && kept ? "。录音未播放，已存到「最近说过的」" : "";
         switch (why) {
-            case LONG: return (defer ? "录满 1 分钟，自动停了" : "麦克风开满 " + MOST_MS[kind] / 60000 + " 分钟，自动关了") + there;
-            case IDLE: return "一直没人说话，麦克风自动关了" + there;
-            case HOT: return Fuse.HOT + "。麦克风也关了，歇一会儿再开";
-            case NOSONG: return "歌停了，麦克风也关了";
+            case LONG: return (defer ? "录满 1 分钟，已自动停止" : "麦克风已打开 " + MOST_MS[kind] / 60000 + " 分钟，自动关闭") + there;
+            case IDLE: return "长时间没人说话，麦克风已关闭" + there;
+            case HOT: return Fuse.HOT + "，麦克风已关闭";
+            case NOSONG: return "歌曲已停止，麦克风已关闭";
             default: return "";
         }
     }

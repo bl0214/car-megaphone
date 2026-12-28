@@ -1,34 +1,28 @@
 package com.car.talk.link;
 
+import org.json.JSONObject;
+
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.RandomAccessFile;
 import java.io.StringWriter;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
+import java.util.Iterator;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /**
  * 运行记录。用法和 android.util.Log 一样，另外在软件自己的目录里留一份，「导出日志」时用。
+ * 操作记录单独一份：谁在什么时候点了什么、哪个场景响了，见 {@link #did}。
  *
  * 车机上开不了 USB 调试，问题又常常是「昨天锁车那一下没响」，所以要在本机留得住几天。
- * 只写在本机，不会自己发到任何地方。最多占 4 × 512 KB，写满了丢最旧的。
- * 另开一个线程写，喊话的线程不等磁盘。
+ * 只写在本机，不会自己发到任何地方。最多占 4 × 512 KB，操作记录另占一半。
  */
 public final class Log {
-    private static final int EACH = 512 * 1024, KEEP = 4, QUEUE = 4000;
-    private static volatile Writer writer;
+    private static final int EACH = 512 * 1024, KEEP = 4;
+    private static volatile Journal main, acts;
 
     private Log() { }
 
@@ -38,21 +32,51 @@ public final class Log {
     public static int e(String tag, String msg) { put('E', tag, msg); return android.util.Log.e(tag, msg); }
 
     private static void put(char level, String tag, String msg) {
-        Writer w = writer;
-        if (w != null) w.q.offer(new Line(System.currentTimeMillis(), level + " " + tag + ": " + msg));      // 积压太多就丢掉，不拖住别人
+        Journal j = main;
+        if (j != null) j.put(level + " " + tag + ": " + msg);
+    }
+
+    /**
+     * 记一笔操作。打的字、密码、文件路径别写进来。
+     * @param who 从哪里来的：车机、手机、悬浮球、方向盘、场景、软件
+     */
+    public static void did(String who, String what) {
+        Journal j = acts;
+        if (j != null) j.put(who + " " + what);
+    }
+
+    private static final Pattern PLAIN = Pattern.compile("[\\w.:-]{0,24}"), HIDE = Pattern.compile("(?i).*(?:pass|pwd|token|secret|pin|url|host|user|text|name|say|word).*");
+    /** 一次操作带的内容：数字、开关、短的代号照写，别的只写有这一项 */
+    public static String brief(JSONObject b) {
+        StringBuilder s = new StringBuilder();
+        for (Iterator<String> i = b.keys(); i.hasNext() && s.length() < 300; ) {
+            String k = i.next();
+            Object v = b.opt(k);
+            boolean show = !HIDE.matcher(k).matches() && (v instanceof Number || v instanceof Boolean || v instanceof String && PLAIN.matcher((String) v).matches());
+            s.append(' ').append(k).append(show ? "=" + v : "…");
+        }
+        return s.toString();
+    }
+    /** 页面上点了哪里：哪一页、哪个按钮。只留代号 */
+    public static String spot(String at) {
+        String s = at.replaceAll("[^\\w:. -]", "");
+        return "点 " + (s.length() > 60 ? s.substring(0, 60) : s);
     }
 
     /** 软件一启动就调。hello = 开头那一行，写明是哪一版、什么机器 */
     public static synchronized void open(File dir, String hello) {
-        if (writer != null) return;
+        if (main != null) return;
         start(dir, EACH);
         i("Log", hello);
+        acts.put(hello);
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override public void uncaughtException(Thread t, Throwable e) {
                 StringWriter s = new StringWriter();
                 e.printStackTrace(new PrintWriter(s));
                 put('E', "闪退", "线程 " + t.getName() + "\n" + s);
+                acts.put("软件 闪退 " + e);
+                acts.flush(300);
                 flush(800);
                 if (old != null) old.uncaughtException(t, e);
             }
@@ -61,34 +85,20 @@ public final class Log {
 
     /** 平时由 open 调；自检时直接指定目录 */
     public static void start(File dir, int each) {
-        Writer w = new Writer(dir, each);
-        w.setDaemon(true);
-        w.start();
-        writer = w;
+        main = new Journal(dir, each, KEEP);
+        acts = new Journal(new File(dir.getPath() + "-acts"), each / 2, KEEP);
     }
 
     /** 等前面的都写进文件 */
     public static void flush(long ms) {
-        Writer w = writer;
-        if (w == null) return;
-        Line mark = new Line(0, null);
-        try { if (w.q.offer(mark, ms, TimeUnit.MILLISECONDS)) mark.done.await(ms, TimeUnit.MILLISECONDS); }
-        catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        Journal j = main;
+        if (j != null) j.flush(ms);
     }
 
-    /** 全部记录，从旧到新 */
-    public static void copy(OutputStream out) throws IOException {
-        flush(1500);
-        Writer w = writer;
-        if (w == null) return;
-        byte[] b = new byte[16384];
-        for (int i = KEEP - 1; i >= 0; i--) {
-            File f = w.file(i);
-            if (!f.isFile()) continue;
-            InputStream in = new FileInputStream(f);
-            try { for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n); } finally { in.close(); }
-        }
-    }
+    /** 全部运行记录，从旧到新 */
+    public static void copy(OutputStream out) throws IOException { if (main != null) main.copy(out); }
+    /** 全部操作记录 */
+    public static void copyActs(OutputStream out) throws IOException { if (acts != null) acts.copy(out); }
 
     private static final int BACK = 64 * 1024, WIDE = 160;
 
@@ -98,7 +108,7 @@ public final class Log {
      */
     public static String tail(int most, String like) {
         flush(800);
-        Writer w = writer;
+        Journal w = main;
         if (w == null) return "";
         Pattern want = Pattern.compile("\\d\\d-\\d\\d \\S+ [WE] (?:" + like + ").*"), head = Pattern.compile("\\d\\d-\\d\\d \\d\\d:.*");
         List<String> l = new ArrayList<String>();
@@ -132,72 +142,6 @@ public final class Log {
             r.readFully(b);
             String s = new String(b, "UTF-8");
             return from == 0 ? s : s.substring(s.indexOf('\n') + 1);          // 开头那半行不要
-        }
-    }
-
-    private static final class Line {
-        final long at;
-        final String text;
-        final CountDownLatch done = new CountDownLatch(1);
-        Line(long at, String text) { this.at = at; this.text = text; }
-    }
-
-    private static final class Writer extends Thread {
-        final LinkedBlockingQueue<Line> q = new LinkedBlockingQueue<Line>(QUEUE);
-        private final SimpleDateFormat day = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US);
-        private final File dir;
-        private final int each;
-        private OutputStream out;
-        private long size;
-        private String last = "";
-        private long lastAt;
-        private int more;
-
-        Writer(File dir, int each) { super("log"); this.dir = dir; this.each = each; }
-
-        File file(int i) { return new File(dir, i + ".txt"); }
-
-        @Override public void run() {
-            while (true) {
-                Line l;
-                try { l = q.take(); } catch (InterruptedException e) { return; }
-                try {
-                    if (l.text == null) { repeats(); if (out != null) out.flush(); }
-                    else if (l.text.equals(last)) { more++; lastAt = l.at; }          // 同一句反复来，只数次数
-                    else { repeats(); last = l.text; write(l.at, l.text); }
-                } catch (IOException e) {
-                    try { if (out != null) out.close(); } catch (IOException ignore) { }
-                    out = null;                 // 存储满了之类：这几行不要了，下一行再试着打开
-                }
-                l.done.countDown();
-            }
-        }
-
-        private void repeats() throws IOException {
-            if (more == 0) return;
-            int n = more;
-            more = 0;
-            last = "";
-            write(lastAt, "  上一句又出现了 " + n + " 次");
-        }
-
-        private void write(long at, String text) throws IOException {
-            if (out == null || size > each) roll();
-            byte[] b = (day.format(new Date(at)) + " " + text + "\n").getBytes("UTF-8");
-            out.write(b);
-            size += b.length;
-        }
-
-        private void roll() throws IOException {
-            if (out != null) out.close();
-            out = null;
-            dir.mkdirs();
-            if (file(0).length() > each) {
-                file(KEEP - 1).delete();
-                for (int i = KEEP - 1; i > 0; i--) file(i - 1).renameTo(file(i));
-            }
-            out = new FileOutputStream(file(0), true);
-            size = file(0).length();
         }
     }
 }

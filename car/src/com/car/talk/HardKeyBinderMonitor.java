@@ -56,7 +56,8 @@ public final class HardKeyBinderMonitor {
     private static final String DEFAULT_DESCRIPTOR = "com.gwm.app.hardkey.IHardKeyListener";
     private static final int REG_CODE_DEFAULT = 1;
     private static final int REG_CODE_SCENE = 6;
-    private static final int VR_KEY = 1005;
+    /** 语音键的编号，照车型配置 */
+    private static volatile int vrKey = 1005;
     private static final int READY_TIMEOUT_MS = 1500;
 
     private static final Object LOCK = new Object();
@@ -108,6 +109,7 @@ public final class HardKeyBinderMonitor {
         synchronized (LOCK) {
             if (binding || ready) return;
             app = c;
+            vrKey = Cars.now(c).wheel;
             final int myGen = ++gen;
             binding = true;
             ready = false;
@@ -233,7 +235,7 @@ public final class HardKeyBinderMonitor {
         try {
             d.writeInterfaceToken(DESCRIPTOR);
             d.writeString(l.tag());
-            d.writeIntArray(new int[]{VR_KEY});   // 只接管语音键
+            d.writeIntArray(new int[]{vrKey});   // 只接管语音键
             d.writeStrongBinder(l);
             svc.transact(REG_CODE_DEFAULT, d, r, 0);
             r.readException();
@@ -293,7 +295,7 @@ public final class HardKeyBinderMonitor {
             int[] ev = parseEvent(data, true);
             if (ev != null) {
                 Log.w(TAG, "scene action=" + ev[0] + " keyCode=" + ev[1] + " repeat=" + ev[2]);
-                if (ev[1] == VR_KEY && myGen == gen) {
+                if (ev[1] == vrKey && myGen == gen) {
                     if (ev[0] == 0) {
                         longPressStarted = false;
                         key = 1;
@@ -333,7 +335,7 @@ public final class HardKeyBinderMonitor {
                 throws RemoteException {
             int[] ev = parseEvent(data, false);
             boolean eat = false;
-            if (ev != null && ev[1] == VR_KEY && myGen == gen
+            if (ev != null && ev[1] == vrKey && myGen == gen
                     && VrKeyReceiver.isEnabled(app)) {
                 int action = ev[0];
                 if (action == 0 || action == 1) {

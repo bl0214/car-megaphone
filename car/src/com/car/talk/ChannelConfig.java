@@ -1,32 +1,18 @@
 package com.car.talk;
 
 /**
- * 车外通道（QNX root telnet + wave 音频参数）的内存态。
- *
- * 只放纯值、不碰 Android/JSON，这样离线自检（test.sh 用标准 JVM 编译
- * QnxClient）不需要额外的 Context/SharedPreferences 桩。
- * 读写 SharedPreferences 的活由 ChannelStore 负责。
+ * 车外通道现在的参数：登录哪台、wave 怎么放。没改过的项用这款车的配置里写的（{@link CarFile}），
+ * 存盘在 ChannelStore。这里只放纯值，离线自检不用装安卓的桩。
  */
 public final class ChannelConfig {
-    public static final String DEFAULT_HOST = "193.18.1.200";  // 坦克400 实车值
-    public static final int DEFAULT_PORT = 23;
-    public static final String DEFAULT_USER = "root";
-    public static final String DEFAULT_DEVICE = "0:4";         // 坦克400 车外喇叭 -a0:4
-    public static final int DEFAULT_HW_VOL = 100;              // QNX wave -p100（10~100%）
-    public static final int DEFAULT_FRAG = 768;                // QNX wave -f 768（0=不传 -f，兼容其他车型）
-    public static final String DEFAULT_SHARE_DIR = "/usr/nfs_share/common/";
-    public static final String DEFAULT_CAR = "tank400";
+    /** 装好配置之前先用坦克 400 的 */
+    static final String HOST = "193.18.1.200";
 
-    private static volatile String host = DEFAULT_HOST;
-    private static volatile int port = DEFAULT_PORT;
-    private static volatile String user = DEFAULT_USER;
-    private static volatile String pass = "";
-    private static volatile String device = DEFAULT_DEVICE;
-    private static volatile int hwVol = DEFAULT_HW_VOL;
-    private static volatile int frag = DEFAULT_FRAG;
-    private static volatile String shareDir = DEFAULT_SHARE_DIR;
-    private static volatile String car = DEFAULT_CAR;
-    private static volatile String hint = "";
+    private static volatile String host0 = HOST, user0 = "root", device0 = "0:4", dir0 = "/usr/nfs_share/common/";
+    private static volatile int port0 = 23, vol0 = 100, frag0 = 768;
+
+    private static volatile String host = host0, user = user0, pass = "", device = device0, shareDir = dir0, hint = "";
+    private static volatile int port = port0, hwVol = vol0, frag = frag0;
 
     private ChannelConfig() { }
 
@@ -34,82 +20,77 @@ public final class ChannelConfig {
     public static int port() { return port; }
     public static String user() { return user; }
     public static String pass() { return pass; }
+    /** 空 = 不指定，用车外系统默认的声卡 */
     public static String device() { return device; }
     public static int hwVol() { return hwVol; }
+    /** 0 = 不指定 */
     public static int frag() { return frag; }
     public static String shareDir() { return shareDir; }
-    public static String car() { return car; }
     public static String hint() { return hint; }
     public static String address() { return host + ":" + port; }
 
-    /** 构造 QNX /bin/wave 播放参数；默认配置下与 QnxClient.WAVE_ARGS 完全一致 */
+    /**
+     * /bin/wave 的播放参数。-f 是一个周期多少字节，wave 没有文档，是在坦克 400 上试出来的：
+     * 不传时一个周期 904 毫秒，不足一个周期的用静音补满才放完，0.4 秒一片的喊话就成了「响 0.4 秒停 0.55 秒」。
+     * 768 = 48 毫秒，是声卡允许的最小值。试过 384，配声卡反而更慢。
+     */
     public static String waveArgs() {
-        StringBuilder sb = new StringBuilder();
-        sb.append("-a").append(device).append(" -p").append(hwVol);
-        if (frag > 0) sb.append(" -f ").append(frag);
-        return sb.toString();
+        return (device.length() > 0 ? "-a" + device + " " : "") + "-p" + hwVol + (frag > 0 ? " -f " + frag : "");
     }
 
-    public static boolean isDefaultAudio() {
-        return DEFAULT_DEVICE.equals(device) && hwVol == DEFAULT_HW_VOL && frag == DEFAULT_FRAG;
+    /** 换成这款车的，改过的都不要了 */
+    static void base(CarFile f) {
+        host0 = f.host;
+        port0 = f.port;
+        user0 = f.user;
+        device0 = f.device;
+        vol0 = f.vol;
+        frag0 = f.frag;
+        dir0 = f.dir.endsWith("/") ? f.dir : f.dir + "/";
+        reset();
+    }
+
+    public static void reset() {
+        host = host0;
+        port = port0;
+        user = user0;
+        pass = hint = "";
+        device = device0;
+        hwVol = vol0;
+        frag = frag0;
+        shareDir = dir0;
     }
 
     static void set(String h, int p, String u, String pw) {
-        host = (h == null || h.trim().isEmpty()) ? DEFAULT_HOST : h.trim();
-        port = (p <= 0 || p > 65535) ? DEFAULT_PORT : p;
-        user = (u == null || u.trim().isEmpty()) ? DEFAULT_USER : u.trim();
+        host = h == null || h.trim().isEmpty() ? host0 : h.trim();
+        port = p <= 0 || p > 65535 ? port0 : p;
+        user = u == null || u.trim().isEmpty() ? user0 : u.trim();
         pass = pw == null ? "" : pw;
     }
 
-    static void setAudio(String dev, int pVol, int fSize, String dir, String carId) {
-        device = sanitizeDevice(dev);
-        hwVol = Math.max(10, Math.min(100, pVol));
-        frag = (fSize <= 0) ? 0 : Math.max(256, Math.min(4096, fSize));
-        shareDir = sanitizeDir(dir);
-        car = (carId == null || carId.trim().isEmpty()) ? DEFAULT_CAR : carId.trim();
+    public static void setAudio(String dev, int vol, int f, String dir) {
+        device = device(dev);
+        hwVol = Math.max(10, Math.min(100, vol));
+        frag = f <= 0 ? 0 : Math.max(256, Math.min(4096, f));
+        shareDir = dir(dir);
     }
 
-    public static void setHwVol(int pVol) {
-        hwVol = Math.max(10, Math.min(100, pVol));
-    }
-
-    /** 严防 shell 注入：设备名只允许数字/字母/冒号/下划线/横线 */
-    private static String sanitizeDevice(String raw) {
-        if (raw == null) return DEFAULT_DEVICE;
-        String s = raw.trim();
+    /** 要写进命令里的，只许有这些字 */
+    private static String device(String raw) {
+        String s = raw == null ? "" : raw.trim();
         if (s.startsWith("-a")) s = s.substring(2).trim();
-        if (s.isEmpty() || !s.matches("[0-9A-Za-z:_-]{1,24}")) return DEFAULT_DEVICE;
-        return s;
+        return s.matches("[0-9A-Za-z:_-]{1,24}") ? s : device0;
+    }
+    private static String dir(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        return s.contains("..") || !s.matches("/[0-9A-Za-z_./-]{1,60}") ? dir0 : s.endsWith("/") ? s : s + "/";
     }
 
-    /** 严防 shell 注入：临时目录只允许安全路径，默认 /usr/nfs_share/common/，兼容 /tmp/ */
-    private static String sanitizeDir(String raw) {
-        if (raw == null) return DEFAULT_SHARE_DIR;
-        String s = raw.trim();
-        if (s.isEmpty() || !s.startsWith("/") || s.contains("..")
-                || !s.matches("/[0-9A-Za-z_./-]{1,60}")) return DEFAULT_SHARE_DIR;
-        if (!s.endsWith("/")) s += "/";
-        return s;
-    }
-
-    /** 最近一次失败/成功的远端真实提示（如「root 需要密码」） */
+    /** 最近一次没登录上，对面说的是什么（像「root 需要密码」） */
     public static void setHint(String text) { hint = text == null ? "" : text; }
 
-    static void resetDefaults() {
-        host = DEFAULT_HOST;
-        port = DEFAULT_PORT;
-        user = DEFAULT_USER;
-        pass = "";
-        device = DEFAULT_DEVICE;
-        hwVol = DEFAULT_HW_VOL;
-        frag = DEFAULT_FRAG;
-        shareDir = DEFAULT_SHARE_DIR;
-        car = DEFAULT_CAR;
-        hint = "";
-    }
-
+    /** 和这款车的配置里写的一样，没有改过 */
     public static boolean isDefault() {
-        return DEFAULT_HOST.equals(host) && port == DEFAULT_PORT && DEFAULT_USER.equals(user)
-                && isDefaultAudio() && DEFAULT_SHARE_DIR.equals(shareDir);
+        return host.equals(host0) && port == port0 && user.equals(user0) && device.equals(device0) && hwVol == vol0 && frag == frag0 && shareDir.equals(dir0);
     }
 }

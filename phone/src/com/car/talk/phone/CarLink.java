@@ -138,7 +138,10 @@ final class CarLink {
     private synchronized boolean live(int my) { return want && my == gen; }
 
     private void phase(String p, String reason) {
-        if (!p.equals(phase)) Log.i(TAG, "连接：" + phase + " → " + p + (reason == null || reason.length() == 0 ? "" : "，" + reason));
+        if (!p.equals(phase)) {
+            Log.i(TAG, "连接：" + phase + " → " + p + (reason == null || reason.length() == 0 ? "" : "，" + reason));
+            Log.did("手机", "连接：" + p + (reason == null || reason.length() == 0 ? "" : "，" + reason));
+        }
         phase = p;
         if (reason != null) why = reason;
         ear.changed();
@@ -191,7 +194,7 @@ final class CarLink {
                     forget(c.id);
                     c.known = false;
                     found = java.util.Collections.singletonList(c);
-                    phase(PICK, "车机不认识这台手机了，点一下重新配对");
+                    phase(PICK, "配对已失效，请重新连接");
                 } else {
                     phase(NONE, quit ? "" : e.getMessage());
                 }
@@ -209,7 +212,7 @@ final class CarLink {
                     continue;
                 }
                 fails = was ? 0 : fails + 1;
-                phase(FIND, was ? "刚才断开了，正在重连" : null);
+                phase(FIND, was ? "连接断开，正在重连" : null);
             }
             if (live(my)) rest(Math.min(4000, fails * 1000 + 200));
         }
@@ -434,7 +437,7 @@ final class CarLink {
             try {
                 byte[] b = new JSONObject().put("t", "call").put("id", id).put("path", path).put("body", body).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
                 out.offer(new Out(Wire.JSON, b));
-            } catch (JSONException e) { synchronized (waiting) { waiting.remove(id); } r.on(err("没发出去")); return; }
+            } catch (JSONException e) { synchronized (waiting) { waiting.remove(id); } r.on(err("发送失败")); return; }
             if (dead) over();
         }
 
@@ -442,7 +445,7 @@ final class CarLink {
             dead = true;
             List<Reply> all;
             synchronized (waiting) { all = new ArrayList<Reply>(waiting.values()); waiting.clear(); }
-            for (Reply r : all) r.on(err("和车机的连接断了"));
+            for (Reply r : all) r.on(err("和车机的连接断开了"));
         }
     }
 }

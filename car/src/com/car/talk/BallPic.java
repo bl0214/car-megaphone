@@ -40,11 +40,11 @@ final class BallPic {
         o.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(raw, 0, raw.length, o);
         int side = Math.min(o.outWidth, o.outHeight);
-        if (side < 32) throw new IOException("这张图打不开，换一张 JPG 或 PNG");
+        if (side < 32) throw new IOException("图片打不开，请换一张 JPG 或 PNG");
         o.inJustDecodeBounds = false;
         o.inSampleSize = Math.max(1, side / SIZE);
         Bitmap b = BitmapFactory.decodeByteArray(raw, 0, raw.length, o);
-        if (b == null) throw new IOException("这张图打不开，换一张 JPG 或 PNG");
+        if (b == null) throw new IOException("图片打不开，请换一张 JPG 或 PNG");
         Bitmap r = Bitmap.createBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888);
         float k = SIZE / (float) Math.min(b.getWidth(), b.getHeight());
         Matrix m = new Matrix();

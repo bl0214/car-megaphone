@@ -141,19 +141,31 @@ const S = {
     await phone(); await hold(); await touch('touchEnd'); await sleep(500);
     await duo('jig', a, await grab(), true);
   },
+  /** 首页的卡片：长按以后，正把喊话键往右拖 */
+  async home() {
+    await car(); await js('Do.homeEdit()'); await sleep(500);
+    const [x, y] = await at('.card[data-card=stage] .grab'); await touch('touchStart', x, y); await sleep(60);
+    for (let i = 1; i <= 16; i++) { await touch('touchMove', x + 94 * i, y); await sleep(25); }
+    await sleep(500); const a = await grab(); await touch('touchEnd'); await frame('home', img('car', a));
+  },
+  /** 车型配置：车机上看着一份要导入的，手机上是列表 */
+  async cars() {
+    await car(); await tab('setup'); await act('page:cars'); await sleep(400); const a = await grab();
+    await phone(); await tab('setup'); await act('page:cars'); await sleep(400); await duo('cars', a, await grab(), true);
+  },
   async scene() { await car(); await tab('scene'); await act('scene:reverse'); await sleep(200); await frame('scene', img('car', await grab())); },
   /** 识别信号：车机上正要开始，手机上已经认出来了 */
   async learn() {
     await car(); await tab('scene'); await act('scene:belt'); await act('learn:belt'); await sleep(300); const a = await grab();
     await phone(); await tab('setup'); await act('page:scene'); await sleep(200); await act('scene:charge'); await sleep(200); await act('learn:charge'); await act('learnOp:start');
-    await till(`/认出来了，已经用上/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
+    await till(`/识别成功，已启用/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
     await duo('learn', a, await grab());
   },
   /** AI：车机上问了一句，手机上刚填好 */
   async mind() {
     await car('?ai=1'); await tab('setup'); await act('page:mind'); await sleep(300); await act('mindQuick:0'); await till('MD.turns.length===2&&!MD.busy'); await sleep(400); const a = await grab();
     await phone(); await tab('setup'); await act('page:mind'); await sleep(200); await act('mindSet'); await js(`document.querySelector('#m_key').value='sk-demo-7Qm2'`); await act('mindLink');
-    await till(`/连上了/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
+    await till(`/已连接/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
     await duo('mind', a, await grab(), true);
   },
   async ball() { await car(); await tab('setup'); await act('set.ball_form:card'); await sleep(250); await frame('ball', img('car', await grab())); },
@@ -164,7 +176,7 @@ const S = {
     await tap('.songs .item', 1); await sleep(900); await tap('#mic'); await sleep(2600); await frame('song', img('car', await grab()));
   },
   async long() {
-    await car(); await live(10300); await js(`__mock.say('车外连着响了 10 秒。响太久可能伤到喇叭，最好歇一会儿',true);refresh()`); await sleep(400);
+    await car(); await live(10300); await js(`__mock.say('车外已连续响 10 秒。播放太久可能损伤喇叭，建议停一会儿',true);refresh()`); await sleep(400);
     const a = await grab(); await touch('touchEnd'); await frame('long', img('car', a));
   },
   /** 手机四连 */

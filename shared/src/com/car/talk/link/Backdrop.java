@@ -171,7 +171,7 @@ public final class Backdrop {
 
     private JSONObject sort(Uri u, String name) throws IOException, JSONException {
         wipe(fresh);
-        if (!fresh.mkdirs()) throw new IOException("存储空间不够了");
+        if (!fresh.mkdirs()) throw new IOException("存储空间不足");
         JSONObject was = meta;
         ContentResolver cr = app.getContentResolver();
         String type = cr.getType(u);
@@ -190,7 +190,7 @@ public final class Backdrop {
             Log.w(TAG, "收不下「" + name + "」: " + e);
             wipe(fresh);
             String why = e instanceof IOException ? e.getMessage() : null;          // 系统自己报的是英文，只留在日志里
-            throw new IOException(why != null && why.matches("(?s).*[\\u4e00-\\u9fa5].*") ? why : vid ? "这个视频放不了，换一个 MP4 试试" : "这张图打不开，换一张 JPG 或 PNG");
+            throw new IOException(why != null && why.matches("(?s).*[\\u4e00-\\u9fa5].*") ? why : vid ? "视频无法播放，请换一个 MP4" : "图片打不开，请换一张 JPG 或 PNG");
         }
     }
 
@@ -212,10 +212,10 @@ public final class Backdrop {
     private void put(JSONObject g, boolean swap) throws IOException, JSONException {
         synchronized (this) {
             JSONObject m = swap ? read(fresh) : meta == null ? null : new JSONObject(meta.toString());
-            if (m == null) throw new IOException(swap ? "重新选一次" : "还没选图片");
+            if (m == null) throw new IOException(swap ? "请重新选择" : "请先选图片");
             if (swap) {
                 wipe(now);
-                if (!fresh.renameTo(now)) throw new IOException("没存上，再试一次");
+                if (!fresh.renameTo(now)) throw new IOException("保存失败，请重试");
                 bare(false);
             }
             for (String k : new String[]{"cx", "cy"}) if (g.has(k)) m.put(k, Math.max(-50, Math.min(50, g.optDouble(k, 0.5))));       // 图缩得很小、放在边上时，会超出 0~1
@@ -260,14 +260,14 @@ public final class Backdrop {
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inJustDecodeBounds = true;
         try (InputStream in = cr.openInputStream(u)) { BitmapFactory.decodeStream(in, null, o); }
-        if (o.outWidth < 32 || o.outHeight < 32) throw new IOException("这张图打不开，换一张 JPG 或 PNG");
+        if (o.outWidth < 32 || o.outHeight < 32) throw new IOException("图片打不开，请换一张 JPG 或 PNG");
         int turn;
         try (InputStream in = cr.openInputStream(u)) { turn = turn(in); }
         o.inJustDecodeBounds = false;
         for (o.inSampleSize = 1; Math.max(o.outWidth, o.outHeight) / (o.inSampleSize * 2) >= MOST; ) o.inSampleSize *= 2;
         Bitmap b;
         try (InputStream in = cr.openInputStream(u)) { b = BitmapFactory.decodeStream(in, null, o); }
-        if (b == null) throw new IOException("这张图打不开，换一张 JPG 或 PNG");
+        if (b == null) throw new IOException("图片打不开，请换一张 JPG 或 PNG");
         b = upright(fit(b, MOST), turn);
         String file = b.hasAlpha() ? "pic.png" : "pic.jpg";
         try (OutputStream out = new FileOutputStream(new File(fresh, file))) { b.compress(b.hasAlpha() ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 92, out); }
@@ -381,8 +381,8 @@ public final class Backdrop {
         finally { try { r.release(); } catch (Exception ignore) { } }
         File f = new File(fresh, "vid.mp4");
         strip(u, f);
-        if (b == null) throw new IOException("这个视频放不了，换一个 MP4 试试");
-        if (f.length() > FATTEST) throw new IOException("这个视频太大了，先剪短一点");
+        if (b == null) throw new IOException("视频无法播放，请换一个 MP4");
+        if (f.length() > FATTEST) throw new IOException("视频太大，请剪短");
         m.put("kind", "vid").put("file", f.getName()).put("w", b.getWidth()).put("h", b.getHeight());
         return b;
     }
@@ -400,7 +400,7 @@ public final class Backdrop {
                 x.selectTrack(i);
                 f = t;
             }
-            if (f == null) throw new IOException("这个文件里没有画面");
+            if (f == null) throw new IOException("文件里没有画面");
             Log.i(TAG, "视频 " + f);
             String no = playable(f);
             if (no.length() > 0) throw new IOException(no);
@@ -415,7 +415,7 @@ public final class Backdrop {
                 long t = x.getSampleTime();
                 if (from < 0) from = t;
                 if (t - from > LONGEST_US) break;
-                if ((bytes += n) > FATTEST) throw new IOException("这个视频太大了，先剪短一点");
+                if ((bytes += n) > FATTEST) throw new IOException("视频太大，请剪短");
                 k.set(0, n, Math.max(0, t - from), (x.getSampleFlags() & MediaExtractor.SAMPLE_FLAG_SYNC) != 0 ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                 out.writeSampleData(track, b, k);
             }
@@ -426,7 +426,7 @@ public final class Backdrop {
             try (InputStream in = app.getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(to)) {
                 byte[] b = new byte[65536];
                 long all = 0;
-                for (int n; (n = in.read(b)) > 0; o.write(b, 0, n)) if ((all += n) > FATTEST) throw new IOException("这个视频太大了，先剪短一点");
+                for (int n; (n = in.read(b)) > 0; o.write(b, 0, n)) if ((all += n) > FATTEST) throw new IOException("视频太大，请剪短");
             }
         } finally {
             if (out != null) try { out.release(); } catch (RuntimeException ignore) { }
@@ -440,7 +440,7 @@ public final class Backdrop {
             int w = f.getInteger(MediaFormat.KEY_WIDTH), h = f.getInteger(MediaFormat.KEY_HEIGHT);
             MediaFormat ask = MediaFormat.createVideoFormat(f.getString(MediaFormat.KEY_MIME), w, h);
             if (new MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(ask) != null) return "";
-            return Math.max(w, h) > 1920 ? "这个视频太清晰了，这里放不动。先在手机上转成 1080p" : "这种视频这里放不了，换一个 MP4（H.264）试试";
+            return Math.max(w, h) > 1920 ? "视频分辨率太高，请先转成 1080p" : "不支持这种视频，请换成 MP4（H.264）";
         } catch (RuntimeException e) { return ""; }           // 问不出来就当能放
     }
 
@@ -459,7 +459,7 @@ public final class Backdrop {
     private static void write(File d, JSONObject m) throws IOException {
         File t = new File(d, "meta.tmp");
         try (FileOutputStream o = new FileOutputStream(t)) { o.write(m.toString().getBytes("UTF-8")); }
-        if (!t.renameTo(new File(d, "meta.json"))) throw new IOException("没存上，再试一次");
+        if (!t.renameTo(new File(d, "meta.json"))) throw new IOException("保存失败，请重试");
     }
 
     private static void wipe(File d) {

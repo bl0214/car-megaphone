@@ -68,11 +68,11 @@ final class MusicLib {
     /** 手机传来的歌按原文件边收边存，车内听到的是原音质 */
     static File receive(Context c, String name, InputStream in, long len) throws IOException {
         String n = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").replaceAll("^[. ]+", "").trim();
-        if (!playable(n)) throw new IOException("放不了这种格式，请传 MP3、M4A、FLAC 或 WAV");
+        if (!playable(n)) throw new IOException("不支持这种格式，请用 MP3、M4A、FLAC 或 WAV");
         int dot = n.lastIndexOf('.');
         String base = n.substring(0, Math.min(dot, 80)), ext = n.substring(dot);
         File dir = uploadDir(c);
-        if (dir.getUsableSpace() < len + 50L * 1024 * 1024) throw new IOException("车机存储空间不够了");
+        if (dir.getUsableSpace() < len + 50L * 1024 * 1024) throw new IOException("车机存储空间不足");
         File part = new File(dir, "." + System.nanoTime() + ".part"), f = new File(dir, base + ext);
         try {
             FileOutputStream o = new FileOutputStream(part);
@@ -81,7 +81,7 @@ final class MusicLib {
                 long left = len;
                 while (left > 0) {
                     int r = in.read(buf, 0, (int) Math.min(buf.length, left));
-                    if (r < 0) throw new IOException("没传完，网络断了");
+                    if (r < 0) throw new IOException("传输中断，请重试");
                     o.write(buf, 0, r);
                     left -= r;
                 }

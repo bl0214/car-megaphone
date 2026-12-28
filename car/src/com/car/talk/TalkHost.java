@@ -18,6 +18,7 @@ import android.widget.Toast;
 import com.car.talk.link.Again;
 import com.car.talk.link.AppVersion;
 import com.car.talk.link.Backdrop;
+import com.car.talk.link.CarShop;
 import com.car.talk.link.Log;
 import com.car.talk.link.Mind;
 import com.car.talk.link.Own;
@@ -116,7 +117,7 @@ public class TalkHost {
                 if (f == null) { Again.soon(swap); return; }
                 BoardActivity a = ui;
                 if (a != null) a.evalJs("window.showUpdate && showUpdate()");
-                if (!BoardActivity.isForeground()) notice("新版下好了，要在车机的「设置 → 通用」里点安装");
+                if (!BoardActivity.isForeground()) notice("新版已下载，请在「设置 → 通用」里安装");
             }
         });
         update.clean();
@@ -197,6 +198,7 @@ public class TalkHost {
 
     private void tell(final String text, boolean warn) {
         if (text == null || text.length() == 0) return;
+        Log.did("软件", (warn ? "提醒：" : "提示：") + text);
         PhoneLink.get(app).note(text, warn);
         if (BoardActivity.isForeground()) {
             noticeText = text;
@@ -291,8 +293,8 @@ public class TalkHost {
                     boolean live = t != null && BallTalk.isLive(), taking = rec.state() == RecShout.RECORDING || live && t.deferred();
                     boolean loud = !music.claims() && (live && t.speaking() || j != null && j.sounding && !j.told && j.kind != ExtPlayer.SCENE);
                     if (!isSandbox()) {
-                        if (said.tick(taking, now)) warn("说了 10 秒了。一次放太久可能伤到车外喇叭，最好分几次说");
-                        if (out.tick(loud, now)) warn("车外连着响了 10 秒。响太久可能伤到喇叭，最好歇一会儿");
+                        if (said.tick(taking, now)) warn("已说 10 秒。播放太久可能损伤车外喇叭，建议分几次说");
+                        if (out.tick(loud, now)) warn("车外已连续响 10 秒。播放太久可能损伤喇叭，建议停一会儿");
                     }
                     if (taking || live || j != null) quiet = now;
                     if (now - quiet < 3000) continue;
@@ -365,7 +367,7 @@ public class TalkHost {
      * @return 没开成的原因；开成了返回空
      */
     String phoneTalk(String kind, boolean defer, PhoneMic mic, BallTalk.Listener l) {
-        if (micBusy()) return "车里的人正在说话";
+        if (micBusy()) return "车里有人在说话";
         stopCabin();
         watch();
         final String[] why = new String[1];
@@ -378,7 +380,7 @@ public class TalkHost {
             }
         }, k, "phone", mic, defer);
         up[0] = true;
-        return t != null ? null : why[0] == null ? "没开成" : why[0];
+        return t != null ? null : why[0] == null ? "打开失败" : why[0];
     }
 
     /** 录音试听：开始录 */
@@ -391,7 +393,7 @@ public class TalkHost {
     JSONObject sendTake() {
         Clip c = rec.voice();
         if (c == null) return errObj("还没有录音");
-        if (WavUtil.effectiveLiveLevel() <= 0) return errObj("喊话音量是 0，先调大");
+        if (WavUtil.effectiveLiveLevel() <= 0) return errObj("喊话音量为 0，请先调大");
         rec.stopPreview();
         sendClip(c);
         return ok();
@@ -456,7 +458,7 @@ public class TalkHost {
 
     JSONObject play(String ref, boolean loop) {
         Clip c = clipOf(ref);
-        if (c == null) return errObj("这段声音已经不在了");
+        if (c == null) return errObj("这段声音不存在");
         ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, ref, nameOf(ref));
         j.rounds = loop ? 0 : 1;
         j.gapMs = 800;
@@ -465,7 +467,7 @@ public class TalkHost {
 
     private JSONObject playClip(ExtPlayer.Job j, Clip c) {
         if ((c.voice ? WavUtil.effectiveLiveLevel() : WavUtil.effectiveSfxLevel()) <= 0) {
-            return errObj((c.voice ? "喊话" : "音效") + "音量是 0，先调大");
+            return errObj((c.voice ? "喊话" : "音效") + "音量为 0，请先调大");
         }
         /* 歌在放时叠到歌上，不用关麦；否则车外喇叭一次只能响一个 */
         if (BallTalk.isLive() && !music.claims()) BallTalk.endCurrent();
@@ -482,7 +484,7 @@ public class TalkHost {
                 try {
                     ExtPlayer.get().play(j, pcm);
                     if (j.over.length() > 0) warn(j.over);
-                } catch (IOException e) { notice(plain(e, "和车外的连接断了，再点一次试试")); }
+                } catch (IOException e) { notice(plain(e, "和车外的连接断开了，请重试")); }
             }
         }, "ext-play").start();
     }
@@ -520,7 +522,7 @@ public class TalkHost {
     /** 别的软件发广播来放：按名字找，自己的声音优先，再找行车语。没完没了地发，就先不理它 */
     void playNamed(String name) {
         String many = asked.ring("", Fuse.now());
-        if (many.length() > 1) warn("别的软件一直在让车外响，" + many + "。检查一下它的设置");
+        if (many.length() > 1) warn("其他软件触发车外播放太频繁。" + many + "，请检查它的设置");
         if (many.length() > 0) return;
         SoundLib.Sound s = lib.findByName(name);
         String ref = s == null ? "" : "lib:" + s.id;
@@ -598,9 +600,9 @@ public class TalkHost {
     }
 
     /** 定时来拉的不记，别的都记一笔，排查时好对时间。内容只记下面这几样：打的字、密码、文件路径都不写进去 */
-    private static final java.util.List<String> POLL = java.util.Arrays.asList("/api/state", "/api/setup", "/api/scene", "/api/music", "/api/say", "/api/files", "/api/log", "/api/takes", "/api/bg"),
+    private static final java.util.List<String> POLL = java.util.Arrays.asList("/api/state", "/api/setup", "/api/scene", "/api/music", "/api/say", "/api/files", "/api/log", "/api/takes", "/api/bg", "/api/at"),
             /* 打的字、密钥都在里面，只记是哪一种操作；光是来看看的不记 */
-            SHY = java.util.Arrays.asList("/api/mind", "/api/book"),
+            SHY = java.util.Arrays.asList("/api/mind", "/api/book", "/api/cars"),
             TELL = java.util.Arrays.asList("/api/settings", "/api/volume", "/api/play", "/api/stop", "/api/shout_mode", "/api/fx", "/api/hd", "/api/talk/start", "/api/talk/stop",
                     "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/scene/trial", "/api/music/level", "/api/music/align", "/api/update", "/api/wake", "/api/quit", "/api/report");
 
@@ -613,6 +615,7 @@ public class TalkHost {
         }
         if (!"/api/update".equals(path)) acted = SystemClock.elapsedRealtime();
         Log.i("点了", (inline.get() != null ? "手机上 " : "") + path.substring(5) + (more.length() > 400 ? more.substring(0, 400) + "…" : more));
+        Log.did(inline.get() != null ? "手机" : "车机", path.substring(5) + (SHY.contains(path) ? more : Log.brief(b)));
     }
 
     private String handle(String path, final JSONObject b, int id) throws Exception {
@@ -621,6 +624,9 @@ public class TalkHost {
             case "/api/state": return sync(stateJson());
             case "/api/setup": return sync(setupJson());
             case "/api/log": Log.w(TAG, "页面: " + b.optString("msg")); return sync(ok());
+            /* 引导里发现装到手机上了：打开手机端的下载地址 */
+            case "/api/guide": app.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(WEB)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return sync(ok());
+            case "/api/at": Log.did("车机", Log.spot(b.optString("at"))); return sync(ok());
 
             /* ---- 喊话 ---- */
             case "/api/talk/start":
@@ -660,7 +666,7 @@ public class TalkHost {
             case "/api/takes": return sync(ok().put("list", Takes.get(app).json()));
             case "/api/takes/save": {
                 Clip v = Takes.get(app).clip(b.optString("id"));
-                if (v == null) return sync(errObj("这一句已经不在了"));
+                if (v == null) return sync(errObj("这一句不存在"));
                 SoundLib.Sound s = lib.add(nameOr(b, "录音"), v);
                 Takes.get(app).saved(b.optString("id"), s.name);
                 return sync(added(s));
@@ -677,7 +683,7 @@ public class TalkHost {
             case "/api/listen": {
                 String ref = b.optString("ref");
                 Clip p = clipOf(ref);
-                if (p == null) return sync(errObj("这段声音读不出来"));
+                if (p == null) return sync(errObj("声音读取失败"));
                 cabin(ref, p);
                 return sync(ok());
             }
@@ -699,7 +705,7 @@ public class TalkHost {
             case "/api/import": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
                     File f = new File(b.optString("path"));
-                    if (!f.isFile()) return errObj("文件不见了，U 盘是不是拔了");
+                    if (!f.isFile()) return errObj("文件不存在，U 盘可能已拔出");
                     return added(lib.add(f.getName(), UploadServer.readFile(f)));
                 }
             }, id);
@@ -718,14 +724,14 @@ public class TalkHost {
                 }
                 return sync(musicJson(b.optBoolean("list", true)));
             case "/api/music/scan": case "/api/music/play": case "/api/music/toggle": case "/api/music/step":
-                if (!musicOn()) return sync(errObj("放歌和唱歌关着，要用先到车机的「设置 → 车外喇叭」里打开"));
+                if (!musicOn()) return sync(errObj("放歌和唱歌未打开，请到车机「设置 → 车外喇叭」打开"));
                 if (path.endsWith("scan")) music.lib.scanAsync();
                 else if (path.endsWith("play")) music.play(b.optString("id"));
                 else if (path.endsWith("toggle")) music.toggle();
                 else music.step(b.optInt("d", 1));
                 return sync(ok());
             case "/api/music/seek": music.seek(b.optInt("ms")); return sync(ok());
-            case "/api/music/level": music.setLevel(b.optInt("v", 6)); return sync(ok());
+            case "/api/music/level": hot(music.level(), b.optInt("v", 6)); music.setLevel(b.optInt("v", 6)); return sync(ok());
             case "/api/music/align": music.setAlign(b.optInt("ms")); return sync(ok());
 
             /* ---- 场景 ---- */
@@ -744,6 +750,9 @@ public class TalkHost {
 
             /* ---- AI 助手 ---- */
             case "/api/mind": return b.optString("op").equals("look") ? async(new Task() { @Override public JSONObject run() throws Exception { return ok().put("text", mind.look(b.optString("acts"))); } }, id) : sync(mind(b));
+
+            /* ---- 车型配置 ---- */
+            case "/api/cars": return b.optString("op").matches("online|fetch|files") ? async(new Task() { @Override public JSONObject run() throws Exception { return cars(b); } }, id) : sync(cars(b));
 
             /* ---- 设置 ---- */
             case "/api/settings": return sync(settings(b));
@@ -785,7 +794,7 @@ public class TalkHost {
             case "/api/bg/pick": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
                     File f = new File(b.optString("path"));
-                    if (!f.isFile()) return errObj("文件不见了，U 盘是不是拔了");
+                    if (!f.isFile()) return errObj("文件不存在，U 盘可能已拔出");
                     return ok().put("bg", back.take(Uri.fromFile(f), f.getName()));
                 }
             }, id);
@@ -810,8 +819,16 @@ public class TalkHost {
         for (int i = 1; ; i++) if (lib.findByName(base + " " + i) == null) return base + " " + i;
     }
 
+    /** 音量超过这么多，提醒一次：功率太大可能伤喇叭 */
+    static final int HOT = 8;
+    void hot(int was, int now) {
+        if (was <= HOT && now > HOT) warn("音量超过 " + HOT + "。功率过高，可能损伤车外喇叭");
+    }
+
     private JSONObject setVolume(JSONObject b) {
         SharedPreferences.Editor e = sp.edit();
+        hot(WavUtil.volumeLevel, b.optInt("talk", 0));
+        hot(WavUtil.sfxVolumeLevel, b.optInt("sfx", 0));
         if (b.has("talk")) {
             WavUtil.volumeLevel = clamp(b.optInt("talk"), 0, 10);
             e.putInt("level", WavUtil.volumeLevel);
@@ -880,13 +897,64 @@ public class TalkHost {
             standby();
             return ok();
         }
-        if (isSandbox()) return errObj("现在是演练，声音只在车里放。先切回车外");
-        if (way > 0 && !ExtPlayer.get().canPull()) return errObj("这台车的车外系统不能自己取文件，用不了高清");
+        if (isSandbox()) return errObj("正在演练，请先关闭演练模式");
+        if (way > 0 && !ExtPlayer.get().canPull()) return errObj("车外系统不支持高清音质");
         Clip c = Phrases.clip(app, "demo");
-        if (c == null) return errObj("试听的声音读不出来");
+        if (c == null) return errObj("试听声音读取失败");
         ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "hd" + way, way == 0 ? "普通音质" : "高清音质");
         j.hdWay = way;
         return playClip(j, c);
+    }
+
+    // ---------------------------------------------------------------- 车型配置
+
+    /**
+     * 见 {@link Cars}。op: 空 = 有哪几份 / use 换成 id，软件自己重启 / drop 删掉 id
+     * look 看看 text 里是什么 / add 收下 text，带 use 就顺便换上 / export 导出，名字是 name，带 save 就存到 Download
+     * online 网上有哪些 / fetch 从网上取 id / files U 盘和 Download 里有哪些 / open 读 path，这两样手机上不能用
+     */
+    private JSONObject cars(JSONObject b) throws Exception {
+        String op = b.optString("op"), id = b.optString("id");
+        if (inline.get() != null && op.matches("files|open")) return errObj("手机上不能用这个功能");
+        try {
+            switch (op) {
+                case "use": change(id); break;
+                case "drop": Cars.drop(app, id); break;
+                case "look": return seen(b.optString("text"));
+                case "add":
+                    id = Cars.add(app, b.optString("text"));
+                    if (b.optBoolean("use")) change(id);
+                    return ok().put("id", id);
+                case "export": {
+                    CarFile f = Cars.export(app, b.optString("name"), Scenes.get(app).car().learned());
+                    String text = f.json().toString(1), name = "车型配置_" + f.name.replaceAll("[\\\\/:*?\"<>|\\s]+", " ").trim() + ".json";
+                    if (!b.optBoolean("save")) return ok().put("text", text).put("name", name);
+                    File dir = PhoneFiles.downloads(), to = new File(dir, name);
+                    if (!granted(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) || !dir.isDirectory() && !dir.mkdirs()) return errObj("没有存储权限，无法存到 Download");
+                    try (FileOutputStream o = new FileOutputStream(to)) { o.write(text.getBytes("UTF-8")); }
+                    return ok().put("file", to.getPath());
+                }
+                case "online": return ok().put("list", CarShop.list(android.os.Build.MODEL));
+                case "fetch": return seen(CarShop.get(id));
+                case "open": return seen(Cars.text(new File(b.optString("path"))));
+                case "files": {
+                    JSONArray a = new JSONArray();
+                    UploadServer.Want want = new UploadServer.Want() { @Override public boolean ok(String n) { return n.toLowerCase().endsWith(".json"); } };
+                    UploadServer.scanUsb(3, a, want);
+                    UploadServer.walk(PhoneFiles.downloads(), 0, 2, a, want);
+                    return ok().put("list", a);
+                }
+            }
+            return ok().put("cars", Cars.list(app));
+        } catch (IOException e) { return errObj(e.getMessage()); }
+    }
+    private JSONObject seen(String text) throws Exception { return ok().put("car", Cars.look(app, text)).put("text", text); }
+
+    /** 换一份配置。到处都拿着原来那份，重启最干净；等这句回答送到了再走 */
+    private void change(String id) throws IOException {
+        stopAll();
+        Cars.use(app, id);
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() { @Override public void run() { Again.now(swap); } }, 700);
     }
 
     // ---------------------------------------------------------------- AI 助手和信号记忆库
@@ -902,11 +970,11 @@ public class TalkHost {
             if (op.equals("facts")) return ok().put("text", Brief.text(app));
             boolean took = op.equals("take") && mind.take(b.getJSONObject("cfg"), b.optBoolean("force"));
             if (op.equals("drop")) mind.drop(b.optString("by"));
-            if (!op.matches("sync|take|drop")) return errObj("这一项要在车机上点");
+            if (!op.matches("sync|take|drop")) return errObj("请在车机上操作");
             p.meet(b.optJSONObject("card"), mind);
             return mind.card().put("took", took);
         }
-        if (op.equals("give") && !p.give(mind)) return errObj("手机断开了，连上再点一次");
+        if (op.equals("give") && !p.give(mind)) return errObj("手机已断开，请连接后重试");
         return mind.handle(b).put("phone", p.twin(mind));
     }
     /** 设置改过没有，看这个数变没变 */
@@ -923,7 +991,7 @@ public class TalkHost {
             return sceneJson();
         }
         JSONArray q = s.question();
-        if (q == null) return errObj("刚才那次什么变化都没看到，让它挑也没用。再来一次，听到提示再做动作");
+        if (q == null) return errObj("没有收到信号变化，无法分析。请重新识别，听到提示再操作");
         if (op.equals("prompt")) return ok().put("messages", q);
         final int no = s.asking();
         String why = mind.once(q, new Mind.Then() {
@@ -1027,7 +1095,7 @@ public class TalkHost {
                 break;
             case "install": {
                 BoardActivity a = ui;
-                if (a == null) return errObj("先打开车外喊话的界面");
+                if (a == null) return errObj("请先打开「车外喊话」");
                 a.install(false);
             }
         }
@@ -1039,9 +1107,9 @@ public class TalkHost {
     /** 车机锁了「未知来源」的，把安装包放进 Download，用沙发管家之类的去装 */
     private JSONObject keepUpdate() throws Exception {
         File f = update.ready();
-        if (f == null) return errObj("安装包还没下好");
+        if (f == null) return errObj("安装包未下载完成");
         File dir = PhoneFiles.downloads(), to = new File(dir, f.getName());
-        if (!granted(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) || !dir.isDirectory() && !dir.mkdirs()) return errObj("还没允许读写存储，放不进 Download");
+        if (!granted(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) || !dir.isDirectory() && !dir.mkdirs()) return errObj("没有存储权限，无法存到 Download");
         try (InputStream in = new FileInputStream(f); FileOutputStream o = new FileOutputStream(to)) {
             byte[] b = new byte[65536];
             for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
@@ -1056,7 +1124,7 @@ public class TalkHost {
     JSONObject gotUpdate(File part) throws Exception {
         String v = update.take(part);
         boolean tap = update.tap();
-        if (BoardActivity.isForeground()) notice("手机传来了新版 " + AppVersion.show(v));
+        if (BoardActivity.isForeground()) notice("已收到手机传来的新版 " + AppVersion.show(v));
         update.go();
         return ok().put("name", v).put("tap", tap);
     }
@@ -1065,7 +1133,7 @@ public class TalkHost {
     static java.util.Set<String> kept() {
         java.util.Set<String> keep = new java.util.HashSet<String>(CarState.kept());
         java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "lock_turned", "log_heard", "log_prnd", "saw_off", "boot_seen", "low_seen",
-                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said");
+                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said", "vol_6", "guided", Cars.key());
         java.util.Collections.addAll(keep, ChannelStore.KEYS);
         return keep;
     }
@@ -1103,12 +1171,14 @@ public class TalkHost {
     boolean musicOn() { return sp.getBoolean("music_on", false); }
 
     private JSONObject settings(JSONObject b) throws Exception {
-        if (b.optBoolean("music_on") && !b.optBoolean("sure")) return errObj("放歌和唱歌可能损坏车外喇叭，要先确认一次才能打开");
+        if (b.optBoolean("music_on") && !b.optBoolean("sure")) return errObj("放歌和唱歌可能损坏车外喇叭，需要确认后打开");
         SharedPreferences.Editor e = sp.edit();
-        String[] flags = {"autostart", "nr", "vb", "phone", "ext_play"};
+        String[] flags = {"autostart", "nr", "vb", "phone", "ext_play", "guided"};
         for (String f : flags) if (b.has(f)) e.putBoolean(f, b.optBoolean(f));
         String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl", "ball_form", "say_who", "quick"};
         for (String t : texts) if (b.has(t)) e.putString(t, b.optString(t));
+        /* 首页的卡片怎么摆（home.js），空的 = 默认布局。只存不看，读的时候页面自己会核对 */
+        if (b.has("home")) { if (b.optString("home").length() > 0 && b.optString("home").length() < 4000) e.putString("home", b.optString("home")); else e.remove("home"); }
         if (b.has("say_who")) Phrases.who = "m".equals(b.optString("say_who")) ? "m" : "f";
         if (b.has("loud")) {
             Loud.strength = clamp(b.optInt("loud"), 0, 2);
@@ -1144,11 +1214,9 @@ public class TalkHost {
     }
 
     private JSONObject setChannel(JSONObject b) {
-        ChannelStore.saveFull(app, b.optString("host", ChannelConfig.host()), b.optInt("port", ChannelConfig.port()),
+        ChannelStore.save(app, b.optString("host", ChannelConfig.host()), b.optInt("port", ChannelConfig.port()),
                 b.optString("user", ChannelConfig.user()), b.has("pass") ? b.optString("pass") : ChannelConfig.pass(),
-                b.optString("device", ChannelConfig.device()), ChannelConfig.hwVol(),
-                b.optInt("frag", ChannelConfig.frag()), b.optString("share_dir", ChannelConfig.shareDir()),
-                b.optString("car", ChannelConfig.car()));
+                b.optString("device", ChannelConfig.device()), b.optInt("frag", ChannelConfig.frag()), b.optString("share_dir", ChannelConfig.shareDir()));
         channelChanged();
         return ok();
     }
@@ -1200,6 +1268,8 @@ public class TalkHost {
         }
         o.put("sounds", a);
         o.put("quick", quick());
+        o.put("home", sp.getString("home", ""));
+        o.put("guided", sp.getBoolean("guided", false)).put("wrong", onPhone());
         o.put("takes", Takes.get(app).size());
         o.put("bg", back.brief());
         o.put("phone", PhoneLink.get(app).json());
@@ -1211,6 +1281,11 @@ public class TalkHost {
         o.put("theme", sp.getString("theme", "auto"));
         o.put("dark", dark());
         return o;
+    }
+
+    /** 这台是手机，不是车机：屏幕窄，能打电话 */
+    private boolean onPhone() {
+        return app.getResources().getConfiguration().smallestScreenWidthDp < 500 && app.getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_TELEPHONY);
     }
 
     /** 首页的常用句，用户自己挑、自己排 */
@@ -1243,6 +1318,8 @@ public class TalkHost {
         JSONObject o = ok();
         o.put("version", AppVersion.TEXT);
         o.put("tell", Tell.on());
+        CarFile f0 = Cars.now(app);
+        o.put("model", new JSONObject().put("id", f0.id).put("name", f0.name).put("short", f0.brief).put("wheel", f0.wheel > 0));
         o.put("up", update.json(AppVersion.NAME));
         o.put("ball", new JSONObject().put("on", sp.getBoolean("ball", true))
                 .put("showing", FloatBallService.running).put("allowed", FloatBallService.canDraw(app))
@@ -1312,7 +1389,7 @@ public class TalkHost {
             app.startActivity(it);
             return ok();
         } catch (Exception t) {
-            return errObj("这台车机打不开悬浮窗授权页，需要用 adb 授权");
+            return errObj("车机没有悬浮窗授权页，需要用 adb 授权");
         }
     }
 
@@ -1323,7 +1400,7 @@ public class TalkHost {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return ok();
         } catch (Exception t) {
-            return errObj("这台车机打不开应用信息页");
+            return errObj("车机没有应用信息页");
         }
     }
 
@@ -1341,18 +1418,22 @@ public class TalkHost {
     }
 
     private void loadSettings() {
-        /* 早期版本默认音量是 5 且对喊话不起作用，那个 5 不是用户调出来的 */
-        int saved = sp.getInt("level", WavUtil.VOLUME_DEFAULT);
-        if (saved == 5 && !sp.getBoolean("vol_v2_migrated", false)) saved = WavUtil.VOLUME_DEFAULT;
-        sp.edit().putInt("level", saved).putBoolean("vol_v2_migrated", true).apply();
-        WavUtil.volumeLevel = clamp(saved, 0, 10);
+        /* 1.9.0 以前每次打开都把默认的 7（更早是 5）存成用户设的，分不出来，都当没动过，用新的默认值 */
+        if (!sp.getBoolean("vol_6", false)) {
+            int was = sp.getInt("level", 7);
+            SharedPreferences.Editor e = sp.edit().putBoolean("vol_6", true);
+            if (was == 7 || was == 5 && !sp.getBoolean("vol_v2_migrated", false)) e.remove("level");
+            e.putBoolean("vol_v2_migrated", true).apply();
+        }
+        WavUtil.volumeLevel = clamp(sp.getInt("level", WavUtil.VOLUME_DEFAULT), 0, 10);
         WavUtil.sfxVolumeLevel = clamp(sp.getInt("sfx_level", WavUtil.SFX_VOLUME_DEFAULT), 0, 10);
         WavUtil.voiceMode = clamp(sp.getInt("voice_mode", WavUtil.VOICE_NORMAL), 0, 4);
         mode = sp.getString("mode", QNX);
         Loud.strength = clamp(sp.getInt("loud", 2), 0, 2);
-        ExtPlayer.hdWay = clamp(sp.getInt("hd", 0), 0, 2);
-        Outside.wakeMs = clamp(sp.getInt("wake_ms", 1000), 0, Outside.WAKE_MAX);
-        Outside.hiss = sp.getBoolean("wake_hiss", false);
+        CarFile f = Cars.now(app);
+        ExtPlayer.hdWay = clamp(sp.getInt("hd", f.hd), 0, 2);
+        Outside.wakeMs = clamp(sp.getInt("wake_ms", f.wake), 0, Outside.WAKE_MAX);
+        Outside.hiss = sp.getBoolean("wake_hiss", f.hiss);
         Phrases.who = "m".equals(sp.getString("say_who", "f")) ? "m" : "f";
     }
 
@@ -1442,7 +1523,7 @@ public class TalkHost {
         catch (Exception e) { return new JSONObject(); }
     }
 
-    private static String msg(Exception e) { return plain(e, "没成功，再试一次"); }
+    private static String msg(Exception e) { return plain(e, "操作失败，请重试"); }
 
     /** 能给人看的原因。系统自己抛的是英文，只留在日志里 */
     static String plain(Throwable e, String other) {

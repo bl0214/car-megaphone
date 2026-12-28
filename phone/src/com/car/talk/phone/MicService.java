@@ -49,11 +49,11 @@ public class MicService extends Service {
             return START_NOT_STICKY;
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("mic", "正在喊话、传文件", NotificationManager.IMPORTANCE_LOW));
+        nm.createNotificationChannel(new NotificationChannel("mic", "喊话和传文件", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this, "mic").setSmallIcon(Own.icon(this)).setContentIntent(open).setOngoing(true)
-                .setContentTitle(mic ? "手机正当话筒，开口就播到车外" : "正在和车机传文件");
-        if (mic) b.addAction(new Notification.Action.Builder(null, "关掉", PendingIntent.getService(this, 1, new Intent(this, MicService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE)).build());
+                .setContentTitle(mic ? "手机话筒已打开，说话会播到车外" : "正在和车机传文件");
+        if (mic) b.addAction(new Notification.Action.Builder(null, "关闭", PendingIntent.getService(this, 1, new Intent(this, MicService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE)).build());
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, b.build(), mic ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE | (files ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0) : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             else startForeground(1, b.build());

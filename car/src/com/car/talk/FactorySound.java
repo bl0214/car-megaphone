@@ -95,9 +95,9 @@ final class FactorySound {
             if (b == null || !q.run("[ -f " + f[1] + " ] && echo CT\"\"HAS_", 3000).contains("CTHAS_")) continue;
             if (n == 0) q.run("mount -uw /", 5000);
             q.writeBlocks(b, tmp, -1, Math.max(6000, b.length / 8));
-            if (!same(q, tmp, b)) throw new IOException("传到车外时出错，原来的文件没有动，请再试一次");
+            if (!same(q, tmp, b)) throw new IOException("传到车外时出错，原文件未改动，请重试");
             q.run("cp -f " + tmp + " " + f[1] + "; sync", 8000);
-            if (!same(q, f[1], b)) throw new IOException("写入后核对不一致，请再试一次");
+            if (!same(q, f[1], b)) throw new IOException("写入校验失败，请重试");
             n++;
         }
         q.run("rm -f " + tmp, 3000);

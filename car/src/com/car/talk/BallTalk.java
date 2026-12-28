@@ -183,7 +183,7 @@ final class BallTalk {
             return null;
         }
         if (WavUtil.effectiveLiveLevel() <= 0) {
-            l.onTalkState(false, "喊话音量是 0，先调大");
+            l.onTalkState(false, "喊话音量为 0，请先调大");
             return null;
         }
         boolean song = song() != null, record = defer && kind != SING && !song;
@@ -202,6 +202,7 @@ final class BallTalk {
         if (kind == HOLD && phone == null && VrKeyReceiver.isEnabled(c)) HardKeyBinderMonitor.start(c.getApplicationContext());
         BallTalk t = new BallTalk(c, l, kind, src, phone, record);
         CURRENT = t;
+        Log.did("软件", "开麦：" + src + (kind == HOLD ? "，按住说" : kind == SING ? "，唱歌" : "，一直开着") + (record ? "，松手播出" : ""));
         t.go();
         return t;
     }
@@ -244,7 +245,7 @@ final class BallTalk {
                     listener.onTalkState(true, "正在录，松手播出");
                 } else if (song() != null) {
                     started = true;
-                    listener.onTalkState(true, "正在歌上叠人声");
+                    listener.onTalkState(true, "正在跟唱");
                 } else {
                     connect();
                 }
@@ -293,7 +294,7 @@ final class BallTalk {
                 live = s;
             }
             started = true;
-            listener.onTalkState(true, local != null ? "演练：只在车里响" : "车外正在响");
+            listener.onTalkState(true, local != null ? "演练中，只在车里响" : "车外正在响");
             return true;
         } catch (Exception e) {
             Log.w(TAG, "实时通道不可用: " + e.getMessage());
@@ -538,7 +539,7 @@ final class BallTalk {
                 else if (spk != null) spk.write(c.pcm);
             } catch (Exception e) {
                 Log.w(TAG, "推流中断: " + e.getMessage());
-                fail = "车外连接断了";
+                fail = "车外连接断开";
                 end();
                 return;
             }
@@ -572,6 +573,7 @@ final class BallTalk {
                 disconnect();
                 Log.w(TAG, "喊话结束 " + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + "s · "
                         + tail + (why == AutoOff.NO ? "" : " · 自动关麦"));
+                Log.did("软件", "关麦：" + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + " 秒" + (why == AutoOff.NO ? "" : "，自己关的，" + AutoOff.NAMES[why]) + (fail.length() > 0 ? "，" + fail : ""));
                 /* 只清自己：收尾期间用户可能已经开了新会话，不能把新的顶掉 */
                 if (CURRENT == BallTalk.this) CURRENT = null;
                 listener.onTalkState(false, fail.length() > 0 ? fail : off.say(why, false));
@@ -590,6 +592,7 @@ final class BallTalk {
         if (c == null && !dropped && fail.length() == 0 && say.length() == 0) fail = RecShout.TOO_SHORT;
         if (CURRENT == this) CURRENT = null;
         boolean play = c != null && AutoOff.plays(why);
+        Log.did("软件", "关麦：" + (c == null ? "没有录到" : "录了 " + c.ms() / 100 / 10.0 + " 秒" + (play ? "，播给车外" : "，没有播")) + (why == AutoOff.NO ? "" : "，自己关的，" + AutoOff.NAMES[why]));
         if (c != null) Log.w(TAG, "松手播出 录了 " + take.size() / (REC_RATE / 500) + "ms，掐头去尾剩 " + c.ms() + "ms，处理用了 " + (System.currentTimeMillis() - t0) + "ms" + (play ? "" : "，没松手，不播"));
         /* 手机一直开着、周围又吵，一段接一段播到放不下了：让手机也歇一会儿 */
         if (play && phone != null && Fuse.rest(c.ms(), Fuse.now()) > 0) PhoneLink.get(app).pause(Fuse.HOT);

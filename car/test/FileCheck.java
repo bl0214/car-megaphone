@@ -1,0 +1,271 @@
+package com.car.talk;
+
+import org.json.*;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+/** 车型配置：读得懂、挡得住写坏的、导出再导入一样、换一款车照样认。用法: FileCheck <仓库目录> */
+public class FileCheck {
+    static int fails = 0;
+
+    static void check(boolean ok, String what) {
+        System.out.println((ok ? "  通过  " : "  失败  ") + what);
+        if (!ok) fails++;
+    }
+    static String text(Path p) throws IOException { return new String(Files.readAllBytes(p), "UTF-8"); }
+
+    public static void main(String[] a) throws Exception {
+        Path root = Paths.get(a[0]).toAbsolutePath().normalize();
+        String tank = text(root.resolve("car/assets/cars/tank400-hi4t-2024.json")), stock = text(root.resolve("car/assets/cars/stock.json"));
+        built(CarFile.read(tank), CarFile.read(stock));
+        lines();
+        logs(CarFile.read(tank), CarFile.read(stock));
+        trace();
+        other();
+        bad(tank);
+        fuzz(tank);
+        export(CarFile.read(tank), CarFile.read(stock));
+        shop(root);
+        System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
+        System.exit(fails == 0 ? 0 : 1);
+    }
+
+    static boolean same(CarFile a, CarFile b) { return a.json().toString().equals(b.json().toString()) && a.sources.equals(b.sources) && Arrays.equals(a.past, b.past); }
+
+    static void built(CarFile t, CarFile s) throws Exception {
+        System.out.println("== 自带的两份");
+        check(t.id.equals(CarFile.FIRST) && t.brief.equals("坦克 400") && t.fits("noch sa8155_v35_p02") && !t.fits("别的") && t.rev > 20261200, "坦克 400：" + t.name + "，" + t.rules.size() + " 条规则");
+        check(t.host.equals("193.18.1.200") && t.port == 23 && t.user.equals("root") && t.device.equals("0:4") && t.vol == 100 && t.frag == 768 && t.dir.equals("/usr/nfs_share/common/") && t.wake == 1000 && t.wheel == 1005 && !t.locked, "连接参数和以前写在代码里的一样");
+        check(t.ask == LockRule.ASK && t.flash == LockRule.FLASH && t.dark == 1200 && t.hazard == 2500, "快慢也一样");
+        check(t.sources.equals("avasSvr,HMI,WARNING,GAUGE") && t.also.equals("CLST,PRO"), "要听的程序：" + t.sources + "，只拿来看的：" + t.also);
+        check(t.past[0].equals("DoorLockSts|SysPowerMod|TGS_LEVER|lock cur=|AntitheftSts") && t.past[1].equals("TurnLmpSts|AVAS-OTHER|seatWarn="), "旧日志里找的词：" + t.past[0] + " 和 " + t.past[1]);
+        check(t.knows().toString().equals("[车门锁, 电源, 挡位, 转向灯, 车速, 安全带, 车门, 防盗, 电量]"), "不用识别就认得：" + t.knows());
+        boolean all = true;
+        for (String k : "lock belt reverse drive neutral left right hazard door power low".split(" ")) all &= t.covers(k);
+        check(all && !t.covers("charge") && !s.covers("lock"), "哪些场景不用识别：只差充电枪");
+        check(s.rules.isEmpty() && s.signals.length() == 0 && s.sources.isEmpty() && s.device.isEmpty() && s.frag == 0 && s.knows().isEmpty(), "原厂通用：什么车的信号都不带");
+        for (CarFile f : new CarFile[]{t, s}) check(same(f, CarFile.read(f.json().toString())), f.name + "：写出去再读回来，一样");
+        ChannelConfig.base(s);
+        String w = ChannelConfig.waveArgs();
+        ChannelConfig.base(t);
+        check(w.equals("-p100") && ChannelConfig.waveArgs().equals("-a0:4 -p100 -f 768") && ChannelConfig.isDefault() && ChannelConfig.shareDir().equals("/usr/nfs_share/common/"), "播放参数跟着配置走：" + w + " / " + ChannelConfig.waveArgs());
+        ChannelConfig.setAudio("0:2; reboot", 100, 768, "/tmp/$(reboot)");
+        check(ChannelConfig.isDefault(), "页面上乱填的声卡、目录不收，还用配置里的");
+        ChannelConfig.reset();
+    }
+
+    static String read(String form, String s) throws Exception { String[] v = new CarFile.Line(form).read(s); return v == null ? "-" : String.join(",", v[0], String.valueOf(v[1]), String.valueOf(v[2]), String.valueOf(v[3])).replace(",null", ""); }
+
+    static void lines() throws Exception {
+        System.out.println("== 一行日志怎么对");
+        String s = "Jan 01 00:00:01.000 avasSvr.123 slog* 0 [writeData][358][AVAS-OTHER]receive mode:2, gear:3, speed:12.50, speedValid:1, power mode:2";
+        check(read("gear:{v}, speed:", s).equals("3") && read("speed:{v}, speedValid:{a}", s).equals("12.50,1") && read("[AVAS-OTHER]*power mode:{v}$", s).equals("2"), "取得出中间的、带小数的、最后的数");
+        check(read("gear:{v}, speed:{a}, speedValid:{b}", s).equals("3,12.50,1") && read("mode:#, gear:{v}", s).equals("3"), "一次取几个，# 是随便一个数");
+        check(read("speedValid:{v}$", s).equals("-") && read("geer:{v}", s).equals("-") && read("power mode:{v}$", s + " 完").equals("-"), "对不上的不认，$ 后面不能还有字");
+        check(read("temp {v} C", "temp -12.5 C").equals("-12.5") && read("ver 1.{v}.x", "ver 1.23.x").equals("23") && read("temp {v} C", "temp - C").equals("-"), "负数、夹在字里的数");
+        check(read("door{v}", "door7 door8").equals("7") && read("door#*door{v}$", "door7 door8 door9").equals("9") && read("{v} doors", "12 doors").equals("12") && read("{v} doors", "a12 doors").equals("12"), "有好几处就认头一处，要到末尾的就接着往后找");
+        CarFile.Some x = new CarFile.Some("0, 2-4,9+");
+        check(x.has("0") && !x.has("1") && x.has("2") && x.has("3.5") && x.has("4") && !x.has("5") && x.has("900") && !x.has("") && !x.has("x"), "一组数：0,2-4,9+");
+        /* 故意写得很绕的，也得马上有结果 */
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < 20000; i++) b.append("aaaa1");
+        long t = System.nanoTime();
+        for (String form : new String[]{"aaaa#*aaaa#*aaaa#*aaaa#*aaaa#*aaaa#*aaaa{v}$", "aaaa#aaaa#aaaa#aaaa#aaaa#aaaa{v}b$", "#aaaa#aaaa#aaaa#aaaa{v}c$"}) new CarFile.Line(form).read(b.toString());
+        t = (System.nanoTime() - t) / 1000000;
+        check(t < 1500, "十万个字的一行，写得再绕也不卡：" + t + " ms");
+    }
+
+    static String raw(String prog, String s) { return "Dec 28 17:34:05.825 " + prog + " slog 0 " + s; }
+    static final String GAUGE = "ProcessNewEnergy energyPre.PowerPointer 100 energyPre.AvailPower 0 energyPre.PowerBattery_Status 1 energyPre.PowerBattery_Percent %d energyPre.ChrgTime_Hour 254";
+
+    static void logs(CarFile tank, CarFile stock) throws Exception {
+        System.out.println("== 照配置听日志");
+        CarLog c = new CarLog(tank);
+        check(c.line(raw("GAUGE.123", String.format(GAUGE, 98)), 1000) && c.battery == 98 && c.heard.contains("battery") && !c.line(raw("GAUGE.123", String.format(GAUGE, 98)), 2000), "电量 98%，没变就不用再看一遍");
+        check(!c.line(raw("GAUGE.123", String.format(GAUGE, 0)), 3000) && c.battery == 98 && !c.line(raw("GAUGE.123", String.format(GAUGE, 255)), 3000) && c.battery == 98, "刚开机时的 0、没有信号时的 255 不当数");
+        c.line(raw("CLST.77", "[BroadcastTPMS][667]ClusterBaseServer: FL: 1, 0, 276, 1, 0, 54, 0"), 5000);
+        c.line(raw("HMI.9", "[AlwaysOnCtrl.cpp][1216] TC dte 510"), 6000);
+        for (String x : new String[]{"7340033,0 348.250000", "3997716,0 -21.200000", "7012365,0 139", "9999999,0 5"}) c.line(raw("PRO.1634418", "broadcast " + x + " ;"), 6500);
+        String shown = "";
+        for (Object[] o : c.shown()) shown += o[0] + "=" + o[1] + o[2] + " ";
+        check(shown.contains("左前胎压=276kPa") && shown.contains("续航=510km") && shown.contains("剩余充电时间=254小时") && shown.contains("右后胎压=kPa") && shown.contains("电池电压=348.25V 电池电流=-21.2A 小电瓶电压=13.9V"), "只拿来看的：" + shown);
+        check(CarFile.neat("0.500000", 1).equals("0.5") && CarFile.neat("100", 1).equals("100") && CarFile.neat("100", 0.1).equals("10") && CarFile.neat("-0.001", 1).equals("0") && CarFile.neat("300", 10).equals("3000"), "给人看的数最多两位小数");
+        check(!c.line(raw("OTHER.9", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 7000) && c.locked == null, "同样的字，别的程序打的不算");
+        CarLog n = new CarLog(stock);
+        check(!n.line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1) && n.heard.isEmpty() && n.shown().isEmpty() && n.lever().isEmpty(), "原厂通用什么都不认");
+        check("off".equals(tank.says("belt", "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@3", "1")) && tank.says("belt", "log:X HMI # doorWarn=# seatWarn=#@2", "1") == null
+                && "R".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]TCU#_TGS_LEVER value:#@3", "7")), "识别出来的和规则是同一行，看得出来");
+    }
+
+    /** 流水账：哪些行要记，个人信息去掉没有 */
+    static void trace() {
+        System.out.println("== 车辆信号的流水");
+        CarTrace t = new CarTrace();
+        String angle = "[signalAdapter][58]CSA2_SteerWheelAng value:";
+        check(t.take(raw("avasSvr.1736797", angle + "0.500000"), 1000).equals("avasSvr " + angle + "0.500000") && t.take(raw("avasSvr.1736797", angle + "0.500000"), 1100).isEmpty(), "记程序名和内容，数字没变的不再记");
+        int n = 0;
+        for (int i = 0; i < 1200; i++) if (!t.take(raw("avasSvr.1736797", angle + i + ".5"), 2000 + i * 100).isEmpty()) n++;
+        check(n >= 15 && n <= 18, "一直在变的，两分钟 1200 行记 " + n + " 行");
+        n = 0;
+        for (int i = 0; i < 200; i++) if (!t.take(raw("PRO.1634418", "broadcast " + (4259841 + i) + ",0 " + i + " ;"), 200000).isEmpty()) n++;
+        check(n == 200 && t.take(raw("PRO.1634418", "broadcast 4259841,0 8 ;"), 200100).equals("PRO broadcast 4259841,0 8 ;") && t.take(raw("PRO.1634418", "onClientRecvSignalsMulti 38084352,0X5643 ;"), 200200).isEmpty(), "信号总线按编号分开记，收到的原样不记");
+        check(t.take(raw("npa_drv.36876", "/bin/wave -a0:4"), 1).isEmpty(), "我们自己放声音打的不记");
+        String keep = "", lost = "";
+        for (String s : new String[]{"avasSvr [signalAdapter][1662]BCM3_DoorLockSts value:3", "HMI [WarningPageCtr.cpp][88] doorWarn=1 seatWarn=0", "GAUGE energyPre.PowerPointer 100 energyPre.PowerBattery_Percent 97", "PRO broadcast 3276821,133 -0.078060 ;",
+                "CLST [BroadcastTripComputer][769]TC data: 570, 28395, 4, 6", "WARNING CChimeClient: allocation 3", "avasSvr VehLgtSpd immedia 12.5", "CLST contactor status 1", "HMI ObjRLMidlAr1 value:7", "BMS cell 3.3051 V 25.12 C"}) if (!CarTrace.clean(s).equals(s)) lost += s + " | ";
+        for (String s : new String[]{"BT phone number 13812345678", "HMI incoming_call", "HMI dial 10086", "SMS from 10086", "HMI song name", "Media title x", "NAVI next road", "HMI poi_name x", "gps 116.397128 39.916527", "loc 116.3971281,39.9165279", "wifi ssid home", "TSP token 123", "vin LGWFF7A50"}) if (!CarTrace.clean(s).isEmpty()) keep += s + " | ";
+        check(lost.isEmpty() && keep.isEmpty(), "车的行一字不差留下，电话、短信、歌曲、导航、位置、账号的整行不要" + (lost.isEmpty() ? "" : "；多去掉了 " + lost) + (keep.isEmpty() ? "" : "；没去掉 " + keep));
+        check(CarTrace.clean("HMI show 你好吗 num 13812345678 raw 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d end").equals("HMI show … num … raw …end") && CarTrace.clean("LTEST4A50NF123456 speed 3").contains("speed 3") && !CarTrace.clean("LTEST4A50NF123456 speed 3").contains("PH123456"), "混在行里的字、手机号、车架号、长串字节打掉：" + CarTrace.clean("LTEST4A50NF123456 speed 3"));
+    }
+
+    /** 编一款别的车：程序名、写法、数字都不一样 */
+    static final String OTHER = "{\"format\":1,\"id\":\"some-car\",\"name\":\"某款车\",\"speaker\":{\"host\":\"172.16.0.2\",\"user\":\"qnx\",\"device\":\"0:1\"},\"lines\":["
+            + "{\"what\":\"lock\",\"prog\":\"bcmd\",\"line\":\"central lock state={v};\",\"on\":\"0\",\"off\":\"1-3\"},"
+            + "{\"what\":\"gear\",\"prog\":\"tcu\",\"line\":\"Gear -> {v} (raw\",\"P\":\"1\",\"R\":\"2\",\"N\":\"3\",\"D\":\"4-9\"},"
+            + "{\"what\":\"speed\",\"prog\":\"tcu\",\"line\":\"v10={v} ok={a}\",\"scale\":0.1,\"if\":{\"a\":\"1\"}},"
+            + "{\"what\":\"charge\",\"prog\":\"obc\",\"line\":\"plug {v}$\",\"on\":\"1+\",\"off\":\"0\"},"
+            + "{\"what\":\"battery\",\"prog\":\"bms\",\"line\":\"soc_x10 {v}\",\"scale\":0.1}],"
+            + "\"signals\":[{\"topic\":\"door\",\"key\":\"log:bcmd bcm # door fl=#@1\",\"on\":\"1\",\"off\":\"0\",\"from\":\"built\"}]}";
+
+    static void other() throws Exception {
+        System.out.println("== 换一款车");
+        CarFile f = CarFile.read(OTHER);
+        CarLog c = new CarLog(f);
+        check(f.sources.equals("bcmd,tcu,obc,bms") && f.brief.equals("某款车") && f.port == 23 && f.dir.equals("/tmp/") && f.wheel == 0, "没写的用一般的值；没写方向盘键的就不接");
+        c.line(raw("bcmd.5", "central lock state=2;"), 1);
+        boolean open = Boolean.FALSE.equals(c.locked);
+        c.line(raw("bcmd.5", "central lock state=0;"), 2);
+        check(open && Boolean.TRUE.equals(c.locked), "0 是锁着、1 到 3 是开着的车，也认得");
+        c.line(raw("tcu.6", "Gear -> 2 (raw 0x20)"), 3);
+        String g = c.lever();
+        c.line(raw("tcu.6", "Gear -> 6 (raw 0x60)"), 3);
+        c.line(raw("tcu.6", "v10=655 ok=1"), 4);
+        c.line(raw("tcu.6", "v10=9999 ok=0"), 4);
+        check(g.equals("R") && c.lever().equals("D") && Math.abs(c.kmh - 65.5) < 0.01, "挡位和车速，车速要乘 0.1，无效的不要：" + c.kmh);
+        check(c.line(raw("obc.7", "plug 1"), 5) && Boolean.TRUE.equals(c.charge) && c.heard.contains("charge") && c.line(raw("bms.8", "soc_x10 455"), 6) && c.battery == 46, "充电枪、电量也能写");
+        JSONObject seed = f.seeds(false).getJSONObject(0);
+        check(seed.getString("from").equals("seed") && seed.getString("cfg").equals("some-car") && !f.foreign(seed) && CarFile.read(OTHER.replace("some-car", "other-car")).foreign(seed), "带的信号只给用着这份配置的车");
+        check(!f.covers("door") && f.covers("charge") && f.covers("low") && f.covers("park") == f.covers("nothing"), "哪些要靠带的信号");
+        check(new CarFile.Line("a door {v}").has("v") && f.foreign(new JSONObject().put("from", "built")) && !f.foreign(new JSONObject().put("from", "learn")), "1.9.0 自带的算坦克 400 的，自己识别的哪份都能用");
+    }
+
+    static String wrong(String s) {
+        try { CarFile.read(s); return ""; }
+        catch (IOException e) { return e.getMessage(); }
+        catch (Throwable t) { return "!!" + t; }
+    }
+
+    static void bad(String tank) throws Exception {
+        System.out.println("== 写坏的、使坏的都不收");
+        String head = "{\"format\":1,\"id\":\"abc\",\"name\":\"x\"", lock = "{\"what\":\"lock\",\"prog\":\"p1\",\"line\":\"lock is {v}\",\"on\":\"1\",\"off\":\"0\"}";
+        check(wrong(head + "}").isEmpty() && wrong(head + ",\"lines\":[" + lock + "]}").isEmpty() && wrong("\ufeff" + tank).isEmpty(), "最少只要写编号和名字；记事本存的也读得了");
+        Map<String, String> m = new LinkedHashMap<>();
+        m.put("不是 JSON", "hello");
+        m.put("别的 JSON", "{\"a\":1}");
+        m.put("新版的格式", head.replace("1", "2") + "}");
+        m.put("没名字", "{\"format\":1,\"id\":\"abc\"}");
+        m.put("编号像路径", "{\"format\":1,\"id\":\"../../x\",\"name\":\"x\"}");
+        m.put("太大", head + ",\"note\":\"" + new String(new char[70000]).replace('\0', 'x') + "\"}");
+        for (String h : new String[]{"8.8.8.8", "example.com", "193.18.1.200;reboot", "1.2.3.999", "172.15.0.1", "192.169.0.1"}) m.put("地址 " + h, head + ",\"speaker\":{\"host\":\"" + h + "\"}}");
+        m.put("登录名带命令", head + ",\"speaker\":{\"user\":\"root; reboot\"}}");
+        m.put("声卡带命令", head + ",\"speaker\":{\"device\":\"0:4 $(reboot)\"}}");
+        for (String d : new String[]{"/tmp/../etc", "/", "/etc/", "/tmp/a b", "/tmp/`id`", "tmp"}) m.put("目录 " + d, head + ",\"speaker\":{\"dir\":\"" + d + "\"}}");
+        String[][] rule = {{"程序名带命令", "\"p1\"", "\"p1 -W;id\""}, {"找的词带引号", "\"on\"", "\"find\":\"a'b\",\"on\""}, {"不认得的一样", "\"lock\"", "\"horn\""}, {"没有 {v}", "{v}", "#"}, {"字太少", "lock is {v}", "a {v} b"}, {"两个数挨着", "{v}", "#{v}"},
+                {"大括号里乱写", "{v}", "{v}{x}"}, {"没写 off", ",\"off\":\"0\"", ""}, {"数写错", "\"on\":\"1\"", "\"on\":\"yes\""}, {"if 没对上", "\"on\"", "\"if\":{\"b\":\"1\"},\"on\""}, {"倍数是 0", "\"on\"", "\"scale\":0,\"on\""}};
+        for (String[] r : rule) m.put(r[0], head + ",\"lines\":[" + lock.replace(r[1], r[2]) + "]}");
+        StringBuilder many = new StringBuilder(lock);
+        for (int i = 0; i < 48; i++) many.append(',').append(lock);
+        m.put("规则太多", head + ",\"lines\":[" + many + "]}");
+        StringBuilder far = new StringBuilder(lock);
+        for (int i = 0; i < 12; i++) far.append(',').append(lock.replace("p1", "a_very_long_program_name" + i));
+        m.put("程序太多，一条命令写不下", head + ",\"lines\":[" + far + "]}");
+        for (String k : new String[]{"rm -rf /", "log:x", "act:a b", "set:other/x", "log:a b\\u0007cccc@1"}) m.put("信号 " + k, head + ",\"signals\":[{\"topic\":\"lock\",\"key\":\"" + k + "\",\"on\":\"1\",\"off\":\"0\"}]}");
+        m.put("信号的种类", head + ",\"signals\":[{\"topic\":\"horn\",\"key\":\"screen\"}]}");
+        m.put("刷屏的词", head + ",\"noise\":[\"a\"]}");
+        String no = "";
+        for (Map.Entry<String, String> e : m.entrySet()) {
+            String w = wrong(e.getValue());
+            if (w.isEmpty() || w.startsWith("!!") || !w.matches("(?s).*[\\u4e00-\\u9fff].*")) no += e.getKey() + " → " + w + "\n";
+        }
+        check(no.isEmpty(), m.size() + " 种都挡住了，还说得出为什么" + (no.isEmpty() ? "" : "：\n" + no));
+        String j = CarFile.read(head + ",\"cmd\":\"reboot\",\"speaker\":{\"pass\":\"abc123\",\"locked\":true},\"lines\":[" + lock.replace("\"on\"", "\"shell\":\"id\",\"on\"") + "]}").json().toString();
+        check(!j.contains("reboot") && !j.contains("abc123") && !j.contains("shell") && j.contains("\"locked\":true"), "不认得的项丢掉，密码不会跟着传");
+    }
+
+    /** 随便改坏几千遍：要么说出哪里不对，要么读得通，不会抛别的 */
+    static void fuzz(String tank) throws Exception {
+        Random r = new Random(7);
+        int ok = 0, no = 0;
+        String odd = "";
+        for (int i = 0; i < 4000 && odd.isEmpty(); i++) {
+            JSONObject o = new JSONObject(tank);
+            for (int k = 0; k < 1 + r.nextInt(3); k++) spoil(o, r, 0);
+            try { CarFile f = CarFile.read(o.toString()); ok++; if (!same(f, CarFile.read(f.json().toString()))) odd = "读回来不一样 " + f.id; new CarLog(f).line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1); }
+            catch (IOException e) { no++; }
+            catch (Throwable t) { odd = t + "\n" + o; }
+        }
+        check(odd.isEmpty() && ok > 500 && no > 500, "随便改坏 4000 遍：读得通 " + ok + "，挡住 " + no + " " + odd);
+    }
+    static void spoil(Object x, Random r, int deep) throws Exception {
+        Object[] junk = {JSONObject.NULL, "", "x", -1, 1e300, true, new JSONArray(), new JSONObject(), "{v}", "9999999999", "\u0000"};
+        if (x instanceof JSONObject) {
+            JSONObject o = (JSONObject) x;
+            List<String> k = new ArrayList<>();
+            for (Iterator<?> i = o.keys(); i.hasNext(); ) k.add((String) i.next());
+            if (k.isEmpty()) return;
+            String n = k.get(r.nextInt(k.size()));
+            Object v = o.get(n);
+            if ((v instanceof JSONObject || v instanceof JSONArray) && r.nextInt(4) > 0) spoil(v, r, deep + 1);
+            else if (r.nextInt(3) == 0) o.remove(n); else o.put(n, junk[r.nextInt(junk.length)]);
+        } else {
+            JSONArray a = (JSONArray) x;
+            if (a.length() == 0) return;
+            int n = r.nextInt(a.length());
+            Object v = a.get(n);
+            if ((v instanceof JSONObject || v instanceof JSONArray) && r.nextInt(6) > 0) spoil(v, r, deep + 1); else a.put(n, junk[r.nextInt(junk.length)]);
+        }
+    }
+
+    static void export(CarFile tank, CarFile stock) throws Exception {
+        System.out.println("== 导出给别人");
+        JSONObject sp = new JSONObject().put("host", "172.16.0.2").put("port", 2323).put("user", "qnx").put("device", "0:1").put("vol", 80).put("frag", 0).put("dir", "/tmp/").put("wake", 600).put("hd", 1).put("hiss", true).put("locked", true);
+        CarFile f = tank.with("tank400-hi4t-2024-1a2b", tank.name, 20270101, "某种车机", sp, new JSONArray());
+        check(f.rules.size() == tank.rules.size() && f.host.equals("172.16.0.2") && f.port == 2323 && f.wake == 600 && f.hd == 1 && f.hiss && f.locked && f.models.toString().equals("[某种车机]") && f.rev == 20270101 && f.brief.equals("坦克 400"), "什么都没识别过：规则照旧，连接参数是现在的");
+        check(tank.with("a-1a2b", "甲", 1, " <b>x\n&\"y ", sp, new JSONArray()).models.toString().equals("[b x y]") && tank.with("a-1a2b", "甲", 1, "", sp, new JSONArray()).models.isEmpty(), "车机型号里有怪字符、没有型号，也导得出来");
+        JSONArray mine = new JSONArray().put(new JSONObject().put("topic", "lock").put("key", "log:bcmd bcm # lock=#@1").put("on", "1").put("off", "0"))
+                .put(new JSONObject().put("topic", "left").put("key", "log:bcmd bcm # turn l=#@1").put("on", "1").put("off", "0").put("hold", 900).put("steady", true)).put(new JSONObject().put("topic", "low").put("key", "prop:11600309").put("on", "57").put("off", "").put("scale", 0.1));
+        f = tank.with("x-car-1a2b", "另一款车", 20270101, "m", sp, mine);
+        Set<String> has = new HashSet<>();
+        for (CarFile.Rule r : f.rules) has.add(r.what);
+        check(!has.contains("lock") && !has.contains("left") && !has.contains("battery") && has.contains("right") && has.contains("gear") && has.contains("guard"), "自己识别过的，原来的规则就不带了");
+        Map<String, JSONObject> s = new HashMap<>();
+        for (int i = 0; i < f.signals.length(); i++) s.put(f.signals.getJSONObject(i).getString("topic"), f.signals.getJSONObject(i));
+        check(s.size() == f.signals.length() && s.get("lock").getString("key").startsWith("log:bcmd") && s.get("left").getInt("hold") == 900 && s.get("low").getDouble("scale") == 0.1 && s.containsKey("door"), "识别到的带上了，一种一条");
+        check(!f.covers("lock") && f.covers("belt") && f.note.contains("坦克 400") && f.brief.equals("另一款车") && same(f, CarFile.read(f.json().toString(1))), "别人导入以后，锁车照识别的来");
+        f = stock.with("stock-1a2b", "我的车", 20270101, "m", sp, mine.put(new JSONObject().put("topic", "reverse").put("key", "log:tcu t # gear=#@1").put("on", "2").put("off", "1")));
+        check(f.rules.isEmpty() && f.signals.length() == 4 && f.knows().toString().equals("[车门锁, 转向灯, 电量, 挡位]"), "从原厂通用开始的车：" + f.knows());
+        check(tank.with("tank-1a2b", tank.name, 1, "m", sp, new JSONArray().put(new JSONObject().put("topic", "reverse").put("key", "log:tcu t # gear=#@1").put("on", "2").put("off", "1"))).rules.stream().noneMatch(r -> r.what.equals("gear")), "识别过倒挡的，挡位的规则都不带");
+    }
+
+    /** 仓库里给大家取的那些 */
+    static void shop(Path root) throws Exception {
+        System.out.println("== 仓库 cars 文件夹");
+        Path dir = root.resolve("cars");
+        JSONArray a = new JSONArray(text(dir.resolve("index.json")));
+        Set<String> listed = new TreeSet<>(), there = new TreeSet<>();
+        String bad = "";
+        for (int i = 0; i < a.length(); i++) {
+            JSONObject o = a.getJSONObject(i);
+            listed.add(o.getString("id") + ".json");
+            try {
+                CarFile f = CarFile.read(text(dir.resolve(o.getString("id") + ".json")));
+                if (!f.id.equals(o.getString("id")) || !f.name.equals(o.getString("name")) || f.rev != o.getInt("rev") || !new JSONArray(f.models).toString().equals(o.getJSONArray("models").toString())) bad += f.id + " 和目录里写的不一样\n";
+            } catch (IOException e) { bad += o + " " + e.getMessage() + "\n"; }
+        }
+        for (java.io.File f : dir.toFile().listFiles()) if (f.getName().endsWith(".json") && !f.getName().equals("index.json")) there.add(f.getName());
+        check(bad.isEmpty() && listed.equals(there) && listed.size() == a.length(), "目录和文件对得上，每一份都读得通：" + listed + bad);
+        check(text(dir.resolve("tank400-hi4t-2024.json")).equals(text(root.resolve("car/assets/cars/tank400-hi4t-2024.json"))), "坦克 400 那份和软件自带的一样");
+    }
+}

@@ -99,12 +99,12 @@ public class TellCheck {
 
         no = send(zip, "614 {\"error\":\"file exists\"}", "200 @");
         check(no.startsWith("编号") && got.size() == 2 && !Arrays.equals(got.get(0).get("key"), got.get(1).get("key")), "编号撞上了：换一个再传");
-        check(send(zip, "614 {\"error\":\"file exists\"}").contains("没收下") && got.size() == 3, "老是撞上：试三次就算了");
-        check(send(zip, "401 {\"error\":\"token out of date\"}").contains("更新到最新版") && got.size() == 1, "凭证过期：叫人更新软件，不冒英文");
+        check(send(zip, "614 {\"error\":\"file exists\"}").contains("拒收") && got.size() == 3, "老是撞上：试三次就算了");
+        check(send(zip, "401 {\"error\":\"token out of date\"}").contains("更新软件") && got.size() == 1, "凭证过期：叫人更新软件，不冒英文");
         check(send(zip, "413 {\"error\":\"request entity too large\"}").contains("太大"), "那边嫌大：照着说");
-        check(send(zip, "502 <html>bad gateway</html>").contains("502"), "那边坏了：说没收下");
-        check(send(zip, "200 <html>请先登录 Wi-Fi</html>").contains("没收下"), "被 Wi-Fi 登录页拦住，不会当成发出去了");
-        check(send(zip, "200 {\"key\":\"r/别的.zip\"}").contains("没收下"), "回的不是这一份，不当真");
+        check(send(zip, "502 <html>bad gateway</html>").contains("502"), "那边坏了：说拒收");
+        check(send(zip, "200 <html>请先登录 Wi-Fi</html>").contains("拒收"), "被 Wi-Fi 登录页拦住，不会当成发出去了");
+        check(send(zip, "200 {\"key\":\"r/别的.zip\"}").contains("拒收"), "回的不是这一份，不当真");
         check(send(zip, "302 ").contains("302"), "叫去别的地址：不跟着走，日志不会送到别处");
         s.stop(0);
         check(send(zip).contains("换个网络"), "连不上：叫人换个网络");
@@ -125,7 +125,7 @@ public class TellCheck {
         try (RandomAccessFile r = new RandomAccessFile(big, "rw")) { r.setLength((8 << 20) + 1); }
         check(send(big).contains("太大"), "超过 8 MB 不发");
         big.delete();
-        check(send(big).contains("不在了"), "日志包已经清掉了：叫人重新打包");
+        check(send(big).contains("不存在"), "日志包已经清掉了：叫人重新打包");
         zip.delete();
         System.out.println(bad == 0 ? "全部通过" : bad + " 项失败");
         System.exit(bad == 0 ? 0 : 1);

@@ -128,7 +128,7 @@ final class ExtStream implements MusicOut {
     }
 
     @Override public void launch() throws IOException {
-        String base = QnxClient.activeWaveArgs();
+        String base = ChannelConfig.waveArgs();
         if (shortBuffer == null || shortBuffer) {
             readAheadMs = READ_AHEAD_SHORT;
             if (start(base + " -n " + FRAGS)) { shortBuffer = Boolean.TRUE; return; }
@@ -137,7 +137,7 @@ final class ExtStream implements MusicOut {
         readAheadMs = READ_AHEAD_LONG;
         if (start(base)) { shortBuffer = Boolean.FALSE; return; }
         dead = true;
-        throw new IOException("车外喇叭正被占用，稍后再试");
+        throw new IOException("车外喇叭被占用，请稍后再试");
     }
 
     private boolean start(String args) throws IOException {
@@ -501,7 +501,7 @@ final class ExtStream implements MusicOut {
         if (shortBuffer != null) return shortBuffer;
         String f = ChannelConfig.shareDir() + "ctsilent.wav";
         q.writeBlocks(WavUtil.pcmToWav(new byte[2 * BLK], LiveTalk.SAMPLE_RATE), f, -1, 3000);
-        String out = q.run("/bin/wave " + QnxClient.activeWaveArgs() + " -n " + FRAGS + " " + f
+        String out = q.run("/bin/wave " + ChannelConfig.waveArgs() + " -n " + FRAGS + " " + f
                 + " 2>&1; echo CT\"\"RC_$?_; rm -f " + f, 5000);
         if (out.contains("CTRC_0_")) shortBuffer = Boolean.TRUE;
         else if (out.matches("(?is).*(usage|unknown option|illegal option|invalid option).*")) shortBuffer = Boolean.FALSE;

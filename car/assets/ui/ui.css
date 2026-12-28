@@ -91,6 +91,13 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .lvl span{flex:1;font-size:.34rem}
 .lvl b{font:600 .66rem/1 N}
 
+/* 超过 8：可能损伤喇叭 */
+.lvl em{display:none;font-style:normal;font-size:.27rem;line-height:1.2}
+.lvl.hot em{display:block}
+.lvl.hot i{background:#FFC53D}
+.lvl.hot i:after{background:#14100C}
+.lvl.hot span,.lvl.hot b{color:#14100C}
+
 /* 按钮 */
 .btn{flex:none;height:1.2rem;padding:0 .5rem;border-radius:.18rem;background:var(--s2);font-size:.36rem;display:flex;align-items:center;justify-content:center;white-space:nowrap}
 .btn svg{width:.48rem;height:.48rem;margin-right:.2rem;flex:none}
@@ -105,42 +112,98 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .sw.on{background:var(--on)}
 .sw.on:after{left:.62rem;background:var(--onT)}
 
-/* ---------------------------------------------------------------- 喊话 */
-#stage{flex:none;width:10.4rem;position:relative;background-color:var(--s1);touch-action:none;overflow:hidden}
+/* ---------------------------------------------------------------- 喊话。卡片摆在哪、多大由 home.js 算 */
+.home{flex:1;min-width:0;display:flex;flex-direction:column}
+.board{flex:1;min-height:0;position:relative;touch-action:none}
+.card{position:absolute}
+.face{position:absolute;left:0;top:0;right:0;bottom:0}
+.face>div:first-child{position:absolute;left:0;top:0;right:0;bottom:0}
+.card .btn{width:100%;height:100%;padding:0 .2rem}
+.card .seg,.card .lvl{height:100%}
+.card .cut{min-width:0}
+/* 又高又窄的：字放图标下面，几个选项上下排 */
+.card.up .btn{flex-direction:column}
+.card.up .btn svg{width:.8rem;height:.8rem;margin:0 0 .16rem}
+.card.up .btn .cut{max-width:100%}
+.card.up .seg{flex-direction:column}
+
+/* 圆键在哪、多大、字缩到几成：--x --y --k --u 都是 home.js 给的。蒙一层遮罩，圆角才裁得住里面放大的颜色和音波 */
+#stage{background-color:var(--s1);border-radius:.28rem;touch-action:none;overflow:hidden;-webkit-mask-image:-webkit-radial-gradient(#fff,#000)}
 #stage>*{pointer-events:none}
-/* 左手边：待机时一个大键；真的响了，颜色从这个键铺满整块 */
-#stage .key,#stage .ink{position:absolute;left:50%;bottom:33%;width:3.6rem;height:3.6rem;margin:0 0 -1.8rem -1.8rem;border-radius:50%;transform:scale(0)}
+#stage .key,#stage .ink{position:absolute;left:var(--x);bottom:var(--y);width:var(--k);height:var(--k);margin:0 0 calc(var(--k) / -2) calc(var(--k) / -2);border-radius:50%;transform:scale(0)}
 #stage .key{background:var(--air);color:var(--airT);display:flex;align-items:center;justify-content:center;transition:transform .14s}
-#stage .key svg{width:1.9rem;height:1.9rem}
+#stage .key svg{width:53%;height:53%}
 #stage[data-s=idle] .key,#stage[data-s=recidle] .key{transform:none}
 #stage[data-s=recidle] .key{background:var(--on);color:var(--onT)}
+/* 真的响了，颜色从这个键铺满整张卡 */
 #stage .ink{will-change:transform}
-#stage[data-s=air] .ink,#stage[data-s=take] .ink{background:var(--air);transform:scale(5);transition:transform .26s ease-in}
-#stage[data-s=rec] .ink,#stage[data-s=dry] .ink,#stage[data-s=send] .ink{background:var(--on);transform:scale(5);transition:transform .26s ease-in}
-#stage .wv{position:absolute;left:0;bottom:0;width:100%;height:66%}
-#stage .txt{position:absolute;left:.6rem;top:.5rem;right:.6rem}
-#stage h1{font-size:1.08rem;line-height:1.25}
+#stage[data-s=air] .ink,#stage[data-s=take] .ink{background:var(--air);transform:scale(var(--s));transition:transform .26s ease-in}
+#stage[data-s=rec] .ink,#stage[data-s=dry] .ink,#stage[data-s=send] .ink{background:var(--on);transform:scale(var(--s));transition:transform .26s ease-in}
+#stage .wv{position:absolute;left:0;bottom:0;width:100%;height:66.6%}
+#stage .txt{position:absolute;left:calc(var(--u) * .6rem);top:calc(var(--u) * .5rem);right:calc(var(--u) * .6rem)}
+#stage h1{font-size:calc(var(--u) * 1.08rem);line-height:1.25}
 #stage p{font-size:.36rem;color:var(--t2);margin-top:.1rem}
-#stage .clock{position:absolute;right:.6rem;top:.42rem;font-size:1.6rem;line-height:1.05}
+#stage .clock{position:absolute;right:calc(var(--u) * .6rem);top:calc(var(--u) * .42rem);font-size:calc(var(--u) * 1.6rem);line-height:1.05}
 #stage[data-s=air],#stage[data-s=take]{background-color:var(--air);color:var(--airT);transition:background-color 0s .26s}
 #stage[data-s=air] p,#stage[data-s=take] p{color:var(--airT)}
 #stage[data-s=rec],#stage[data-s=dry],#stage[data-s=send]{background-color:var(--on);color:var(--onT);transition:background-color 0s .26s}
 #stage[data-s=rec] p,#stage[data-s=dry] p,#stage[data-s=send] p{color:var(--onT)}
-#stage[data-s=ready] .wv,#stage[data-s=take] .wv{bottom:3.8rem;height:30%}
-#stage .acts{position:absolute;left:.5rem;right:.5rem;bottom:.5rem;display:grid;grid-template-columns:1fr 1fr;grid-gap:.2rem;pointer-events:auto}
+#stage[data-s=ready] .wv,#stage[data-s=take] .wv{bottom:3.8rem;height:calc(100% - 6.8rem)}
+#stage .acts{position:absolute;left:.4rem;right:.4rem;bottom:.4rem;display:grid;grid-template-columns:1fr 1fr;grid-gap:.2rem;pointer-events:auto}
 #stage .acts .btn{height:1.5rem;font-size:.42rem}
 #stage .acts.one .btn{grid-column:1/3}
 #stage .acts .ghost{background:none;box-shadow:inset 0 0 0 .04rem currentColor}
-#stage .perm{position:absolute;left:.5rem;right:.5rem;bottom:.5rem;pointer-events:auto}
+#stage .perm{position:absolute;left:.4rem;right:.4rem;bottom:.4rem;pointer-events:auto}
+#stage .perm .btn{height:auto;min-height:1.2rem;white-space:normal;line-height:1.3}
+#stage.thin p{font-size:.31rem}
+#stage.thin .acts .btn{font-size:.38rem}
+#stage.thin .acts .btn svg{display:none}
+/* 矮的那种：字在左边，键和音波在右边 */
+#stage.wide .txt{right:62%}
+#stage.wide .clock{right:auto;left:calc(var(--u) * .6rem);top:auto;bottom:.3rem;font-size:calc(var(--u) * 1.3rem)}
+#stage.wide .wv{left:40%;width:60%;height:100%}
+#stage.wide .acts,#stage.wide .perm{left:41%}
+#stage.wide .acts .btn{height:1.25rem}
+#stage.wide[data-s=ready] .wv{bottom:3.2rem;height:calc(100% - 3.3rem)}
+#stage.wide[data-s=take] .wv,#stage.wide[data-s=dry] .wv{bottom:1.8rem;height:calc(100% - 1.9rem)}
+/* 又矮又窄的 */
+#stage.mini p{display:none}
+#stage.mini .wv{height:calc(100% - 1.1rem)}
+#stage.mini .acts .btn{height:1.2rem}
+#stage.mini[data-s=ready] .wv{display:none}
+#stage.mini[data-s=take] .wv,#stage.mini[data-s=dry] .wv{bottom:1.7rem;height:calc(100% - 2.8rem)}
 
-.home{flex:1;min-width:0;display:flex;flex-direction:column;padding:.4rem}
-.home .row{flex:none;display:flex}
-.home .row>*+*{margin-left:.2rem}
-.home .mode,.home .vol{flex:1;min-width:0}
-.home .ph .btn{width:4.6rem}
-.home .fx .btn{width:3.9rem;height:1.3rem}
-.home .last .btn{padding:0 .4rem;height:1.3rem}
-.quick{flex:1;min-height:0;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:1fr 1fr;grid-gap:.2rem;margin:.24rem 0}
+.quick .cell,.quick .add{position:absolute}
+
+/* 排的时候：每张卡盖一层，写着叫什么；常用句只在上面留一条把手，下面的句子照样能排 */
+.tool{display:none}
+[data-jigging=home] .tool{flex:none;display:flex;align-items:center;height:1.4rem;padding:.3rem .3rem 0 .5rem}
+.tool .btn{height:1.1rem;padding:0 .5rem;margin-left:.2rem}
+.grab,.spot[hidden]{display:none}
+[data-jigging=home] .grab{position:absolute;z-index:3;left:0;top:0;right:0;bottom:0;display:flex;align-items:center;justify-content:center;border-radius:.2rem;color:var(--t1);box-shadow:inset 0 0 0 .03rem var(--s3)}
+.dark .grab{background:#1A1D21}
+.light .grab{background:#FFF}
+.grab svg{flex:none;width:.5rem;height:.5rem;margin-right:.2rem;color:var(--t2)}
+.grab .b{font-size:.4rem}
+.dark [data-card=stage] .grab{border-radius:.28rem;background:rgba(26,29,33,.9)}
+.light [data-card=stage] .grab{border-radius:.28rem;background:rgba(255,255,255,.9)}
+[data-card=stage] .grab svg{width:.8rem;height:.8rem;margin-right:.3rem}
+[data-card=stage] .grab .b{font-size:.7rem}
+[data-jigging=home] [data-card=quick] .grab{bottom:auto;height:.9rem}
+[data-jigging=home] .face .quick{top:1.1rem}
+[data-jigging=home] .card,[data-jigging=home] .face{transition:left .18s,top .18s,width .18s,height .18s,transform .18s}
+[data-jigging=home] .sizing .card,[data-jigging=home] .card.lift{transition:none}
+.card.lift{z-index:9}
+[data-jigging=home] .lift .grab{box-shadow:0 .1rem .5rem rgba(0,0,0,.45),inset 0 0 0 .05rem var(--on)}
+.dark .lift .grab{background:#2B3037}
+.light .lift .grab{background:#FFF}
+/* 松手会放到哪 */
+.spot{position:absolute;z-index:1;border-radius:.24rem;border:.05rem dashed var(--on);opacity:.55}
+/* 边上的竖条，左右拖。能按的地方比看得见的宽 */
+.knob{position:absolute;z-index:4;touch-action:none}
+.knob:after{content:"";position:absolute;left:50%;top:50%;width:.16rem;height:1rem;max-height:80%;transform:translate(-50%,-50%);border-radius:.08rem;background:var(--on);box-shadow:0 0 0 .05rem var(--bg)}
+.knob.flat:after{width:1rem;height:.16rem}
+.knob.held:after{background:var(--air)}
 
 /* 一句话的方块 */
 .say{position:relative;min-width:0;background:var(--s1);border-radius:.2rem;padding:.3rem .32rem;text-align:left;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start}
@@ -150,8 +213,12 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .say.play,.tile.play{background:var(--air);color:var(--airT)}
 .say.play .d{color:var(--airT)}
 .say:active{opacity:.6}
-.quick .say .b{font-size:.56rem}
-.quick .say .d{font-size:.3rem}
+/* 字多大（--f）、名字最多几行（--m）、小字几行（--n），home.js 照每一块的宽高算 */
+.quick .say .b,.quick .say .d{flex:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:var(--m);overflow:hidden}
+.quick .say .b{font-size:var(--f)}
+.quick .say .d{font-size:.3rem;-webkit-line-clamp:var(--n)}
+.quick .sm .say{padding:.16rem .2rem;justify-content:center}
+.quick .sm .say .d{display:none}
 .quick .add{align-items:center;justify-content:center;text-align:center;background:none;box-shadow:inset 0 0 0 .03rem var(--line);color:var(--t2);font-size:.34rem}
 .says{display:grid;grid-template-columns:repeat(5,1fr);grid-auto-rows:1.9rem;grid-gap:.16rem;margin:.12rem 0 .34rem}
 /* 挑到首页：选中的反白，右上角是排第几 */
@@ -236,7 +303,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .list{flex:none;width:7.4rem;height:100%;overflow-y:auto;border-right:1px solid var(--line)}
 .list::-webkit-scrollbar{width:0}
 .list .item{height:1.4rem;padding:0 .4rem}
-/* 九页，矮一点的屏幕也要一眼看全 */
+/* 十页，矮一点的屏幕也要一眼看全 */
 .list.tight{display:flex;flex-direction:column}
 .list.tight .item{flex:1;height:auto;max-height:1.22rem}
 .list .ic{flex:none;width:.72rem;height:.72rem;margin-right:.34rem;display:flex;align-items:center;justify-content:center;font:600 .8rem/1 N;color:var(--t2)}
@@ -262,6 +329,9 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .pick button{height:1rem;padding:0 .24rem;background:var(--s2);border-radius:.16rem;font-size:.32rem}
 .pick button.cur{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
 .sub{font-size:.3rem;color:var(--t2)}
+.tell{display:flex;align-items:center;margin:.12rem 0 .3rem;padding:.26rem .36rem;border-radius:.18rem;background:var(--s2)}
+.tell svg{flex:none;width:.7rem;height:.7rem;margin-right:.36rem}
+.tell p{font-size:.33rem;line-height:1.55}
 
 /* ---------------------------------------------------------------- 长按排一排（jig.js） */
 [data-jig]{position:relative}
@@ -411,11 +481,48 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .ask p{font-size:.4rem;line-height:1.5}
 .ask .sub{font-size:.32rem}
 
+/* ---------------------------------------------------------------- 第一次打开的引导（guide.js） */
+#guide{display:none;position:fixed;z-index:4;left:0;top:0;right:0;bottom:0;flex-direction:column;padding:.7rem .9rem .6rem}
+#guide.show{display:flex}
+.dark #guide{background:#101214}
+.light #guide{background:#E9EBEE}
+.gd{flex:1;min-height:0;display:flex;align-items:center}
+.gt{flex:none;width:10.4rem;padding-right:.9rem;align-self:flex-start}
+.gt .n{font-size:.6rem;color:var(--t2)}
+.gt h1{margin:.1rem 0 .3rem;font-size:1.02rem;line-height:1.25}
+.gt p{margin-top:.2rem;font-size:.4rem;line-height:1.6;color:var(--t2)}
+.gb{flex:1;min-width:0}
+.gf{flex:none;display:flex;margin-top:.4rem}
+.gf i{flex:1}
+.gf .btn{height:1.4rem;min-width:3.4rem;font-size:.42rem}
+.gf .btn+.btn{margin-left:.24rem}
+.gb p{font-size:.33rem;line-height:1.5;color:var(--t2)}
+.gb .b{font-size:.48rem;line-height:1.35}
+.apps,.codes{display:flex}
+.apps>div{flex:1;min-width:0;padding:.7rem .3rem .6rem;border-radius:.28rem;background:var(--s2);text-align:center}
+.apps>div+div,.codes>div+div{margin-left:.3rem}
+.apps svg{width:2rem;height:2rem;margin:0 auto .3rem}
+.apps .cur{background:var(--on);color:var(--onT)}
+.apps .cur p{color:var(--onT)}
+.apps .cur .b:last-child{margin-top:.3rem;font-size:.38rem}
+.gb .acts{display:flex;margin-top:.3rem}
+.gb .acts .btn{flex:1;height:1.4rem}
+.cars{max-height:6.4rem;overflow-y:auto}
+.cars button{display:block;width:100%;padding:.4rem .5rem;border-radius:.24rem;background:var(--s2);text-align:left}
+.cars button+button{margin-top:.24rem}
+.cars .cur{background:var(--on);color:var(--onT)}
+.cars .cur p{color:var(--onT)}
+.gi{display:flex;align-items:center;min-height:1.5rem;padding:.16rem .5rem;border-radius:.24rem;background:var(--s2)}
+.gi+.gi{margin-top:.2rem}
+.gi svg{flex:none;width:.8rem;height:.8rem;margin-right:.5rem}
+.codes>div{flex:1;padding:.4rem;border-radius:.28rem;background:var(--s2);text-align:center}
+.codes img,.codes .hole{display:block;width:4.6rem;height:4.6rem;margin:0 auto .2rem;border-radius:.18rem;background:#FFF;image-rendering:pixelated}
+.codes .hole{background:var(--s3)}
+
 /* ---------------------------------------------------------------- 弹层 */
 #mask{position:fixed;z-index:5;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.62);display:none;align-items:center;justify-content:center}
 #mask.show{display:flex}
-/* 打开软件时弹的「有新版」：左边喊话那一块让出来，照样能按 */
-#mask.half{left:12.8rem}
+/* 打开软件时弹的「有新版」：喊话键那一边让出来，照样能按。让多少由 home.js 算 */
 #mask.half #sheet{width:13.4rem}
 #mask.wide #sheet{width:24rem}
 #mask.big #sheet{width:20rem}
@@ -467,6 +574,6 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 
 #toast{position:fixed;z-index:6;left:50%;bottom:.5rem;transform:translateX(-50%);max-width:16rem;padding:.3rem .56rem;border-radius:.18rem;background:var(--on);color:var(--onT);font-size:.38rem;display:none;pointer-events:none;box-shadow:0 .06rem .4rem rgba(0,0,0,.4)}
 #toast.show{display:block}
-/* 靠右放，不盖住左边的喊话键 */
+/* 默认靠右；喊话键搬到右边了，就靠左（ui.js 的 toast） */
 #toast.warn{display:flex;align-items:center;left:auto;right:.4rem;bottom:.4rem;transform:none;max-width:13.7rem;background:#FFC53D;color:#14100C;font-size:.42rem}
 #toast.warn svg{flex:none;width:.76rem;height:.76rem;margin-right:.3rem}

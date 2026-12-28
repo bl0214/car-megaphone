@@ -39,18 +39,18 @@ final class Tune {
 
     static synchronized String start(final Context app, final SharedPreferences sp) {
         if (step.length() > 0) return "";
-        if (TalkHost.isSandbox()) return "现在是演练，声音只在车里放。先切回车外";
-        if (BallTalk.isLive() || ExtPlayer.get().busy()) return "正在放别的声音，等它放完";
+        if (TalkHost.isSandbox()) return "正在演练，请先关闭演练模式";
+        if (BallTalk.isLive() || ExtPlayer.get().busy()) return "正在播放其他声音，请稍候";
         stop = false;
         said = "";
-        step = "先安静几秒…";
+        step = "请保持安静…";
         new Thread(new Runnable() {
             @Override public void run() {
                 String r;
                 try { r = measure(sp); }
                 catch (Exception e) {
                     Log.w(TAG, "没量成: " + e);
-                    r = stop ? "" : TalkHost.plain(e, "没量成，再试一次");
+                    r = stop ? "" : TalkHost.plain(e, "测量失败，请重试");
                 }
                 said = r;
                 if (r.length() > 0) Log.w(TAG, r);
@@ -67,32 +67,32 @@ final class Tune {
         final Ear ear = new Ear();
         try {
             quiet(4500);
-            step = "放第一声，听它从哪里开始响…";
+            step = "播放第一次…";
             double[] how = new double[2];
             int cut = listen(ear, hiss, 0, how);
             String loud = String.format(Locale.US, "传回来 %.0f dB，对得上 %.0f%%", how[1], how[0] * 100);
             Log.w(TAG, "第一声：开头缺 " + cut + "ms，" + loud);
-            if (cut < 0) return "麦克风没听清车外的声音。找个安静的地方，车窗开一条缝再量";
+            if (cut < 0) return "麦克风听不清车外的声音。请在安静的地方，车窗开一条缝再测";
             if (cut < 80) {
                 keep(sp, 0, false);
-                return "车外喇叭一放就响，开头没有缺，不用提前叫醒，已经关掉了。要是说话开头还是会少，请把日志发给我们";
+                return "开头没有缺失，不需要预热，已关闭";
             }
             int want = Math.min(Outside.WAKE_MAX, (cut + 199) / 50 * 50);
             double[] brief = Arrays.copyOf(hiss, SHORT);
             String sec = String.format(Locale.US, "%.1f", cut / 1000.0);
             for (int way = 0; way < 2; way++) {
                 quiet(5000);
-                step = way == 0 ? "垫上听不见的低音，再放一声…" : "低音叫不醒，换成很轻的沙沙声再试…";
+                step = way == 0 ? "用低音预热后再播放…" : "低音无效，改用轻微的沙沙声…";
                 keep(sp, want, way == 1);
                 int left = listen(ear, brief, want, how);
                 Log.w(TAG, (way == 0 ? "垫低音" : "垫轻轻的沙沙声") + " " + want + "ms：开头缺 " + left + "ms");
                 if (left >= 0 && left < 80) {
-                    return "喇叭要 " + sec + " 秒才醒，这就是开头听不见的原因。已经设成提前 " + String.format(Locale.US, "%.2f", want / 1000.0) + " 秒叫醒，量过了，开头不再缺"
-                            + (way == 1 ? "（这台车要用很轻的沙沙声才叫得醒，车外会听到一点）" : "");
+                    return "喇叭启动要 " + sec + " 秒，已设为提前 " + String.format(Locale.US, "%.2f", want / 1000.0) + " 秒预热，复测正常"
+                            + (way == 1 ? "（预热时车外有轻微沙沙声）" : "");
                 }
             }
             keep(sp, want, false);
-            return "喇叭要 " + sec + " 秒才醒，可是提前垫声音还是会缺开头。请把日志发给我们";
+            return "喇叭启动要 " + sec + " 秒，预热后开头仍有缺失，请上报问题";
         } finally {
             ear.close();
         }
@@ -110,13 +110,13 @@ final class Tune {
     }
 
     private static void alive() throws Exception {
-        if (stop || BallTalk.isLive()) { stop = true; throw new Exception("停了"); }
+        if (stop || BallTalk.isLive()) { stop = true; throw new Exception("已停止"); }
     }
 
     /** 放一声，返回开头缺了多少毫秒；没听清返回 -1 */
     private static int listen(Ear ear, final double[] y, int lead, double[] how) throws Exception {
         final byte[] pcm = Rates.bytes(y);
-        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "tune", "量一量");
+        ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.CLIP, "tune", "喇叭预热测量");
         j.force = lead;
         j.busyWaitMs = 2500;
         ExtPlayer.get().play(j, new ExtPlayer.Pcm() {
@@ -124,7 +124,7 @@ final class Tune {
             @Override public byte[] get(int rate) { return Rates.convert(pcm, R, rate); }
         });
         alive();
-        if (j.stop) { stop = true; throw new Exception("停了"); }
+        if (j.stop) { stop = true; throw new Exception("已停止"); }
         Thread.sleep(500);
         ear.check();
         return TuneCalc.missing(ear.heard(), y, (int) ((j.startAt - ear.startMs()) * R / 1000), how);

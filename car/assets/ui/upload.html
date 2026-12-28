@@ -30,24 +30,24 @@ li a,li button{flex:none;font:inherit;font-size:15px;color:var(--t2);background:
 <body>
 <section id="app" hidden>
   <h1>手机当话筒</h1>
-  <p>装上手机端，坐在车里拿着手机就能对外喊话，也能放音效、传文件、改车机上的设置。</p>
+  <p>用手机对车外喊话，也能放音效、传文件、改车机设置。</p>
   <a class="pick" id="appgo" href="/app.apk" download>安装手机端</a>
   <p id="appnote"></p>
 </section>
 <section id="iphone" hidden>
   <h1>手机当话筒</h1>
-  <p>手机端只有安卓版，苹果手机装不了。下面这些用网页就能传。</p>
+  <p>手机端只支持安卓。苹果手机可以用下面的网页传文件。</p>
 </section>
 <section>
   <h1>音效</h1>
-  <p>几秒的短音频，最好别超过 10 秒，车外喇叭连着响太久可能会坏。传完就出现在车机的「音效」里，点一下播到车外，也能设成锁车、倒车的提示音。</p>
-  <label class="pick">选音频文件<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up"></label>
+  <p>建议不超过 10 秒，播放太久可能损伤车外喇叭。传完在车机的「音效」里，也能用作锁车、倒车的提示音。</p>
+  <label class="pick">选择音频<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up"></label>
   <ul id="q_up"></ul><ul id="sounds"></ul>
 </section>
 <section id="song" hidden>
   <h1>歌曲</h1>
-  <p>整首歌，按原音质保存，出现在车机的「唱歌」里。音乐软件里下载的加密格式（ncm、mflac 等）放不了。</p>
-  <label class="pick">选歌曲文件<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up_song"></label>
+  <p>按原音质保存，传完在车机的「唱歌」里。不支持加密格式（ncm、mflac 等）。</p>
+  <label class="pick">选择歌曲<input type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" data-to="up_song"></label>
   <ul id="q_up_song"></ul><ul id="songs"></ul>
 </section>
 <script>
@@ -65,7 +65,7 @@ function ask(method, url, body, done, moving) {
     try { d = JSON.parse(x.responseText); } catch (e) { d = {ok: false, error: x.responseText || '车机没有回应'}; }
     done(d);
   };
-  x.onerror = function () { done({ok: false, error: '连不上车机。看看手机还连着车机热点没有，车机上「手机传音频」那一页是不是还开着'}); };
+  x.onerror = function () { done({ok: false, error: '连不上车机。请检查手机是否还连着车机热点，车机上的二维码页面是否还打开'}); };
   x.send(body || null);
 }
 
@@ -75,13 +75,13 @@ function list() {
     /* 苹果手机装不了；微信里点下载没有反应 */
     $('app').hidden = !d.app || /iPhone|iPad/.test(navigator.userAgent);
     var chat = /MicroMessenger/.test(navigator.userAgent), phone = /Android/.test(navigator.userAgent);
-    $('appnote').textContent = (chat ? '微信里下载不了：点右上角的 ··· ，选「在浏览器打开」。' : '安卓 8 以上能装，') + (d.app / 1048576).toFixed(1) + ' MB，从车机上下载，不用流量。';
+    $('appnote').textContent = (chat ? '微信里不能下载，请点右上角 ··· 选「在浏览器打开」。' : '支持安卓 8 以上，') + (d.app / 1048576).toFixed(1) + ' MB，从车机下载，不用流量。';
     $('appgo').textContent = '安装手机端 ' + (d.ver || '');
     $('iphone').hidden = !d.app || !/iPhone|iPad/.test(navigator.userAgent);
     /* 扫的是装手机端的码：不用再点一次，直接开始下载 */
-    if (location.pathname === '/get' && d.app && phone && !chat && !got) { got = true; $('appnote').textContent = '已经开始下载，下完点开安装。没反应的话，再点一下上面的按钮。'; location.href = '/app.apk'; }
+    if (location.pathname === '/get' && d.app && phone && !chat && !got) { got = true; $('appnote').textContent = '正在下载，完成后点开安装。没反应时点上面的按钮。'; location.href = '/app.apk'; }
     $('sounds').innerHTML = d.sounds.map(function (s) {
-      return '<li><div><b>' + esc(s.name) + '</b><small>' + s.sec + ' 秒</small></div><a href="/dl?id=' + encodeURIComponent(s.id) + '" download>存回手机</a><button data-del="/del?id=' + encodeURIComponent(s.id) + '" data-name="' + esc(s.name) + '">删除</button></li>';
+      return '<li><div><b>' + esc(s.name) + '</b><small>' + s.sec + ' 秒</small></div><a href="/dl?id=' + encodeURIComponent(s.id) + '" download>存到手机</a><button data-del="/del?id=' + encodeURIComponent(s.id) + '" data-name="' + esc(s.name) + '">删除</button></li>';
     }).join('');
     $('song').hidden = !d.music;
     $('songs').innerHTML = d.songs.map(function (s) {
@@ -96,15 +96,15 @@ function next() {
   var li = busy.li, note = li.querySelector('small'), bar = li.querySelector('i');
   function finish(d) {
     bar.style.width = 0;
-    if (d.ok) li.remove(); else { li.className = 'bad'; note.textContent = d.error || '没传成功'; }
+    if (d.ok) li.remove(); else { li.className = 'bad'; note.textContent = d.error || '传输失败'; }
     busy = null;
     list();
     next();
   }
-  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB 了' + ($('song').hidden ? '' : '，长的请当歌曲传') : '超过 400 MB 了'}); return; }
+  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB' + ($('song').hidden ? '' : '，请作为歌曲传') : '超过 400 MB'}); return; }
   ask('POST', '/' + busy.to + '?name=' + encodeURIComponent(busy.file.name), busy.file, finish, function (v) {
     bar.style.width = v * 100 + '%';
-    note.textContent = v < 1 ? '正在传 ' + Math.floor(v * 100) + '%，先别锁屏' : '车机正在处理';
+    note.textContent = v < 1 ? '正在传 ' + Math.floor(v * 100) + '%，请不要锁屏' : '车机正在处理';
   });
 }
 
@@ -121,7 +121,7 @@ document.addEventListener('change', function (e) {
 });
 document.addEventListener('click', function (e) {
   var url = e.target.dataset && e.target.dataset.del;
-  if (url && confirm('从车机里删掉「' + e.target.dataset.name + '」？')) ask('POST', url, null, function (d) { if (!d.ok) alert(d.error); list(); });
+  if (url && confirm('从车机删除「' + e.target.dataset.name + '」？')) ask('POST', url, null, function (d) { if (!d.ok) alert(d.error); list(); });
 });
 window.onbeforeunload = function () { return busy ? '还没传完' : undefined; };
 list();

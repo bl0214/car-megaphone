@@ -469,7 +469,7 @@ public class LiveTalk {
     private void wake() throws IOException {
         if (humAt > 0 || Outside.awake()) return;
         if ((plTurn & 1) != 0) plTurn++;             // 下一片也从这条连接发，才等得到低音那个进程退出
-        String args = ChannelConfig.isDefaultAudio() ? QnxClient.WAVE_ARGS : ChannelConfig.waveArgs();
+        String args = ChannelConfig.waveArgs();
         pl.resetInput();
         pl.sendLine(buildHum(args, hum));
         humAt = System.currentTimeMillis();
@@ -507,10 +507,10 @@ public class LiveTalk {
     /** 数据流结束标记：awk 见到这一行就退出，不需要精确字节数 */
     public static final String HEXEND = QnxClient.HEX_END;
 
-    /** 播放命令：播完即删该分片，再输出完成标记。默认带 QnxClient.WAVE_ARGS 的 -f 768，支持车型自定义 */
+    /** 播放命令：播完即删该分片，再输出完成标记。参数见 ChannelConfig.waveArgs */
     public static String buildPlayCommand(int n) {
         String f = ChannelConfig.shareDir() + "live_" + n + ".wav";
-        String args = ChannelConfig.isDefaultAudio() ? QnxClient.WAVE_ARGS : ChannelConfig.waveArgs();
+        String args = ChannelConfig.waveArgs();
         return "/bin/wave " + args + " " + f + "; rm -f " + f
                 + "; echo CT\"\"PLAY_\"\"" + n;
     }
@@ -523,7 +523,7 @@ public class LiveTalk {
      */
     public static String buildPlayCommandBg(int n) {
         String f = ChannelConfig.shareDir() + "live_" + n + ".wav";
-        String args = ChannelConfig.isDefaultAudio() ? QnxClient.WAVE_ARGS : ChannelConfig.waveArgs();
+        String args = ChannelConfig.waveArgs();
         return "/bin/wave " + args + " " + f
                 + " > /dev/null 2>&1 & echo CT\"\"PLAY_\"\"" + n;
     }

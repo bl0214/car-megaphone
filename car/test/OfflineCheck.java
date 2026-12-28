@@ -482,8 +482,8 @@ public class OfflineCheck {
             check(Math.abs(WavUtil.outputGain() - 4.0) < 1e-9,
                     "音量 5 档线性增益 4.0（+12dB）");
             WavUtil.volumeLevel = WavUtil.VOLUME_DEFAULT;
-            check(WavUtil.VOLUME_DEFAULT == 7 && Math.abs(WavUtil.outputGain() - 5.6) < 1e-9,
-                    "默认 7 档线性增益 5.6（+15dB）",
+            check(WavUtil.VOLUME_DEFAULT == 6 && Math.abs(WavUtil.outputGain() - 4.8) < 1e-9,
+                    "默认 6 档线性增益 4.8（+13.6dB）",
                     "默认档=" + WavUtil.VOLUME_DEFAULT);
             WavUtil.volumeLevel = 10;
             check(Math.abs(WavUtil.outputGain() - 8.0) < 1e-9,
@@ -1304,10 +1304,10 @@ public class OfflineCheck {
         // ChannelConfig：默认与实车一致，异常参数防注入
         check(ChannelConfig.waveArgs().equals("-a0:4 -p100 -f 768"),
                 "ChannelConfig 默认 waveArgs 与坦克400实车验证值逐字符一致", ChannelConfig.waveArgs());
-        ChannelConfig.setHwVol(60);
+        ChannelConfig.setAudio("", 60, 768, "");
         check(ChannelConfig.waveArgs().equals("-a0:4 -p60 -f 768"),
                 "功放硬件音量 -p 动态生效", ChannelConfig.waveArgs());
-        ChannelConfig.setHwVol(100);
+        ChannelConfig.reset();
     }
 
     private static void qrCode() {

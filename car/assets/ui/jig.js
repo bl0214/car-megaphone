@@ -7,8 +7,9 @@
  * 记号和样式，不重画：手指正按着的那一块要是被换成新的，后面的拖动就收不到了。从按下去到放下手，put() 都不动这一组。
  *
  * 页面要给的：JIG.api（交给车机）、JIG.load（把行车语、提示音的单子读来）、JIG.now（正看着哪个场景）、JIG.buzz（震一下）。
+ * JIG.lay 只有车机给：首页的句子宽窄不一，换了次序要重新算位置（home.js）。
  */
-var JIG = {on: '', cell: null, drag: null, wait: 0, id: 0, x: 0, y: 0, px: 0, py: 0, sent: {}, take: null, api: null, load: null, now: null, buzz: function () { }};
+var JIG = {on: '', cell: null, drag: null, wait: 0, id: 0, x: 0, y: 0, px: 0, py: 0, sent: {}, take: null, api: null, load: null, now: null, lay: null, buzz: function () { }};
 /** 首页最多放几句 */
 var JIG_MOST = 8;
 
@@ -68,7 +69,7 @@ function jigPick(title, skip, done) {
     return jigAll().map(function (g) {
       var a = g[1].filter(function (x) { return skip.indexOf(x[0]) < 0; });
       return a.length ? '<div class="sub"><span>' + g[0] + '</span></div><div class="pick">' + a.map(function (x) { return '<button class="cut" data-do="jigTake:' + esc(x[0]) + '">' + esc(x[1]) + '</button>'; }).join('') + '</div>' : '';
-    }).join('') || '<p class="para">正在读</p>';
+    }).join('') || '<p class="para">正在读取</p>';
   }, 0, 'wide');
   JIG.take = done;
   if (!SAY.list.length || !chimes.length) JIG.load().then(function () { if (JIG.take === done && sheetPaint) sheetPaint(); });
@@ -77,7 +78,7 @@ function jigTake(ref) { var f = JIG.take; JIG.take = null; closeSheet(); if (f) 
 
 function jigSwap(ref) {
   var box = jigFind(ref).parentNode, group = box.dataset.jig, set = box.dataset.set, refs = jigRefs(box);
-  jigPick('把「' + jigName(ref) + '」换成', refs, function (to) {
+  jigPick('替换「' + jigName(ref) + '」', refs, function (to) {
     refs[refs.indexOf(ref)] = to;
     jigSave(group, set, refs, ref);
     if (group === 'scene' && JIG.now().sound === ref) Do.sceneSound(to);
@@ -88,14 +89,14 @@ function jigDrop(ref) {
   jigSave(group, box.dataset.set, refs, ref);
   if (group === 'home' && !refs.length) jigEnd();
   if (group !== 'scene' || JIG.now().sound !== ref) return;
-  toast(JIG.now().name + '正用着它，换回默认提示音了');
+  toast('「' + JIG.now().name + '」已换回默认提示音');
   Do.sceneSound('default');
 }
 /** 首页再加一句 */
 function jigAdd() {
   var refs = S.quick.map(function (x) { return x.ref; });
-  if (refs.length >= JIG_MOST) return toast('首页最多放 ' + JIG_MOST + ' 个，先拿掉一个');
-  jigPick('加到首页', refs, function (ref) { jigSave('home', '', refs.concat(ref)); });
+  if (refs.length >= JIG_MOST) return toast('最多放 ' + JIG_MOST + ' 个，请先删除一个');
+  jigPick('添加到首页', refs, function (ref) { jigSave('home', '', refs.concat(ref)); });
 }
 
 /** 先按新的画出来，再告诉车机。out = 换下来、拿掉的那个 */
@@ -126,7 +127,7 @@ function jigSend(key, v, path, body) {
   JIG.api(path, body).then(function () { if (JIG.sent[key] === v) delete JIG.sent[key]; });
 }
 /** 刚改的还在路上时，读回来的是旧的：先按改了的来，不然会跳回去一下 */
-function jigFresh(o, key) { if (JIG.sent[key]) o[key] = JIG.sent[key]; return o; }
+function jigFresh(o, key) { if (key in JIG.sent) o[key] = JIG.sent[key]; return o; }
 
 /*
  * 场景里能挑的声音分三组：提示音、行车语、自己的。车机记着用户改过的样子（C.deck）：每一组排成什么样，拿掉了哪些。
@@ -210,6 +211,8 @@ function jigStep() {
   }
   var c = d.el, list = jigCells(d.box), me = list.indexOf(c), s = jigSpot(c), X = JIG.x - d.dx, Y = JIG.y - d.dy, x = X + s[2] / 2, y = Y + s[3] / 2, to = me, a = jigSpot(list[0]), z = jigSpot(list[list.length - 1]);
   list.forEach(function (o, i) { var q = o === c ? s : jigSpot(o); if (x >= q[0] && x <= q[0] + q[2] && y >= q[1] && y <= q[1] + q[3]) to = i; });
+  /* 同一行里宽窄不一样的，换过去以后手指还在自己身上才换，不然两块会来回跳 */
+  if (to !== me) { var q = jigSpot(list[to]); if (Math.abs(q[1] - s[1]) < 2 && (to > me ? x < q[0] + q[2] - s[2] : x > q[0] + s[2])) to = me; }
   if (y < a[1] || y <= a[1] + a[3] && x < a[0]) to = 0;
   if (y > z[1] + z[3] || y >= z[1] && x > z[0] + z[2]) to = list.length - 1;
   if (d.go && to !== me) { jigShift(d.box, list, me, to); s = jigSpot(c); }
@@ -218,16 +221,17 @@ function jigStep() {
 }
 /** 第 me 个挪到第 to 个。拖着的那个留在原处不动，挪的是别人：把它从页面上拿下来过，手指的动静就断了 */
 function jigShift(box, list, me, to) {
-  var c = list[me], move = to > me ? list.slice(me + 1, to + 1) : list.slice(to, me).reverse(), old = move.map(function (o) { return o.getBoundingClientRect(); });
+  var c = list[me], move = to > me ? list.slice(me + 1, to + 1) : list.slice(to, me).reverse(), all = JIG.lay ? list.filter(function (o) { return o !== c; }) : move, old = all.map(function (o) { return o.getBoundingClientRect(); });
   move.forEach(function (o) { box.insertBefore(o, to > me ? c : c.nextSibling); });
-  move.forEach(function (o, i) {
+  if (JIG.lay) JIG.lay(box);
+  all.forEach(function (o, i) {
     o.style.transition = 'none';
     o.style.transform = '';
     var r = o.getBoundingClientRect();
     o.style.transform = 'translate(' + (old[i].left - r.left) + 'px,' + (old[i].top - r.top) + 'px)';
   });
   box.offsetWidth;                                     // 让它先认下从哪里开始挪
-  move.forEach(function (o) { o.style.transition = o.style.transform = ''; });
+  all.forEach(function (o) { o.style.transition = o.style.transform = ''; });
 }
 function jigLand(e) {
   if (e.pointerId !== JIG.id) return;

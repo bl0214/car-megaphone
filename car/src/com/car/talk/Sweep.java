@@ -36,10 +36,10 @@ final class Sweep {
         return n;
     }
 
-    /** 车外只留下原来就有的东西 */
-    static void all(QnxClient q) throws IOException {
+    /** 车外只留下原来就有的东西。@param from 我们听日志时先写的那几个程序，见 {@link CarState#hears} */
+    static void all(QnxClient q, String from) throws IOException {
         int n = quiet(q);
-        List<Integer> l = readers(q.run("pidin -p slog2info arg 2>/dev/null | grep ' -W'", 3000));
+        List<Integer> l = readers(from.length() == 0 ? "" : q.run("pidin -p slog2info arg 2>/dev/null | grep ' -W'", 3000), from);
         for (int p : l) q.run(QnxClient.buildKill(p), 2000);
         q.run("cd " + ChannelConfig.shareDir() + " && rm -f " + FILES + "; cd /", 6000);
         Log.i(TAG, "车外收拾好了" + (n > 0 ? "，停掉了 " + n + " 个正在放的" : "") + (l.isEmpty() ? "" : "，停掉了 " + l.size() + " 个听日志的"));
@@ -51,8 +51,8 @@ final class Sweep {
     }
 
     /** 没来得及好好断开，留在车外听日志的 */
-    static List<Integer> readers(String out) {
-        return pids("(?m)^\\s*(\\d+)\\s+\\S*slog2info\\s+-b\\s+" + Pattern.quote(CarLog.SOURCES) + "\\S*\\s+-W", out);
+    static List<Integer> readers(String out, String from) {
+        return pids("(?m)^\\s*(\\d+)\\s+\\S*slog2info\\s+-b\\s+" + Pattern.quote(from) + "\\S*\\s+-W", out);
     }
 
     private static List<Integer> pids(String re, String out) {

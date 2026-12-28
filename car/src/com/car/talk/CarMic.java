@@ -18,14 +18,14 @@ final class CarMic implements Mic {
                 AudioFormat.ENCODING_PCM_16BIT, Math.max(1280, min) * 4);
         if (rec.getState() != AudioRecord.STATE_INITIALIZED) {
             rec.release();
-            throw new IOException("麦克风正被别的软件占用");
+            throw new IOException("麦克风被其他软件占用");
         }
         rec.startRecording();
     }
 
     @Override public int read(byte[] buf) throws IOException {
         int n = rec.read(buf, 0, buf.length);
-        if (n < 0) throw new IOException("麦克风中断了");
+        if (n < 0) throw new IOException("麦克风中断");
         return n;
     }
 

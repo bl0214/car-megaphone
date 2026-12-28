@@ -109,16 +109,16 @@ final class Twin {
      * @return 没成的原因，成了是空
      */
     String give() throws JSONException {
-        if (!mind.on()) return "先把手机上的填好";
-        if (!link.on()) return "先连上车机，再点一次";
-        if (!can()) return "车机端太旧，更新到 1.8 以后才能收";
+        if (!mind.on()) return "请先在手机上填写";
+        if (!link.on()) return "请先连接车机";
+        if (!can()) return "车机端需要 1.8 以上版本";
         final CountDownLatch over = new CountDownLatch(1);
         final JSONObject[] got = {new JSONObject()};
         call(new JSONObject().put("op", "take").put("cfg", mind.whole()).put("force", true), new CarLink.Reply() {
             @Override public void on(JSONObject d) { got[0] = d; over.countDown(); }
         });
         try { over.await(8, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        if (!got[0].optBoolean("took")) return got[0].optString("error", "").length() > 0 ? got[0].optString("error") : "车机没有回应，再点一次";
+        if (!got[0].optBoolean("took")) return got[0].optString("error", "").length() > 0 ? got[0].optString("error") : "车机没有响应，请重试";
         agree(true);
         return "";
     }
@@ -129,7 +129,7 @@ final class Twin {
         if (c != null) {
             boolean force = o.optBoolean("force"), took = mind.take(c, force);
             if (took) agree(true);
-            if (took && force) ear.toast("车机上的 AI 设置也给手机用了");
+            if (took && force) ear.toast("已使用车机的 AI 设置");
         } else if (o.has("drop")) mind.drop(o.optString("drop"));
         sync();
     }
@@ -144,8 +144,8 @@ final class Twin {
 
     /** 问车机现在的情况，最多等 4 秒。@return 没问到就写明为什么 */
     String facts() {
-        if (!link.on()) return "手机没连上车机，看不到车机的情况。\n";
-        if (!can()) return "车机端是 " + link.version + "，太旧，取不到它的情况。\n";
+        if (!link.on()) return "手机没连上车机，读不到车机的情况。\n";
+        if (!can()) return "车机端是 " + link.version + "，版本太低，读不到它的情况。\n";
         final CountDownLatch over = new CountDownLatch(1);
         final String[] got = {""};
         try {
@@ -155,6 +155,6 @@ final class Twin {
             over.await(4, TimeUnit.SECONDS);
         } catch (JSONException ignore) { }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        return got[0].length() == 0 ? "车机没有回应，看不到它的情况。\n" : got[0];
+        return got[0].length() == 0 ? "车机没有响应，读不到它的情况。\n" : got[0];
     }
 }

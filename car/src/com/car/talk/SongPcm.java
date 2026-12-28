@@ -26,7 +26,7 @@ final class SongPcm implements MixTrack.Source {
     SongPcm(File cacheDir, String path, int durMs) throws IOException {
         this.path = path;
         File src = new File(path);
-        if (!src.isFile()) throw new IOException("找不到这首歌的文件，可能 U 盘已拔出");
+        if (!src.isFile()) throw new IOException("找不到歌曲文件，U 盘可能已拔出");
         File dir = new File(cacheDir, "song8k");
         dir.mkdirs();
         String key = Integer.toHexString(path.hashCode()) + "_" + src.length() + "_" + src.lastModified() / 1000;
@@ -93,13 +93,13 @@ final class SongPcm implements MixTrack.Source {
                 }
             });
             if (closed) return;
-            if (ready < 1600) throw new IOException("这个文件里没有声音");
+            if (ready < 1600) throw new IOException("文件里没有声音");
             total = ready;
             if (!mark.createNewFile()) mark.setLastModified(System.currentTimeMillis());
             Log.w(TAG, "解码完成 " + ready / 16000 + "s 用时 " + (System.currentTimeMillis() - t0) + "ms");
         } catch (Throwable e) {
             if (closed) return;
-            error = e.getMessage() == null ? "这首歌解不出声音" : e.getMessage();
+            error = e.getMessage() == null ? "歌曲解码失败" : e.getMessage();
             Log.w(TAG, path + " 解码失败: " + e);
             total = Math.max(ready, 2);
         }

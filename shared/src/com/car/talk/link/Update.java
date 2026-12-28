@@ -143,8 +143,8 @@ public final class Update {
             @Override public void run() { runs().steady(AppVersion.CODE); clean(); }
         }, Runs.STEADY);
         int ran = sp.getInt("ran", 0);
-        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.show(fellName()) + " 没起来，已经退回 " + AppVersion.TEXT
-                : ran > 0 && ran < AppVersion.CODE ? "已经更新到 " + AppVersion.TEXT : "";
+        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.show(fellName()) + " 启动失败，已退回 " + AppVersion.TEXT
+                : ran > 0 && ran < AppVersion.CODE ? "已更新到 " + AppVersion.TEXT : "";
         sp.edit().putInt("ran", AppVersion.CODE).putInt("fell", fell).apply();
         return s;
     }
@@ -276,8 +276,8 @@ public final class Update {
 
     private static String say(IOException e) {
         if (e instanceof Bad) return e.getMessage();
-        if (e instanceof SSLException) return "安全连接没建起来，看看日期和时间对不对，再换个网络试试";
-        return "连不上 GitHub，换个网络再试";
+        if (e instanceof SSLException) return "加密连接失败，请检查日期时间或换个网络";
+        return "连不上 GitHub，请换个网络";
     }
 
     private void look() throws IOException {
@@ -289,11 +289,11 @@ public final class Update {
             try { r = fromWeb(new JSONObject(text(WEB + "update.json"))); }
             catch (IOException | JSONException e2) {
                 Log.w(TAG, "网页那条也不行: " + e2);
-                throw e instanceof IOException ? (IOException) e : new Bad("GitHub 的回答看不懂，过一会儿再试");
+                throw e instanceof IOException ? (IOException) e : new Bad("GitHub 返回异常，请稍后再试");
             }
         }
         String v = r.optString("ver");
-        if (v.length() == 0) throw new Bad("GitHub 上还没有发布过版本");
+        if (v.length() == 0) throw new Bad("没有找到已发布的版本");
         Log.i(TAG, "GitHub 上最新是 " + v);
         sp.edit().putString("release", r.toString()).putLong("at", System.currentTimeMillis()).apply();
         asked = opening;
@@ -327,13 +327,13 @@ public final class Update {
 
     private PackageInfo fetch() throws IOException {
         JSONObject r = release(), p = r.optJSONObject(who);
-        if (p == null) throw new Bad("先检查一下有没有新版");
+        if (p == null) throw new Bad("请先检查更新");
         File f = file(p), part = new File(f.getPath() + ".part");
         long size = p.optLong("size");
         if (whole(p)) return verify(f, p);
         if (part.length() > size) part.delete();
         done = part.length();
-        if (f.getParentFile().getUsableSpace() < size * 3 + (50 << 20)) throw new Bad("存储空间不够了，先清出一些");
+        if (f.getParentFile().getUsableSpace() < size * 3 + (50 << 20)) throw new Bad("存储空间不足，请先清理");
         String[] from = {p.optString("api"), "https://github.com/" + REPO + "/releases/download/v" + r.optString("ver") + "/" + p.optString("name")};
         IOException last = null;
         for (int miss = 0, turn = from[0].length() > 0 ? 0 : 1; part.length() < size && miss < 6; ) {
@@ -346,9 +346,9 @@ public final class Update {
             if (from[0].length() > 0) turn = 1 - turn;
             for (int i = 0; i < miss * 10 && !quit; i++) try { Thread.sleep(100); } catch (InterruptedException e) { throw new Bad(""); }
         }
-        if (part.length() != size) throw last == null ? new Bad("没下完，再试一次") : last;
+        if (part.length() != size) throw last == null ? new Bad("下载未完成，请重试") : last;
         f.delete();
-        if (!part.renameTo(f)) throw new Bad("存不下来，看看存储空间");
+        if (!part.renameTo(f)) throw new Bad("保存失败，请检查存储空间");
         Log.i(TAG, "下好了 " + f.getName());
         return verify(f, p);
     }
@@ -364,7 +364,7 @@ public final class Update {
                 byte[] b = new byte[32768];
                 for (int n; (n = in.read(b)) > 0; ) {
                     if (quit) return;
-                    if (done + n > size) { part.delete(); throw new Bad("下载下来的大小不对，再试一次"); }
+                    if (done + n > size) { part.delete(); throw new Bad("下载的文件大小不对，请重试"); }
                     o.write(b, 0, n);
                     done += n;
                 }
@@ -380,12 +380,14 @@ public final class Update {
         return "https".equals(u.getProtocol()) && (h.equals("api.github.com") || h.equals("github.com") || h.endsWith(".githubusercontent.com"));
     }
 
-    private HttpURLConnection open(String url, String accept, long from) throws IOException {
+    private HttpURLConnection open(String url, String accept, long from) throws IOException { return open(this, url, accept, from); }
+    /** @param who 谁要的，它能半路断掉；空 = 没有人会来断 */
+    private static HttpURLConnection open(Update who, String url, String accept, long from) throws IOException {
         URL u = new URL(url);
         for (int hop = 0; hop < 6; hop++) {
-            if (!ours(u)) throw new Bad("下载地址不是 GitHub 的，没有下载");
+            if (!ours(u)) throw new Bad("下载地址异常，已取消");
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
-            conn = c;
+            if (who != null) who.conn = c;
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
             c.setConnectTimeout(15000);
@@ -400,13 +402,13 @@ public final class Update {
             c.disconnect();
             if (code / 100 == 3 && to != null) { u = new URL(u, to); continue; }
             Log.w(TAG, u.getHost() + " 回了 " + code);
-            throw new Bad(code == 404 ? "GitHub 上没有找到，可能还没发布" : code == 403 || code == 429 ? "GitHub 嫌这个网络查得太勤，过一小时再试" : "GitHub 出错了（" + code + "），过一会儿再试");
+            throw new Bad(code == 404 ? "没有找到，可能还没发布" : code == 403 || code == 429 ? "查询太频繁，请一小时后再试" : "GitHub 出错（" + code + "），请稍后再试");
         }
-        throw new Bad("GitHub 把地址转来转去，过一会儿再试");
+        throw new Bad("GitHub 跳转次数过多，请稍后再试");
     }
 
-    private String text(String url) throws IOException {
-        HttpURLConnection c = open(url, "application/vnd.github+json", 0);
+    private String text(String url) throws IOException { return text(open(url, "application/vnd.github+json", 0)); }
+    private static String text(HttpURLConnection c) throws IOException {
         try (InputStream in = c.getInputStream()) {
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             byte[] b = new byte[8192];
@@ -415,22 +417,32 @@ public final class Update {
         } finally { c.disconnect(); }
     }
 
+    /** 仓库里的一个文字文件。车机上多半只有接口那条走得通。出错时的话能直接给人看 */
+    static String repo(String path) throws IOException {
+        try { return text(open(null, "https://api.github.com/repos/" + REPO + "/contents/" + path + "?ref=main", "application/vnd.github.raw", 0)); }
+        catch (IOException e) {
+            Log.w(TAG, path + " 接口那条不行: " + e);
+            try { return text(open(null, "https://raw.githubusercontent.com/" + REPO + "/main/" + path, "text/plain", 0)); }
+            catch (IOException e2) { throw new IOException(say(e)); }
+        }
+    }
+
     // ---------------------------------------------------------------- 核对、换上
 
     @SuppressWarnings("deprecation")
     private PackageInfo verify(File f, JSONObject p) throws IOException {
         try {
             String want = p == null ? "" : p.optString("sha");
-            if (want.length() > 0 && !want.equalsIgnoreCase(sha(f))) throw new Bad("下载下来的文件不对，再下一次");
+            if (want.length() > 0 && !want.equalsIgnoreCase(sha(f))) throw new Bad("文件校验失败，请重新下载");
             PackageManager pm = app.getPackageManager();
             PackageInfo i = pm.getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNATURES);
-            if (i == null) throw new Bad("安装包是坏的，再下一次");
+            if (i == null) throw new Bad("安装包已损坏，请重新下载");
             if (!pkg.equals(i.packageName)) throw new Bad("这不是「车外喊话」的安装包");
             PackageInfo me = pm.getPackageInfo(app.getPackageName(), PackageManager.GET_SIGNATURES);
-            if (i.signatures == null || i.signatures.length == 0 || !Arrays.equals(i.signatures, me.signatures)) throw new Bad("安装包的签名和现在用的不一样，没有安装");
-            if (self && i.versionCode <= AppVersion.CODE) throw new Bad("这个安装包不比现在的新");
+            if (i.signatures == null || i.signatures.length == 0 || !Arrays.equals(i.signatures, me.signatures)) throw new Bad("安装包签名不一致，已取消安装");
+            if (self && i.versionCode <= AppVersion.CODE) throw new Bad("安装包版本不高于当前版本");
             return i;
-        } catch (PackageManager.NameNotFoundException e) { throw new Bad("读不到自己的版本"); }
+        } catch (PackageManager.NameNotFoundException e) { throw new Bad("读不到当前版本"); }
         catch (Bad e) { f.delete(); throw e; }
     }
 
@@ -448,7 +460,7 @@ public final class Update {
         File f = ready();
         if (f == null || sys(f)) return;
         try { runs().put(i.versionCode, f, AppVersion.CODE); }
-        catch (IOException e) { Log.w(TAG, "放不过去: " + e); throw new Bad("存不下来，看看存储空间"); }
+        catch (IOException e) { Log.w(TAG, "放不过去: " + e); throw new Bad("保存失败，请检查存储空间"); }
         fell = 0;
         /* 没起来的那一版再试一次，还是不行的话，要再说一遍。马上就重启，所以当场写完 */
         sp.edit().remove("fell").putString("put", i.versionCode + " " + i.versionName).commit();
@@ -471,13 +483,13 @@ public final class Update {
     public String take(File part) throws IOException {
         PackageInfo i = verify(part, null);
         String name = apk(who, i.versionName);
-        if (!NAME.matcher(name).matches()) { part.delete(); throw new Bad("看不懂这个安装包的版本"); }
+        if (!NAME.matcher(name).matches()) { part.delete(); throw new Bad("无法识别安装包版本"); }
         cancel();
         Thread j = job;
         if (j != null) try { j.join(5000); } catch (InterruptedException ignore) { }
         File f = new File(Give.dir(app), name);
         f.delete();
-        if (!part.renameTo(f)) throw new Bad("存不下来，看看存储空间");
+        if (!part.renameTo(f)) throw new Bad("保存失败，请检查存储空间");
         JSONObject r = release();
         try {
             if (!i.versionName.equals(r.optString("ver"))) r = new JSONObject().put("ver", i.versionName).put("notes", "");
@@ -496,11 +508,11 @@ public final class Update {
      */
     public String install(Activity a, boolean back) {
         File f = ready();
-        if (f == null) return "安装包不在了，重新下载一次";
+        if (f == null) return "安装包不存在，请重新下载";
         try { verify(f, release().optJSONObject(who)); } catch (IOException e) { ear.changed(); return say(e); }
         if (!a.getPackageManager().canRequestPackageInstalls()) {
             Log.w(TAG, back ? "回来了，还是没允许安装" : "先去允许安装未知应用");
-            if (back) return "还没有允许安装";
+            if (back) return "没有安装权限";
             try {
                 a.startActivityForResult(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())), ASK);
                 return null;
@@ -515,7 +527,7 @@ public final class Update {
             return null;
         } catch (Exception e) {
             Log.w(TAG, "安装器打不开: " + e);
-            return "系统的安装器打不开";
+            return "系统安装器打不开";
         }
     }
 

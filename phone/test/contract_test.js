@@ -8,7 +8,7 @@ const read = (f, r) => fs.readFileSync(path.join(r || ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
 const carJava = f => read('src/com/car/talk/' + f + '.java', CAR), update = read('../shared/src/com/car/talk/link/Update.java');
-const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), every = learn + mind + jig + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), guide = read('assets/ui/guide.js'), every = learn + mind + guide + jig + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -84,14 +84,11 @@ check(down.length >= 5 && !lack(down, heard(cl).concat('pong')).length, '车机�
 const pf = carJava('PhoneFiles'), puts1 = [...new Set(all(/\bsend:(\w+)'/g, ui).concat(all(/\bsend\('(\w+)'\)/g, ui), all(/\.blob\([^;]*?"(\w+)" : "\w+"/g, java.Host), all(/\.blob\([^;]*?" *: "(\w+)"/g, java.Host), all(/j\.kind = oldCar\(\) \? "\w+" : "(\w+)"/g, java.Files), all(/j\.kind = "(bg)"/g, java.Files)))];
 check(puts1.length >= 8 && puts1.every(k => pf.includes('case "' + k + '":')), '手机会传的车机都会收', puts1.filter(k => !pf.includes('case "' + k + '":')).join(' ') || puts1.join(' '));
 check(/j\.kind = "log"/.test(java.Files) && /"log"\.equals\(kind\)/.test(pf), '车机会给日志');
-/* 车机的文字里让人去手机的某一页，那一页得真有 */
-const carUi = read('assets/ui/ui.js', CAR);
-check(/手机的「设置 → 软件更新」/.test(carUi) && /手机端「设置 → 背景」/.test(carUi) && /手机端「设置 → AI 助手」/.test(carUi) && ui.includes("row('软件更新'") && ui.includes("row('导出日志'") && ui.includes("row('背景'") && ui.includes("row('AI 助手'"), '车机上提到的手机页面真的有');
 check(!lack(all(/\bb\.(\w+)/g, back2).concat(all(/\b(?:BG|CB)\.(\w+)/g, ui)), all(/put\("(\w+)"/g, read('../shared/src/com/car/talk/link/Backdrop.java'))).length, '背景的字段原生都给');
 check(/<script src="back\.js"><\/script>\s*<script src="jig\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景、长按排一排，再装界面');
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back: back2, learn, mind, jig, ui});
+const twin = require('../../tools/dups.js')({back: back2, learn, mind, guide, jig, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
 const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));

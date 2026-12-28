@@ -51,7 +51,7 @@ final class PhoneMic implements Mic {
             catch (InterruptedException e) { throw new IOException("已取消"); }
             long now = System.currentTimeMillis();
             if (n == null) {
-                if (!paused && now - heard > LOST_MS) throw new IOException("手机的声音断了");
+                if (!paused && now - heard > LOST_MS) throw new IOException("手机声音中断");
                 return 0;
             }
             heard = now;

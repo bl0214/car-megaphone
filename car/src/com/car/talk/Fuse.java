@@ -28,7 +28,7 @@ final class Fuse {
     /** 响一秒，要安静这么多秒才抵得掉 */
     private static final int REST = 2;
 
-    static final String HOT = "车外喇叭连着响太久，先停了，免得烧坏";
+    static final String HOT = "车外喇叭连续响太久，已停止";
 
     private static double heat;
     /** 算到了哪一刻；要响到哪一刻 */
@@ -85,7 +85,7 @@ final class Fuse {
     }
 
     /** 说给人听的：要歇几秒 */
-    static String later(long ms) { return "车外喇叭连着响太久了，歇 " + (ms + 999) / 1000 + " 秒再放"; }
+    static String later(long ms) { return "车外喇叭连续响太久，请 " + (ms + 999) / 1000 + " 秒后再放"; }
 
     /** 测试用：从头记起 */
     static synchronized void reset() { heat = 0; at = until = 0; }

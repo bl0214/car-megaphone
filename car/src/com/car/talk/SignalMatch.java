@@ -597,11 +597,15 @@ final class SignalMatch {
     /** 这个信号直接就是挡位的数字，不是「倒车影像开了」之类 */
     static boolean isGear(String key) { return Topic.of(REVERSE).prop.matcher(key).lookingAt() || Pattern.compile("gear|prnd|shi?ft|lvr|lever").matcher(near(key).toLowerCase()).find(); }
 
-    /** 刷屏的：加速度、总线心跳、连不上的调试服务 */
-    private static final Pattern SPAM = Pattern.compile("VehLgtAccel|onBroadcast msg_code|feedbackSignalStatus|cmd_mutex|QPST|connect(?: ret)? error");
+    /** 刷屏的：连不上的调试服务。每款车自己的写在车型配置里 */
+    private static final Pattern SPAM = Pattern.compile("cmd_mutex|QPST|connect(?: ret)? error");
+    static volatile List<String> spam = Collections.emptyList();
     /** 我们自己放声音、听日志弄出来的动静，和车的状态无关 */
     private static final Pattern OURS = Pattern.compile("-ONLINE-|warnchime|AudioEngine|ExtAudioDriver|slog2info|telnetd|(?<![a-z])wave(?![a-z])|(?<![a-z])ftp");
-    static boolean spam(String line) { return SPAM.matcher(line).find(); }
+    static boolean spam(String line) {
+        for (String s : spam) if (line.contains(s)) return true;
+        return SPAM.matcher(line).find();
+    }
     static boolean noise(String line) { return spam(line) || OURS.matcher(line).find(); }
 
     /** 时间 来源.进程号 缓冲区 内容（QNX slog2info 的格式；星号只表示这条最旧，不能算进内容） */

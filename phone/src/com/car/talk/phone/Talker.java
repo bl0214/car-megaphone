@@ -89,7 +89,7 @@ final class Talker {
         }
         if (!link.on()) return "没连上车机";
         if (!allowed()) return "没有麦克风权限";
-        if (link.own) return "车里的人正在说话";
+        if (link.own) return "车里有人在说话";
         phrase = null;
         dropped = false;
         hold = true;
@@ -138,7 +138,7 @@ final class Talker {
 
     synchronized String phraseStart() {
         if (!allowed()) return "没有麦克风权限";
-        if (on()) return "先把喊话停下来";
+        if (on()) return "请先停止喊话";
         phrase = new ByteArrayOutputStream(RATE * 2 * 8);
         since = System.currentTimeMillis();
         go();
@@ -213,7 +213,7 @@ final class Talker {
                 }
                 for (int n = 0; n < b.length; ) {
                     int k = r.read(b, n, b.length - n);
-                    if (k <= 0) throw new IOException("麦克风被别的软件拿走了");
+                    if (k <= 0) throw new IOException("麦克风被其他软件占用");
                     n += k;
                 }
                 Meter.push(b, b.length);
@@ -221,7 +221,7 @@ final class Talker {
                 boolean dead = true;
                 for (int i = 0; dead && i < b.length; i += 16) dead = b[i] == 0;
                 zeros = dead ? zeros + 1 : 0;
-                if (zeros == 150 && !told) { told = true; ear.toast("麦克风没有声音，可能正被电话或别的软件占着"); }
+                if (zeros == 150 && !told) { told = true; ear.toast("麦克风没有声音，可能被电话或其他软件占用"); }
 
                 if ("phrase".equals(kind)) {
                     ByteArrayOutputStream p = phrase;
@@ -271,13 +271,13 @@ final class Talker {
         if ("open".equals(kind)) {
             boolean out = s == Gate.BEGIN || s == Gate.TALK;
             if (round.step(b, g.level, g.noise(), out)) { around(); return; }
-            if (round.busy(out && session)) { enough("车外连着响了半分钟没停"); return; }
+            if (round.busy(out && session)) { enough("车外已连续响 30 秒"); return; }
         }
         if (hand) {
             speaking = true;
             if (!session && !refused) begin(kind, "hold".equals(kind) && defer());      // 刚才断线又连上了
         } else if (s == Gate.BEGIN) {
-            if ("each".equals(kind) && round.tail(System.currentTimeMillis() - shut)) { enough("车外一停就又有声音，连着好几回了"); return; }
+            if ("each".equals(kind) && round.tail(System.currentTimeMillis() - shut)) { enough("车外反复响起"); return; }
             speaking = true;
             refused = false;
             if (!session) begin("open", "each".equals(kind));
@@ -299,7 +299,7 @@ final class Talker {
         speaking = false;
         soon = System.currentTimeMillis() + 3000;
         sp.edit().putBoolean("defer", true).apply();
-        ear.warn("手机离车外喇叭太近，放出来的声音又被听见，绕起圈来了。已经换成「说完再播」，要换回来先离远一点");
+        ear.warn("检测到回声，已换成「说完再播」。请让手机离车外喇叭远一点");
         ear.changed();
     }
 
@@ -309,7 +309,7 @@ final class Talker {
         finish(true);
         speaking = false;
         soon = System.currentTimeMillis() + 3000;
-        ear.warn(why + "。怕是手机离喇叭太近、放出来的又被听见，或者旁边一直有声音，「一直开着」先关掉了");
+        ear.warn(why + "，「一直开着」已关闭。可能是手机离喇叭太近，或旁边一直有声音");
         always(false);
     }
 
@@ -323,6 +323,7 @@ final class Talker {
     private void begin(String kind, boolean defer) {
         try { session = link.send(new JSONObject().put("t", "talk").put("on", true).put("n", ++no).put("kind", kind).put("defer", defer)); }
         catch (JSONException ignore) { }
+        Log.did("手机", "开始说，" + kind + (defer ? "，松手播出" : ""));
         Log.i(TAG, "第 " + no + " 场开始，" + kind + (defer ? "，说完再播" : "") + (session ? "" : "，没发出去"));
         ear.changed();
     }
@@ -331,6 +332,7 @@ final class Talker {
         if (!session) return;
         session = false;
         Log.i(TAG, "第 " + no + " 场说完了" + (drop ? "，不播" : ""));
+        Log.did("手机", "说完了" + (drop ? "，不播" : ""));
         try { link.send(new JSONObject().put("t", "talk").put("on", false).put("drop", drop)); } catch (JSONException ignore) { }
         ear.changed();
     }

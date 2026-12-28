@@ -110,8 +110,8 @@ public class SoundLib {
 
     private Sound insert(String name, Clip c, String id) throws Exception {
         double dur = c.pcm.length / 2.0 / c.rate;
-        if (dur < 0.15) throw new Exception("太短了，听不出内容");
-        if (dur > MAX_SEC) throw new Exception("太长了，一个音效最多 " + MAX_SEC / 60 + " 分钟");
+        if (dur < 0.15) throw new Exception("声音太短");
+        if (dur > MAX_SEC) throw new Exception("音效最长 " + MAX_SEC / 60 + " 分钟");
         Sound s = new Sound();
         s.id = id != null && byId(id) == null ? id : (c.voice ? "v" : "s") + System.currentTimeMillis() + "_" + seq++;
         s.name = cleanName(name);
