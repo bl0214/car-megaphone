@@ -1012,7 +1012,7 @@ public class TalkHost {
     JSONObject gotUpdate(File part) throws Exception {
         String v = update.take(part);
         boolean tap = update.tap();
-        if (BoardActivity.isForeground()) notice("手机传来了新版 " + v);
+        if (BoardActivity.isForeground()) notice("手机传来了新版 " + AppVersion.show(v));
         update.go();
         return ok().put("name", v).put("tap", tap);
     }
@@ -1191,7 +1191,7 @@ public class TalkHost {
     /** 设置页用的，只在打开设置页时拉 */
     private JSONObject setupJson() throws Exception {
         JSONObject o = ok();
-        o.put("version", AppVersion.NAME);
+        o.put("version", AppVersion.TEXT);
         o.put("up", update.json(AppVersion.NAME));
         o.put("ball", new JSONObject().put("on", sp.getBoolean("ball", true))
                 .put("showing", FloatBallService.running).put("allowed", FloatBallService.canDraw(app))

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 发布新版。在自己的电脑上跑，签名密钥不离开这台电脑：
 #   export $(bash tools/get-tools.sh jar28 jar34 bt); bash tools/release.sh
-# 发之前：两个 AndroidManifest.xml 和 AppVersion.java 改好版本号，CHANGELOG.md 写好这一版，推到 main，等 Actions 变绿。
+# 发之前：两个 AndroidManifest.xml 和 AppVersion.java 改好版本号（或者 pre 号），CHANGELOG.md 写好这一版，推到 main，等 Actions 变绿。
 #
 # 它会把上面这些查一遍，用正式密钥打两个包，放进 main 上面的一个临时提交，推到 release/v<版本> 分支。
 # 接下来由 GitHub 上的 release.yml 核对、发布、打标签、删掉临时分支。main 上不会出现安装包。没发成的话，改好再跑一次就行。
@@ -16,11 +16,11 @@ ask() { curl -sS -m 30 -A CarTalk "${API:-https://api.github.com}/repos/$REPO/$1
 
 V=$(ver car); H=$(git rev-parse HEAD); B=release/v$V
 [ "$V" = "$(ver phone)" ] || die "车机端和手机端的版本号不一样"
-[ -n "$(notes "$V" CHANGELOG.md)" ] || die "CHANGELOG.md 里还没写 $V"
+[ -n "$(notes "$V" CHANGELOG.md)" ] || die "CHANGELOG.md 里还没写 $(show "$V")"
 [ -z "$(git status --porcelain)" ] || die "还有没提交的改动"
 git fetch -q origin main
 [ "$H" = "$(git rev-parse FETCH_HEAD)" ] || die "这里的提交和 GitHub 上的 main 不一样，先推上去"
-[ -z "$(git ls-remote origin "refs/tags/v$V")" ] || die "$V 已经发布过了，先改版本号"
+[ -z "$(git ls-remote origin "refs/tags/v$V")" ] || die "$V 已经发布过了，先改版本号，或者把 pre 号加一"
 [ -z "$(git ls-remote origin "refs/heads/$B")" ] || die "上次推的 $B 还在，等它发布完；要是卡住了，先删掉它：git push origin --delete $B"
 [ "$(ask "actions/runs?head_sha=$H" "[r['conclusion'] for r in d['workflow_runs'] if r['path'].startswith('.github/workflows/build.yml')][:1]")" = "['success']" ] || die "这次提交的 Actions 还没有全绿"
 

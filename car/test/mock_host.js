@@ -74,10 +74,10 @@
       out: k[0] === 'belt' || k[0] === 'low' ? false : null, at: k[0] === 'low' ? 20 : null}; })};
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
-   * 地址里 ?new=1 一打开就有新版要问；?new=fell 换过、没起来；?sys=1 得走系统安装器；?net=0 上不了网
+   * 地址里 ?new=1 一打开就有新版要问，?next=1.8.0+pre1 新版是哪一版；?new=fell 换过、没起来；?sys=1 得走系统安装器；?net=0 上不了网
    */
   var NOTES = '- 打开软件时会告诉你有新版，点一下就更新\n- 更新不用再走安装画面\n- 新版起不来会自己退回来\n- 不想要的版本可以忽略', up = {now: '1.8.0', ver: '', notes: '', at: now() - 5 * 3600000, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false};
-  function found() { Object.assign(up, {ver: '1.9.0', notes: NOTES, size: 7987654, at: now()}); }
+  function found() { Object.assign(up, {ver: q.get('next') || '1.9.0', notes: NOTES, size: 7987654, at: now()}); }
   if (q.get('new')) setTimeout(function () { found(); up[q.get('new') === 'fell' ? 'fell' : 'ask'] = true; window.refresh(); }, 400);
   /* 手上没事了就换：真的会重新打开，这里只是换个版本号 */
   function swap() {

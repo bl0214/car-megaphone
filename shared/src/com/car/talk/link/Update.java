@@ -108,7 +108,7 @@ public final class Update {
 
     /**
      * @param now 对方现在是哪一版
-     * @return ver 不为空 = 有新版。ask = 该弹窗问了；skip = 点过「忽略此版本」；fell = 换过，没起来；
+     * @return ver 不为空 = 有新版，和 now 都是给人看的写法。ask = 该弹窗问了；skip = 点过「忽略此版本」；fell = 换过，没起来；
      *         state 比上面多一个 ready = 下好了；sys = 下好的这个得走系统安装器
      */
     public JSONObject json(String now) {
@@ -118,7 +118,7 @@ public final class Update {
                 skip = has && v.equals(sp.getString("skip." + who, "")), bad = has && fell > 0 && v.equals(AppVersion.name(fell));
         if (s.length() == 0 && got) s = "ready";
         try {
-            o.put("now", now).put("ver", has ? v : "").put("notes", has ? r.optString("notes") : "").put("at", sp.getLong("at", 0))
+            o.put("now", AppVersion.show(now)).put("ver", has ? AppVersion.show(v) : "").put("notes", has ? r.optString("notes") : "").put("at", sp.getLong("at", 0))
                     .put("state", s).put("why", why).put("size", has ? p.optLong("size") : 0).put("done", done)
                     .put("ask", has && !skip && !bad && later != opening && (got || asked == opening) && (s.length() == 0 || s.equals("ready")))
                     .put("skip", skip).put("fell", bad).put("sys", s.equals("ready") && sys(file(p)));
@@ -136,8 +136,8 @@ public final class Update {
             @Override public void run() { runs().steady(AppVersion.CODE); clean(); }
         }, Runs.STEADY);
         int ran = sp.getInt("ran", 0);
-        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.name(fell) + " 没起来，已经退回 " + AppVersion.NAME
-                : ran > 0 && ran < AppVersion.CODE ? "已经更新到 " + AppVersion.NAME : "";
+        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.show(AppVersion.name(fell)) + " 没起来，已经退回 " + AppVersion.TEXT
+                : ran > 0 && ran < AppVersion.CODE ? "已经更新到 " + AppVersion.TEXT : "";
         sp.edit().putInt("ran", AppVersion.CODE).putInt("fell", fell).apply();
         return s;
     }

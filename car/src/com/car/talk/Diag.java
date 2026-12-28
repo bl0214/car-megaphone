@@ -45,7 +45,7 @@ final class Diag {
     static String text(Context c) {
         StringBuilder s = new StringBuilder();
         Date now = new Date();
-        s.append("车外喊话 ").append(AppVersion.NAME).append("（").append(AppVersion.CODE).append("） ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)).append('\n');
+        s.append("车外喊话 ").append(AppVersion.TEXT).append("（").append(AppVersion.CODE).append("） ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)).append('\n');
         s.append("更新：").append(Update.about(c)).append('\n');
         DisplayMetrics m = c.getResources().getDisplayMetrics();
         s.append("车机 ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE)

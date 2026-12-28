@@ -36,11 +36,14 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 ## 发布新版
 
-1. 改版本号，三处要一样：两个 `AndroidManifest.xml`（`versionCode` = 主版本×10000 + 次版本×100 + 修订号）和 `shared/src/com/car/talk/link/AppVersion.java`。
-2. 在 `CHANGELOG.md` 写一节。它会原样显示在 App 的更新弹窗里，写给用车的人看。
+1. 改版本号，三处要一样：两个 `AndroidManifest.xml` 和 `shared/src/com/car/talk/link/AppVersion.java`。
+   - 出新版：`1.8.0` → `1.9.0`。
+   - 版本号不变，只是重新发布：加一个 pre 号当第四个数，`1.8.0` → `1.8.0.1` → `1.8.0.2`。给人看的地方会写成「1.8.0 pre1」，已经装着的也会提醒更新。别去删标签重发，那样谁也收不到。
+   - `versionCode` = 主版本×10000 + 次版本×100 + 修订号×10 + pre 号，`1.8.0.1` 就是 10801。修订号和 pre 号最多到 9。
+2. 在 `CHANGELOG.md` 写一节，重新发布的标题写 `## 1.8.0 pre1`。它会原样显示在 App 的更新弹窗里，写给用车的人看；带 pre 号的，发布时后面会接着列出 1.8.0 的改动。
 3. 推到 `main`。
 
-剩下的 Actions 自己做：全部测试过了，就用正式密钥签的包建 Release。已经装着的 App 下次打开就会问要不要更新。版本号已经发布过的，只测试，不发布。
+剩下的 Actions 自己做：全部测试过了，就用正式密钥签的包建 Release。已经装着的 App 下次打开就会问要不要更新。版本号和 pre 号都没动的，只测试，不发布。
 
 ### 让 Actions 能用正式密钥
 

@@ -26,8 +26,8 @@ final class Brief {
         StringBuilder s = new StringBuilder("用户正在用：手机端\n\n== 手机\n");
         CarLink l = h.link;
         SharedPreferences sp = c.getSharedPreferences("phone", Context.MODE_PRIVATE);
-        s.append("手机端 ").append(AppVersion.NAME).append("，").append(Build.MANUFACTURER).append(" 手机，Android ").append(Build.VERSION.RELEASE).append("，现在是 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
-        s.append("和车机：").append(l.on() ? "连着，车机端 " + l.version : "没连着，" + (CarLink.PAIR.equals(l.phase) ? "正在等车机上点允许" : CarLink.PICK.equals(l.phase) ? "找到了车，等用户点" : l.why.length() > 0 ? l.why : CarLink.NONE.equals(l.phase) ? "没找到车机" : "正在找") + (Finder.anyLan(c) ? "" : "，手机现在没连 Wi-Fi 也没开热点")).append('\n');
+        s.append("手机端 ").append(AppVersion.TEXT).append("，").append(Build.MANUFACTURER).append(" 手机，Android ").append(Build.VERSION.RELEASE).append("，现在是 ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append('\n');
+        s.append("和车机：").append(l.on() ? "连着，车机端 " + AppVersion.show(l.version) : "没连着，" + (CarLink.PAIR.equals(l.phase) ? "正在等车机上点允许" : CarLink.PICK.equals(l.phase) ? "找到了车，等用户点" : l.why.length() > 0 ? l.why : CarLink.NONE.equals(l.phase) ? "没找到车机" : "正在找") + (Finder.anyLan(c) ? "" : "，手机现在没连 Wi-Fi 也没开热点")).append('\n');
         s.append("麦克风权限").append(c.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED ? "有" : "没有").append("，话筒").append(h.talker.always() ? "一直开着" : "open".equals(sp.getString("mode", "hold")) ? "设成点一下一直开着，现在没开" : "按住才说")
                 .append("，").append(sp.getBoolean("defer", false) ? "说完再播" : "边说边播").append("，一直开着时听").append(new String[]{"近的", "不远不近的", "远的"}[Math.max(0, Math.min(2, sp.getInt("sense", 1)))])
                 .append("，手机降噪").append(on(sp.getBoolean("nr", true))).append("，屏幕常亮").append(on(sp.getBoolean("awake", true))).append('\n');

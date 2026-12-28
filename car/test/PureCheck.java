@@ -1,5 +1,6 @@
 package com.car.talk;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Fit;
 import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
@@ -1512,11 +1513,20 @@ public class PureCheck {
         for (int i = from; i < 1500; i++) whole &= s.contains("第二段 " + i + "\n");
         check(all.length == 4 && sum < 4 * 4200 && from > 0 && whole && s.trim().endsWith("第二段 1499"), "最多四个文件，写满了丢最旧的，留下的一行不缺、顺序不乱（" + all.length + " 个，共 " + sum + " 字节，从第 " + from + " 行起）");
 
-        String[][] v = {{"1.5.1", "1.5.0"}, {"1.10.0", "1.9.9"}, {"2.0", "1.99.99"}, {"1.5.0.1", "1.5.0"}, {"1.5.0", ""}}, w = {{"1.5.0", "1.5.0"}, {"1.5", "1.5.0"}, {"1.4.9", "1.5.0"}, {"", "1.0"}, {"1.9.9", "1.10.0"}};
+        String[][] v = {{"1.5.1", "1.5.0"}, {"1.10.0", "1.9.9"}, {"2.0", "1.99.99"}, {"1.5.0", ""}, {"1.8.0.1", "1.8.0"}, {"1.8.0.2", "1.8.0.1"}, {"1.8.1", "1.8.0.9"}},
+                w = {{"1.5.0", "1.5.0"}, {"1.5", "1.5.0"}, {"1.8.0", "1.8.0.1"}, {"1.8.0.1", "1.8.0.1"}, {"1.8.0.9", "1.8.1"}, {"1.4.9", "1.5.0"}, {"", "1.0"}, {"1.9.9", "1.10.0"}};
         boolean ok = true;
         for (String[] x : v) ok &= Update.newer(x[0], x[1]);
         for (String[] x : w) ok &= !Update.newer(x[0], x[1]);
-        check(ok, "版本号一段段按数字比，1.10.0 比 1.9.9 新");
+        check(ok, "版本号一段段按数字比，1.10.0 比 1.9.9 新；版本号一样就比 pre 号");
+        int[] code = {10700, 10800, 10801, 10802, 10809, 10810, 10811, 10900, 11000, 20000};
+        String said = "";
+        ok = AppVersion.name(AppVersion.CODE).equals(AppVersion.NAME);
+        for (int i = 0; i < code.length; i++) {
+            said += AppVersion.show(AppVersion.name(code[i])) + " ";
+            ok &= i == 0 || Update.newer(AppVersion.name(code[i]), AppVersion.name(code[i - 1]));
+        }
+        check(ok && said.equals("1.7.0 1.8.0 1.8.0 pre1 1.8.0 pre2 1.8.0 pre9 1.8.1 1.8.1 pre1 1.9.0 1.10.0 2.0.0 "), "代号大的版本就新，pre 号给人看时写明：" + said.trim());
     }
 
     // ---------------------------------------------------------------- 叠歌时的人声

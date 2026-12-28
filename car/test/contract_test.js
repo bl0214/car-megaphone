@@ -136,9 +136,13 @@ check(both.every(m => m.includes('android:appComponentFactory="com.car.talk.link
 /* 换上新版以后，系统给的资源还是装着的旧版里的：界面、声音、图标都要从 Own 拿 */
 const old = Object.keys(mine).filter(k => k !== 'Own' && /getAssets\(|(?<![\w.])R\.\w+\.\w+|android_asset/.test(mine[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')));
 check(!old.length, '没有从系统给的旧资源里取东西', old.join(' '));
+/* 给人看的写「1.8.0 pre1」，比大小的、连上时报给手机的要留着 1.8.0.1 */
+const HI = /put\("t", "hi"\)[^;]*put\("version", AppVersion\.NAME\)/;
+const bare = Object.keys(mine).filter(k => !['AppVersion', 'Update'].includes(k) && /AppVersion\.NAME/.test(mine[k].replace(/json\(AppVersion\.NAME\)/g, '').replace(HI, '')));
+check(HI.test(java.PhoneLink) && !bare.length, '版本号给人看的写明 pre 号，报给手机的能比大小', bare.join(' '));
 /* 外壳的编号：只改版本号和注释不变，动了别的就变 */
 const py = require('child_process').spawnSync('python', ['-I', '-B', '-c', 'import sys,json,importlib.util as u\ns=u.spec_from_file_location("pack",sys.argv[1]);p=u.module_from_spec(s);s.loader.exec_module(p)\nprint(json.dumps([p.shell(x) for x in json.load(sys.stdin)]))', path.join(ROOT, '../tools/pack.py')],
-  {encoding: 'utf8', env: Object.assign({}, process.env, {PYTHONIOENCODING: 'utf-8'}), input: JSON.stringify([manifest, manifest.replace(/versionCode="\d+"/, 'versionCode="10999"').replace(/versionName="[^"]+"/, 'versionName="1.9.99"').replace(/<!--[\s\S]*?-->/g, '').replace(/\r?\n/g, '\r\n'), manifest.replace('</application>', '<activity android:name=".X" /></application>'), both[1]]).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))});
+  {encoding: 'utf8', env: Object.assign({}, process.env, {PYTHONIOENCODING: 'utf-8'}), input: JSON.stringify([manifest, manifest.replace(/versionCode="\d+"/, 'versionCode="109999"').replace(/versionName="[^"]+"/, 'versionName="10.99.9.9"').replace(/<!--[\s\S]*?-->/g, '').replace(/\r?\n/g, '\r\n'), manifest.replace('</application>', '<activity android:name=".X" /></application>'), both[1]]).replace(/[\u0080-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'))});
 const ids = py.status === 0 ? JSON.parse(py.stdout) : [];
 check(ids.length === 4 && ids[0] === ids[1] && ids[0] !== ids[2] && ids[0] !== ids[3], '只改版本号不用重新安装，动了清单才用', ids[0] || String(py.stderr || py.error).slice(-300));
 

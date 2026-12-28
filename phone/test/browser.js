@@ -156,6 +156,7 @@ const STEPS = {
     check(await till(`__phone.swapped&&Q.app==='1.9.0'`) && await js(`Q.jobs.every(function(j){return j.state==='ok'})`), '传完手机再换');
     await load('?new=car'); check(/车机还是 1\.8\.0/.test(await sheet()), '只有车机旧，就只问车机的'); await shot('ask-car');
     await load('?new=car&phase=find'); check(!await sheet(), '没连着车机，不问车机的'); await js(`__phone.d.phase='on';__me()`); await sleep(400); check(/车机还是/.test(await sheet()), '连上了再问');
+    await load('?new=1&next=1.8.0+pre2&oldcar=1.8.0+pre1'); check(/有新版 1\.8\.0 pre2手机是 1\.8\.0，车机是 1\.8\.0 pre1，一起更新。两边都会/.test(await sheet()), '版本号没变、只加了 pre 号的，写得清楚'); await shot('ask-pre');
     await load('?new=1&oldcar=1.5.0'); check(/到车机屏幕上点「安装」/.test(await sheet()), '车机端是 1.5：先说好要去车机上点一下');
     await load('?new=fell'); check(!await sheet(), '换过没起来的那一版，不再弹'); await tap('[data-tab=setup]'); await tap(doing('page:up')); check(/没起来/.test(await body()), '设置里说清楚，可以再试');
     await load('?new=1&x=1'); await js(`closeSheet();__phone.d.up.phone.ask=true;__phone.d.always=true;__me()`); await sleep(1600); await js('__me()'); await sleep(200); check(!await sheet(), '话筒开着时不弹'); await js(`__phone.d.always=false;__me()`); await sleep(300); check(!!await sheet(), '关了再弹');

@@ -31,7 +31,7 @@ final class Brief {
         StringBuilder s = new StringBuilder();
         SharedPreferences sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
         TalkHost h = TalkHost.get(c);
-        s.append("车机端 ").append(AppVersion.NAME).append("，车机型号 ").append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE).append("，现在是 ").append(day("yyyy-MM-dd HH:mm:ss", System.currentTimeMillis())).append('\n');
+        s.append("车机端 ").append(AppVersion.TEXT).append("，车机型号 ").append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE).append("，现在是 ").append(day("yyyy-MM-dd HH:mm:ss", System.currentTimeMillis())).append('\n');
         String link = ExtPlayer.linkState;
         s.append("车外喇叭：").append(link.equals("ok") ? "已接通" : link.length() == 0 ? "这次打开还没用过" : "接不通，" + link).append("。演练模式").append(TalkHost.isSandbox() ? "开着，所有声音只在车里响" : "关着")
                 .append("。").append(Outside.wakeMs == 0 ? "没有提前叫醒" : "提前 " + Outside.wakeMs + " 毫秒叫醒").append(sp.contains("wake_said") ? "，量过" : "，没量过").append('\n');

@@ -808,6 +808,10 @@ const STEPS = {
     await tap(doing('update'));
     check(/不会再弹/.test(await sheet()) && await js(`!!document.querySelector('[data-do="up:go"]')`), '想更新时，设置里还能更新');
 
+    await open('?new=1&next=1.8.0+pre1');
+    check(/有新版 1\.8\.0 pre1现在是 1\.8\.0。/.test(await sheet()), '版本号没变、只加了 pre 号的，写得清楚');
+    await shot('up-pre');
+
     await open('?new=1', 100);
     await js(`new Promise(function(ok){var t=setInterval(function(){var b=window.S&&document.querySelector('[data-do="up:go"]');if(b){clearInterval(t);b.click();ok()}},20)})`);
     check(await js(`!__mock.api.update({}).up.state`), '刚弹出来那一下点不动，免得误点');

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 只在 GitHub Actions 里跑：把两个安装包核对一遍，没问题才发布。包名、版本、签名对不上的一律不发。两种用法：
-#   tools/publish.sh dist    build.yml 用：发刚刚测过的那两个包。版本号已经发布过、或者没配签名密钥，就什么也不做
+#   tools/publish.sh dist    build.yml 用：发刚刚测过的那两个包。版本号连同 pre 号已经发布过、或者没配签名密钥，就什么也不做
 #   tools/publish.sh         release.yml 用：发 tools/release.sh 推到 release/v<版本> 分支的两个包，发完删掉那个分支
 set -Eeuo pipefail
 trap 'echo "::error::publish.sh 第 $LINENO 行出错：$BASH_COMMAND"' ERR
@@ -15,11 +15,11 @@ released() { gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$1" > /dev/null 2>&1
 
 V=$(ver car); CAR=CarTalk-car-$V.apk PHONE=CarTalk-phone-$V.apk
 [ "$V" = "$(ver phone)" ] || die "车机端和手机端的版本号不一样"
-[[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "版本号要写成 1.2.3 这样：$V"
+[[ $V =~ ^[0-9]+\.[0-9]{1,2}\.[0-9](\.[1-9])?$ ]] || die "版本号要写成 1.2.3 这样，重新发布的加上 pre 号，写成 1.2.3.1：$V"
 
 if [ $# -gt 0 ]; then
   DIR=$1 COMMIT=${GITHUB_SHA:?}
-  released "$V" && skip "$V 已经发布过，这次只测试和打包。要发新版，先改版本号"
+  released "$V" && skip "$V 已经发布过，这次只测试和打包。要发布，先改版本号，或者把 pre 号加一"
   [ -f "$DIR/$CAR" ] && [ -f "$DIR/$PHONE" ] ||
     skip "$V 还没有发布：仓库的 Secrets 里没有签名密钥。加上 SIGN_KEYSTORE_BASE64 和 SIGN_PASSWORD，再点这一页右上角的 Re-run all jobs；或者在有密钥的电脑上跑 tools/release.sh"
 else
@@ -50,7 +50,7 @@ check "$DIR/$CAR" com.car.talk car/AndroidManifest.xml
 check "$DIR/$PHONE" com.car.talk.phone phone/AndroidManifest.xml
 
 N=$(notes "$V" CHANGELOG.md)
-[ -n "$N" ] || die "CHANGELOG.md 里没写 $V"
+[ -n "$N" ] || die "CHANGELOG.md 里没写 $(show "$V")"
 # GitHub 的接口连不上时，App 会改取这个文件，里面有大小和哈希
 python3 -I - "$V" "$N" "$DIR/$CAR" "$DIR/$PHONE" > "$DIR/update.json" <<'PY'
 import sys, json, os, hashlib
@@ -59,4 +59,4 @@ ver, notes, car, phone = sys.argv[1:]
 print(json.dumps({'ver': ver, 'notes': notes, 'car': one(car), 'phone': one(phone)}, ensure_ascii=False, indent=1))
 PY
 cat "$DIR/update.json"
-gh release create "v$V" "$DIR/$CAR" "$DIR/$PHONE" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --latest --title "车外喊话 $V" --notes "$N"
+gh release create "v$V" "$DIR/$CAR" "$DIR/$PHONE" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$COMMIT" --latest --title "车外喊话 $(show "$V")" --notes "$N"
