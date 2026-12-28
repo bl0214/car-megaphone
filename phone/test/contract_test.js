@@ -112,10 +112,14 @@ const gone = [...new Set(shown.match(/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/
 check(!gone.length, '自带的粗体字库不缺字', gone.join(''));
 
 console.log('== 打包');
-const cm = read('AndroidManifest.xml', CAR), ver = s => [s.match(/versionName="([^"]+)"/)[1], +s.match(/versionCode="(\d+)"/)[1]], [name, num] = ver(manifest), n4 = name.split('.').map(Number), shownAs = name.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1 pre$2');
+const cm = read('AndroidManifest.xml', CAR), ver = s => [s.match(/versionName="([^"]+)"/)[1], +s.match(/versionCode="(\d+)"/)[1]], [name, num] = ver(manifest), shownAs = name.replace(/^(\d+\.\d+\.\d+)\.(\d+)$/, '$1 pre$2');
 check(String(ver(cm)) === String([name, num]), '两个 App 版本号一样，一起发布', ver(cm).join(' / ') + ' 和 ' + name + ' / ' + num);
 check(new RegExp('^## ' + shownAs.replace(/\./g, '\\.') + '\\n+- ', 'm').test(fs.readFileSync(path.join(ROOT, '../CHANGELOG.md'), 'utf8').replace(/\r/g, '')), '更新记录里写了这一版', shownAs);
-check(/^\d+\.\d{1,2}\.\d(\.[1-9])?$/.test(name) && num === n4[0] * 10000 + n4[1] * 100 + n4[2] * 10 + (n4[3] || 0), '版本代号跟着版本号和 pre 号走，新版一定更大', name + ' → ' + num);
+check(/^\d+\.\d+\.\d+(\.[1-9]\d*)?$/.test(name), '版本号是三个数，重新发布的再加一个 pre 号', name);
+/* 系统和软件都只肯换成代号更大的。上一次发布的从标签里看；GitHub 上自检时没有标签，留给 publish.sh 比 */
+const git = (...a) => require('child_process').spawnSync('git', a, {cwd: ROOT, encoding: 'utf8'}).stdout || '';
+const last = git('describe', '--tags', '--abbrev=0', '--match', 'v*').trim(), was = last ? ver(git('show', last + ':phone/AndroidManifest.xml')) : ['', 0];
+check(name === was[0] ? num === was[1] : num > was[1], '每发布一次，代号都更大', num + (last ? '，' + last + ' 是 ' + was[1] : '，这里没有标签，发布时再比'));
 check([manifest, cm].every(m => m.includes('android:authorities="' + m.match(/package="([^"]+)"/)[1] + '.give"') && /android:name="com\.car\.talk\.link\.Give"[\s\S]{0,120}exported="false"/.test(m) && m.includes('REQUEST_INSTALL_PACKAGES')), '安装包和日志包只递给点名的软件');
 const parts = all(/android:name="\.(\w+)"/g, manifest), perms = all(/uses-permission android:name="android\.permission\.(\w+)"/g, manifest);
 check(parts.every(p => java[p]), '清单里的组件都有代码', parts.join(' '));

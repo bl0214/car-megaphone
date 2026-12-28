@@ -115,7 +115,7 @@ public final class Update {
         JSONObject o = new JSONObject(), r = release(), p = r.optJSONObject(who);
         String v = r.optString("ver"), s = state;
         boolean has = p != null && now.length() > 0 && newer(v, now), got = has && whole(p),
-                skip = has && v.equals(sp.getString("skip." + who, "")), bad = has && fell > 0 && v.equals(AppVersion.name(fell));
+                skip = has && v.equals(sp.getString("skip." + who, "")), bad = has && fell > 0 && v.equals(fellName());
         if (s.length() == 0 && got) s = "ready";
         try {
             o.put("now", AppVersion.show(now)).put("ver", has ? AppVersion.show(v) : "").put("notes", has ? r.optString("notes") : "").put("at", sp.getLong("at", 0))
@@ -136,10 +136,16 @@ public final class Update {
             @Override public void run() { runs().steady(AppVersion.CODE); clean(); }
         }, Runs.STEADY);
         int ran = sp.getInt("ran", 0);
-        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.show(AppVersion.name(fell)) + " 没起来，已经退回 " + AppVersion.TEXT
+        String s = fell > 0 && fell != sp.getInt("fell", 0) ? AppVersion.show(fellName()) + " 没起来，已经退回 " + AppVersion.TEXT
                 : ran > 0 && ran < AppVersion.CODE ? "已经更新到 " + AppVersion.TEXT : "";
         sp.edit().putInt("ran", AppVersion.CODE).putInt("fell", fell).apply();
         return s;
+    }
+
+    /** 没起来的那一版叫什么，放上去的时候记下的：代号里看不出来 */
+    private String fellName() {
+        String s = sp.getString("put", "");
+        return s.startsWith(fell + " ") ? s.substring(s.indexOf(' ') + 1) : "新版";
     }
 
     private JSONObject release() {
@@ -437,7 +443,8 @@ public final class Update {
         try { runs().put(i.versionCode, f, AppVersion.CODE); }
         catch (IOException e) { Log.w(TAG, "放不过去: " + e); throw new Bad("存不下来，看看存储空间"); }
         fell = 0;
-        sp.edit().remove("fell").apply();                   // 没起来的那一版再试一次，还是不行的话，要再说一遍
+        /* 没起来的那一版再试一次，还是不行的话，要再说一遍。马上就重启，所以当场写完 */
+        sp.edit().remove("fell").putString("put", i.versionCode + " " + i.versionName).commit();
         synchronized (this) { state = "swap"; }
         Log.i(TAG, i.versionName + " 放好了，重启就是它");
     }
