@@ -15,9 +15,9 @@ import java.util.regex.Pattern;
 final class Sweep {
     private static final String TAG = "Sweep";
     /** 我们放进车外共用目录的文件 */
-    private static final String FILES = "ct_* ctsong_*.wav live_*.wav live.hex ctselftest ctsilent.wav";
+    private static final String FILES = "ct_* ctsong_*.wav live_*.wav live.hex ctselftest ctsilent.wav ctflow.wav";
 
-    private static final String NAMES = "ct_|ctsong_|live_|ctselftest|ctsilent";
+    private static final String NAMES = "ct_|ctsong_|live_|ctselftest|ctsilent|ctflow";
 
     private Sweep() { }
 

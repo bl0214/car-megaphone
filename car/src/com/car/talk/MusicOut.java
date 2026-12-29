@@ -23,6 +23,8 @@ interface MusicOut {
     void clearOverlay();
     /** 车外音乐音量，1~2 秒内生效 */
     void setGain(double gain);
+    /** 曲子从这里起换了新的（换调、换伴奏），后面的重新送 */
+    void redo(int atByte);
     /** 车外还在放吗。会真的去问一次，隔几秒问一次就够 */
     boolean checkAlive();
     void stop();

@@ -193,6 +193,7 @@ final class ExtPlayer {
 
     /** 播完（或被停）才返回。放不出来时抛异常，说明原因 */
     void play(Job j, Pcm src) throws IOException {
+        ExtStream.hurry = true;               // 低延迟的自检正占着喇叭的话，马上让开
         synchronized (this) {
             Job old = current;
             if (old != null) old.stop = true;
@@ -491,6 +492,7 @@ final class ExtPlayer {
         link = q;
         if (!swept) {
             swept = true;
+            ExtStream.clearLeftover(q, false);
             sweep(q);
         }
         return q;

@@ -25,7 +25,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 手机当 K 歌话筒：声音从车内音响出来，不往车外送，和喊话（{@link Talker}）是两回事。
+ * 手机当 K 歌话筒，和喊话（{@link Talker}）是两回事。声音从哪里出来有两种：
+ *   in    总从车内音响出来；
+ *   song  跟着车机的歌：歌在车内放就从车内出来，在车外放就从车外出来。
  * 自己开一条连接，别的手机占着车机时也能用（见 {@link CarLink#GUEST}）。
  * 越快越好：10 毫秒一包，走 UDP（{@link Beam}）；车机说没收到，就改走这条连接。人声怎么修都在车机那头。
  */
@@ -44,6 +46,9 @@ final class Singer {
     private volatile Thread work;
     private volatile Wire wire;
     private volatile boolean ready, hot;
+    private volatile String to = "song";
+    /** 车机说：这支话筒正从车外出来。车机 1.10.2 以前总在车里 */
+    private volatile boolean far;
     private volatile int ms;
     private long since;
     /** 车机说收到了 UDP：这条连接上不用再送声音 */
@@ -61,15 +66,25 @@ final class Singer {
     long since() { return since; }
 
     JSONObject json() throws JSONException {
-        return new JSONObject().put("on", on()).put("ready", ready).put("ms", ms).put("hot", hot).put("vol", sp.getInt("sing_vol", 7));
+        return new JSONObject().put("on", on()).put("ready", ready).put("ms", ms).put("hot", hot).put("to", to).put("far", far).put("vol", sp.getInt("sing_vol", 7));
     }
 
     synchronized void vol(int v) {
         sp.edit().putInt("sing_vol", Math.max(0, Math.min(10, v))).apply();
+        told();
+    }
+    /** 音量、去处改了，告诉车机 */
+    private void told() {
         final Wire w = wire;
         if (w != null) new Thread(new Runnable() { @Override public void run() { try { tell(w); } catch (Exception ignore) { } } }, "sing-vol").start();
     }
-    private void tell(Wire w) throws Exception { w.send(Wire.JSON, new JSONObject().put("vol", sp.getInt("sing_vol", 7)).toString()); }
+    private void tell(Wire w) throws Exception { w.send(Wire.JSON, new JSONObject().put("to", to).put("vol", sp.getInt("sing_vol", 7)).toString()); }
+
+    /** @param where in 或 song */
+    synchronized void open(String where) {
+        if (!where.equals(to)) { to = where; told(); }
+        on(true);
+    }
 
     synchronized void on(boolean yes) {
         if (yes == on()) return;
@@ -82,10 +97,10 @@ final class Singer {
             Wire w = wire;
             if (w != null) w.close();
         }
-        ready = hot = false;
+        ready = hot = far = false;
         ms = 0;
-        MicService.sing(app, yes);
-        Log.did("手机", yes ? "打开 K 歌话筒" : "关闭 K 歌话筒");
+        MicService.sing(app, yes, false);
+        Log.did("手机", yes ? "打开 K 歌话筒，" + ("in".equals(to) ? "从车内出来" : "跟着歌走") : "关闭 K 歌话筒");
         ear.changed();
     }
 
@@ -226,14 +241,27 @@ final class Singer {
                 got = now;
                 if (fast != (now >= 0 && still < 2)) { fast = !fast; Log.i(TAG, fast ? "声音走 UDP" : "UDP 走不通，声音走 TCP"); }
                 if (o.optBoolean("on")) heard = System.currentTimeMillis();
-                boolean h = o.optBoolean("hot");
-                if (h && !hot) ear.warn("有啸叫，请让手机离车内喇叭远一点");
+                boolean h = o.optBoolean("hot"), f = o.optBoolean("far");
+                if (h && !hot) ear.warn("有啸叫，请让手机离喇叭远一点");
+                if (f != far) out(f, end);
                 if (h != hot || Math.abs(o.optInt("ms") - ms) > 9) { hot = h; ms = o.optInt("ms"); ear.changed(); }
             }
         } catch (Exception ignore) { }
         end[0] = true;
     }
     private volatile int rtt = 10;
+
+    /** 车机上换了一边：从车外出来的时候要让人知道 */
+    private void out(boolean f, boolean[] end) {
+        synchronized (this) {
+            if (!on() || end[0]) return;
+            far = f;
+            MicService.sing(app, true, f);
+        }
+        Log.i(TAG, f ? "从车外出来了" : "从车里出来了");
+        if (f) ear.warn("人声从车外喇叭播放，音量不要超过 8");
+        ear.changed();
+    }
 
     private void send(Wire w, boolean[] end, ArrayBlockingQueue<byte[]> slow) {
         long ping = 0;

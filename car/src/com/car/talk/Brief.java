@@ -47,7 +47,7 @@ final class Brief {
         PhoneLink p = PhoneLink.get(c);
         try { s.append("允许手机连接").append(on(PhoneLink.wanted(c))).append("，配对过 ").append(p.list().length()).append(" 台，").append(p.peer().length() > 0 ? "现在有一台连着" : "现在没有连着的").append('\n'); }
         catch (Exception ignore) { }
-        s.append("车外放歌和唱歌").append(on(h.musicOn())).append("。K 歌话筒连着 ").append(Sing.get(c).count()).append(" 部。更新：").append(update(h.update().json(AppVersion.NAME))).append('\n');
+        s.append("放歌和唱歌：").append(h.musicOn() ? "在车外" : "在车里").append("。K 歌话筒连着 ").append(Sing.get(c).count()).append(" 部。更新：").append(update(h.update().json(AppVersion.NAME))).append('\n');
         s.append("自动播放：").append(AutoPlay.get(c).brief()).append('\n');
         scenes(Scenes.get(c), s);
         String log = Log.tail(25, LIKE);

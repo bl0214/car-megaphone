@@ -15,13 +15,16 @@ final class LocalSpeaker {
     private final AudioTrack track;
     private volatile boolean stopped = false;
 
-    LocalSpeaker(int rate) {
+    LocalSpeaker(int rate) { this(rate, 500); }
+
+    /** @param ms 缓冲多少毫秒：攒满了才出声，越大越稳、越晚 */
+    LocalSpeaker(int rate, int ms) {
         int min = AudioTrack.getMinBufferSize(rate,
                 AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
         if (min <= 0) min = rate / 2;
         track = new AudioTrack(AudioManager.STREAM_MUSIC, rate,
                 AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                Math.max(min, rate), AudioTrack.MODE_STREAM, 0);
+                Math.max(min, rate * 2 * ms / 1000), AudioTrack.MODE_STREAM, 0);
         track.play();
     }
 

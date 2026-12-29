@@ -30,7 +30,6 @@ public class PureCheck {
         String only = a.length > 0 ? a[0] : "";
         CAR = CarFile.read(asset("cars/tank400-hi4t-2024.json"));
         SignalMatch.spam = CAR.noise;
-        if (only.isEmpty() || only.equals("align")) align();
         if (only.isEmpty() || only.equals("down")) down();
         if (only.isEmpty() || only.equals("loud")) loud();
         if (only.isEmpty() || only.equals("scene")) { scene(); whoLocked(); manySignals(); secondCar(); charging(); ajar(); lateUnlock(); stuck(); }
@@ -43,7 +42,7 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("runs")) runs();
         if (only.isEmpty() || only.equals("long")) tooLong();
         if (only.isEmpty() || only.equals("fit")) fit();
-        if (only.isEmpty() || only.equals("said")) said();
+        if (only.isEmpty() || only.equals("said")) { said(); latest(); }
         if (only.isEmpty() || only.equals("fuse")) { fuse(); autoOff(); often(); }
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
@@ -336,15 +335,44 @@ public class PureCheck {
         check(got.isEmpty(), "按住了没说话，不留");
         y.no = 0;
         y.go(500, false, true); y.go(1200, true, true); y.go(3000, false, true); y.go(800, true, true); s.cut();
-        check(got.size() == 1 && got.get(0).length == 5100 * MS && got.get(0)[0] == 5, "按住说的，中间停三秒也算一句，从开口前一片留起");
+        check(got.size() == 1 && got.get(0).length == (480 + 5000) * MS && got.get(0)[0] == 1, "按住说的，中间停三秒也算一句，从开口前半秒留起");
         got.clear();
         y.go(500, false, false); y.go(1500, true, false); y.go(1000, false, false); y.go(700, true, false); y.go(2500, false, false); y.go(900, true, false); y.go(600, false, false); s.cut();
-        check(got.size() == 2 && got.get(0).length == (100 + 1500 + 1000 + 700 + 2000) * MS && got.get(1).length == (100 + 900 + 600) * MS, "一直开着的，停够两秒分成两句，关掉时把最后一句也留下");
+        check(got.size() == 2 && got.get(0).length == (480 + 1500 + 1000 + 700 + 2000) * MS && got.get(1).length == (480 + 900 + 600) * MS, "一直开着的，停够两秒分成两句，关掉时把最后一句也留下");
         got.clear();
         s.cut();
         check(got.isEmpty(), "没说过话就关掉，不多出空的一句");
+        s.feed(new byte[960 * MS], false, true); s.feed(new byte[960 * MS], false, true); s.feed(new byte[960 * MS], true, true); s.cut();
+        check(got.size() == 1 && got.get(0).length == 1920 * MS, "一片将近一秒的，开口前留一片"); got.clear();
         y.go(70000, true, true); s.cut();
         check(got.size() == 1 && got.get(0).length == 60000 * MS, "一句最长留 60 秒");
+    }
+
+    /** 声浪排队：一直响着，晚了要自己跳到最新的，跳的地方不能有「哒」一声 */
+    static void latest() {
+        System.out.println("---- 声浪排队 ----");
+        final int B = QnxClient.BLOCK, MS = B / 16;
+        /* 220 赫兹的正弦，第 k 块接着第 k-1 块 */
+        class Tone { int i; byte[] next() { byte[] b = new byte[B]; for (int k = 0; k < B; k += 2, i++) { int v = (int) (12000 * Math.sin(2 * Math.PI * 220 * i / 8000)); b[k] = (byte) v; b[k + 1] = (byte) (v >> 8); } return b; } }
+        Said s = new Said();
+        Tone in = new Tone();
+        long now = 1000;
+        for (int i = 0; i < 21; i++, now += MS) s.latest(in.next(), now);
+        check(s.ms() <= 2 * MS, "喇叭醒之前攒的不留着：还剩 " + s.ms() + "ms");
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        int most = 0, holes = 0;
+        for (int i = 0; i < 200; i++, now += MS) {
+            s.latest(in.next(), now);
+            if (i == 100) for (int k = 0; k < 6; k++) s.latest(in.next(), now);          // 车机卡了一下，一次来了一堆
+            if (i > 105 || i < 100) most = Math.max(most, s.ms());
+            byte[] b = s.take(B, now);
+            if (b == null) holes++; else out.write(b, 0, b.length);
+        }
+        byte[] got = out.toByteArray();
+        int jump = 0;
+        for (int i = 2; i < got.length; i += 2) jump = Math.max(jump, Math.abs((got[i] & 0xff | got[i + 1] << 8) - (got[i - 2] & 0xff | got[i - 1] << 8)));
+        check(most <= 4 * MS && holes == 0, "一直响着，最多晚 " + most + "ms，中间不断");
+        check(jump < 2600, "跳到最新的时候没有「哒」一声（相邻两个采样最多差 " + jump + "，正常 2070）");
     }
 
     // ---------------------------------------------------------------- 连着响太久
@@ -685,6 +713,7 @@ public class PureCheck {
         String d = QnxClient.SHARE_DIR, big = d + "ct_ffffffff_480044.wav";
         String[] all = {
                 QnxClient.withMark(QnxClient.TTY_VAR, 99999), QnxClient.withMark(QnxClient.AWK_VAR, 99999),
+                QnxClient.withMark(QnxClient.FLOW_VAR, 99999), QnxClient.buildFlow(d + "ctsong_3.wav", 99999, 99999),
                 QnxClient.buildBlockWrite(big, -1, 99999, 960088),
                 QnxClient.buildBlockWrite(d + "ctsong_3.wav", 99999, 99999, 122880), QnxClient.buildUploadSetupEof(big, 99999),
                 QnxClient.withMark(QnxClient.buildLaunch("-a0:4 -p100 -f 768 -n 12", big), 99999),
@@ -745,6 +774,22 @@ public class PureCheck {
         String said = new String(sh(cut.getBytes(), run + " 2>&1 >/dev/null"));
         check(said.startsWith("GO") && said.contains("CTLOST_") && !new String(sh(hex.getBytes(), run + " 2>&1 >/dev/null")).contains("LOST"),
                 "少了字会报出来，没少不误报");
+
+        /* 一块一块接着写：第 3 块是静音，第 5 块路上少了一个字 */
+        byte[] part = new byte[768 * 6];
+        new Random(4).nextBytes(part);
+        Arrays.fill(part, 768 * 2, 768 * 3, (byte) 0);
+        StringBuilder in = new StringBuilder();
+        for (int k = 1; k <= 6; k++) {
+            String h = k == 3 ? "" : new String(QnxClient.toHex(Arrays.copyOfRange(part, 768 * (k - 1), 768 * k)));
+            in.append(k == 5 ? h.substring(0, 129 * 4 + 9) + h.substring(129 * 4 + 10) : h).append('=').append(k).append('\n').append(String.format("%64s\n", ""));
+        }
+        run = QnxClient.FLOW_VAR + "; export LC_ALL=C; awk -v e=/dev/stderr -v g=GO \"$CTF\"";
+        byte[] flow = sh((in + QnxClient.HEX_END + "\nxx\n").getBytes(), run + " 2>/dev/null");
+        boolean same = flow.length == part.length;
+        for (int k = 0; same && k < 6; k++) same = k == 4 || Arrays.equals(Arrays.copyOfRange(flow, 768 * k, 768 * k + 768), Arrays.copyOfRange(part, 768 * k, 768 * k + 768));
+        check(same, "一块一块接着写：静音不用传，少了字只坏那一块，后面的还在原位");
+        check(new String(sh((in + QnxClient.HEX_END + "\n").getBytes(), run + " 2>&1 >/dev/null")).replaceAll("\\s+", " ").trim().equals("GO CTF_1_ CTF_2_ CTF_3_ CTF_4_ CTF_5_ CTF_6_"), "每块写完都回一声");
     }
 
     // ---------------------------------------------------------------- WAV 读取
@@ -849,127 +894,6 @@ public class PureCheck {
         short[] s = new short[b.length / 2];
         for (int i = 0; i < s.length; i++) s[i] = (short) ((b[i * 2] & 0xFF) | (b[i * 2 + 1] << 8));
         return s;
-    }
-
-    /** 像真歌一样有鼓点、和弦、旋律：节拍重复，最容易让对齐认错 */
-    static short[] song(int n, long seed) {
-        Random r = new Random(seed);
-        double[] x = new double[n];
-        double beat = 60.0 / 118 * 8000;
-        for (int b = 0; b * beat < n; b++) {
-            int at = (int) (b * beat);
-            for (int i = 0; i < 1600 && at + i < n; i++) x[at + i] += 9000 * Math.exp(-i / 260.0) * Math.sin(2 * Math.PI * (120 * Math.exp(-i / 500.0) + 50) * i / 8000);
-            if (b % 2 == 1) for (int i = 0; i < 1100 && at + i < n; i++) x[at + i] += 5200 * Math.exp(-i / 200.0) * r.nextGaussian() * 0.5;
-            for (int h = 0; h < 2; h++) {
-                int t = at + (int) (h * beat / 2);
-                for (int i = 0; i < 300 && t + i < n; i++) x[t + i] += 1500 * Math.exp(-i / 60.0) * r.nextGaussian();
-            }
-        }
-        int[] scale = {0, 2, 4, 7, 9, 12, 14, 16};
-        for (int k = 0; k * beat / 2 < n; k++) {
-            int at = (int) (k * beat / 2);
-            double f = 330 * Math.pow(2, scale[r.nextInt(8)] / 12.0);
-            for (int i = 0; i < beat / 2 && at + i < n; i++) {
-                double e = Math.min(1, i / 80.0) * Math.exp(-i / 2500.0);
-                x[at + i] += 2600 * e * (Math.sin(2 * Math.PI * f * i / 8000) + 0.5 * Math.sin(4 * Math.PI * f * i / 8000));
-            }
-        }
-        short[] s = new short[n];
-        for (int i = 0; i < n; i++) s[i] = clip(x[i]);
-        return s;
-    }
-
-    /** 车里的样子：歌晚 lag 个采样，经过小喇叭和车厢混响，再加上人唱歌和路噪 */
-    static short[] cabin(short[] song, int from, int lag, int n, double songGain, double voiceGain, long seed) {
-        Random r = new Random(seed);
-        int[] tap = {0, 23, 41, 77, 130, 211, 340};
-        double[] g = {1, -0.5, 0.42, 0.33, -0.25, 0.2, 0.13};
-        short[] out = new short[n];
-        double lp = 0, ph = 0, f = 220, noise = 0;
-        for (int i = 0; i < n; i++) {
-            double v = 0;
-            for (int t = 0; t < tap.length; t++) {
-                int p = from + i - lag - tap[t];
-                if (p >= 0 && p < song.length) v += g[t] * song[p];
-            }
-            lp += (v - lp) * 0.7;
-            if (i % 2400 == 0) f = 180 + r.nextInt(260);
-            ph += 2 * Math.PI * f * (1 + 0.01 * Math.sin(i / 230.0)) / 8000;
-            double voice = 0;
-            for (int h = 1; h <= 9; h++) voice += Math.sin(ph * h) / h;
-            voice *= (i / 3000) % 4 == 3 ? 0 : 1;
-            noise += (r.nextGaussian() - noise) * 0.2;
-            out[i] = clip(lp * songGain + voice * 5000 * voiceGain + noise * 900);
-        }
-        return out;
-    }
-
-    static void align() {
-        System.out.println("== 人声对齐");
-        double[][] mixes = {{0.35, 0.6}, {0.2, 1.4}, {0.08, 2.0}};
-        String[] names = {"歌声和人声差不多", "人声是歌的 5 倍", "人声是歌的 17 倍"};
-        int seg = AlignFinder.WIN + AlignFinder.MAX_LAG - AlignFinder.MIN_LAG, wrong = 0;
-        for (int m = 0; m < mixes.length; m++) {
-            int ok = 0, n = 0, most = 0;
-            double sec = 0;
-            for (int seed = 0; seed < 8; seed++) {
-                short[] s = song(8000 * 100, seed);
-                for (int lagMs : new int[]{35, 180, 420}) {
-                    AlignFinder f = new AlignFinder();
-                    n++;
-                    for (int k = 0; k < 28; k++) {
-                        int from = 8000 * 4 + k * AlignFinder.WIN + seed * 555;
-                        short[] mic = cabin(s, from, lagMs * 8, AlignFinder.WIN, mixes[m][0], mixes[m][1], seed * 31 + lagMs + k * 7);
-                        AlignFinder.Hit h = f.add(mic, Arrays.copyOfRange(s, from - AlignFinder.MAX_LAG, from - AlignFinder.MAX_LAG + seg));
-                        if (!f.trusted(h)) continue;
-                        if (Math.abs(h.ms() - lagMs) > 6) wrong++;
-                        else { ok++; sec += (k + 1) * 3; most = Math.max(most, (k + 1) * 3); }
-                        break;
-                    }
-                }
-            }
-            check(ok == n, names[m] + "：" + ok + "/" + n + " 量准，平均唱 " + Math.round(sec / Math.max(1, ok)) + " 秒就对上，最慢 " + most + " 秒");
-        }
-        check(wrong == 0, "没有一次把错的延迟当真");
-        /* 麦克风里根本没有这首歌（戴耳机、关了车内声音）时不能瞎猜 */
-        int guess = 0;
-        double top = 0;
-        for (int seed = 0; seed < 10; seed++) {
-            short[] s = song(8000 * 100, seed), other = song(8000 * 100, seed + 100);
-            AlignFinder f = new AlignFinder();
-            for (int k = 0; k < 28; k++) {
-                int from = 8000 * 4 + k * AlignFinder.WIN;
-                AlignFinder.Hit h = f.add(cabin(other, from, 400, AlignFinder.WIN, seed % 2 == 0 ? 0.3 : 0, 1.0, seed + k * 7),
-                        Arrays.copyOfRange(s, from - AlignFinder.MAX_LAG, from - AlignFinder.MAX_LAG + seg));
-                top = Math.max(top, h.score);
-                if (f.trusted(h)) { guess++; break; }
-            }
-        }
-        check(guess == 0, String.format("麦克风里没有这首歌时不瞎猜（最高 %.1f，门槛 %.0f）", top, AlignFinder.TRUST));
-        /* 只有纯音和弦加整齐鼓点的歌最容易凑出假峰；车里没外放，麦克风只有底噪或人声 */
-        int[][] chord = {{220, 277, 330}, {196, 247, 294}, {175, 220, 262}, {196, 247, 330}};
-        short[] pure = new short[8000 * 100];
-        for (int i = 0; i < pure.length; i++) {
-            double t = i / 8000.0, b = t % 0.5, v = 9000 * Math.sin(2 * Math.PI * 90 * b) * Math.exp(-b * 14);
-            for (int f : chord[(int) (t / 2) % 4]) v += 2600 * Math.sin(2 * Math.PI * f * t);
-            pure[i] = clip(v);
-        }
-        guess = 0;
-        top = 0;
-        for (int seed = 0; seed < 12; seed++) {
-            AlignFinder f = new AlignFinder();
-            Random r = new Random(seed);
-            double noise = new double[]{4, 40, 400, 3000}[seed % 4];
-            for (int k = 0; k < 28; k++) {
-                int from = 8000 * 4 + k * AlignFinder.WIN;
-                short[] mic = seed % 3 == 2 ? cabin(song(8000 * 100, seed + 50), from, 0, AlignFinder.WIN, 0, 1.0, seed + k) : new short[AlignFinder.WIN];
-                for (int i = 0; i < mic.length; i++) mic[i] = clip(mic[i] + noise * r.nextGaussian());
-                AlignFinder.Hit h = f.add(mic, Arrays.copyOfRange(pure, from - AlignFinder.MAX_LAG, from - AlignFinder.MAX_LAG + seg));
-                top = Math.max(top, h.score);
-                if (f.trusted(h)) { guess++; break; }
-            }
-        }
-        check(guess == 0, String.format("纯音和弦的歌、车里没外放，也不瞎猜（最高 %.1f）", top));
     }
 
     static void down() {
@@ -2325,6 +2249,9 @@ public class PureCheck {
         int first = s.indexOf("第二段 "), from = Integer.parseInt(s.substring(first + 4, s.indexOf('\n', first)));
         boolean whole = !s.contains("第一段");
         for (int i = from; i < 1500; i++) whole &= s.contains("第二段 " + i + "\n");
+        Thread dog = new Thread("FinalizerWatchdogDaemon");
+        Exception late = new java.util.concurrent.TimeoutException("android.view.ThreadedRenderer.finalize() timed out after 10 seconds");
+        check(Log.slow(dog, late) && !Log.slow(new Thread("main"), late) && !Log.slow(dog, new RuntimeException("x")), "系统回收窗口太慢，不当成闪退；别的错照旧");
         check(all.length == 4 && sum < 4 * 4200 && from > 0 && whole && s.trim().endsWith("第二段 1499"), "最多四个文件，写满了丢最旧的，留下的一行不缺、顺序不乱（" + all.length + " 个，共 " + sum + " 字节，从第 " + from + " 行起）");
 
         String[][] v = {{"1.5.1", "1.5.0"}, {"1.10.0", "1.9.9"}, {"2.0", "1.99.99"}, {"1.5.0", ""}, {"1.8.0.1", "1.8.0"}, {"1.8.0.2", "1.8.0.1"}, {"1.8.1", "1.8.0.9"}},

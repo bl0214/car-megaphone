@@ -177,11 +177,26 @@ const S = {
   async ball() { await car(); await tab('setup'); await act('set.ball_form:card'); await sleep(250); await frame('ball', img('car', await grab())); },
   async light() { await car('?theme=light'); await sleep(200); await frame('light', img('car', await grab())); },
   async update() { await car('?new=1'); await sleep(900); await frame('update', img('car', await grab())); },
-  /** 车里 K 歌：车机上连着两支话筒，其中一部手机正在唱 */
+  /** K 歌：车机上连着两支话筒，其中一部手机正在唱，看得到歌词 */
   async song() {
-    await car(); await tab('song'); await sleep(300); await tap('.songs .item', 1); await sleep(400);
-    await js(`__mock.join('小米 14',118);__mock.join('Mate 60',132);__mock.d.sing.mics[0].on=true;refresh();pullSong(false)`); await sleep(900); const a = await grab();
-    await phone(); await tab('sound'); await act('kind:song'); await sleep(400); await act('singGo'); await sleep(2800); await duo('song', a, await grab(), true);
+    const sing = `__mock.d.music.pos=9500;__mock.d.music.at=Date.now();songPull(false)`;
+    await car(); await tab('song'); await sleep(300); await tap('.songs .item>button', 2); await sleep(400);
+    await js(`__mock.join('小米 14',118);__mock.join('Mate 60',132);__mock.d.sing.mics[0].on=true;refresh();` + sing); await sleep(900); const a = await grab();
+    await phone('?to=in'); await tap('#stage .key'); await till('Q.sing.ready');
+    await js(`__mock.api['music/play']({id:__mock.api.music({list:true}).list[1].id});` + sing); await sleep(1600); await duo('song', a, await grab(), true);
+  },
+  /** 声浪：正踩着油门 */
+  async rev() {
+    await car('?eng=f458&look=yellow&rpm=7400&kmh=172&gear=4'); await tab('rev'); await till(`document.querySelector('.rm svg')`); await sleep(1200);
+    const [x, y] = await at('[data-pad=gas]'); await touch('touchStart', x, y - 90); await sleep(500); const a = await grab(); await touch('touchEnd'); await frame('rev', img('car', a));
+  },
+  /** 别的仪表拼成一张，用的是「选仪表」里的小样，先拍 see */
+  async looks() {
+    const ui = path.join(ROOT, 'car/assets/ui'), b64 = f => fs.readFileSync(path.join(ui, f)).toString('base64');
+    await car(); const all = (await js('LOOKS')).slice(1);
+    await frame('looks', '<div class="all">' + all.map(x => `<figure><img src="data:image/webp;base64,${b64('dash/see-' + x[0] + '.webp')}"><figcaption>${x[1]}</figcaption></figure>`).join('') + '</div>',
+      `@font-face{font-family:H;src:url(data:font/woff2;base64,${b64('fonts/NotoSansSC-Bold.woff2')})}.all{display:grid;grid-template-columns:repeat(4,346px);grid-gap:14px}figure{background:#14171b;border-radius:14px;overflow:hidden;box-shadow:0 4px 12px rgba(0,0,0,.28)}
+      figure img{display:block;width:346px;height:173px;object-fit:cover}figcaption{font:22px H;color:#fff;padding:7px 14px 10px}`);
   },
   async long() {
     await car(); await live(10300); await js(`__mock.say('车外已连续响 10 秒。播放太久可能损伤喇叭，建议停一会儿',true);refresh()`); await sleep(400);
@@ -216,6 +231,21 @@ const S = {
     const cels = [];
     for (const f of shots) { const c = await cel(f.png, cels.length); if (c) cels.push(Object.assign(c, {ms: f.ms})); else cels[cels.length - 1].ms += f.ms; }
     save('demo', webp(cels), cels.length + ' 格');
+  },
+  /** 仪表的小样，「选仪表」那张单子用的，存到 car/assets/ui/dash/。不是说明里的图，要点名才拍 */
+  async see() {
+    const with_ = {yellow: ['f458', .8], track: ['gt3', .9], retro: ['supra', .72], grid: ['m5', .7], neon: ['r35', .76], tactic: ['hellcat', .74], flow: ['volt', .6], rally: ['rally', .84], jade: ['v12bull', .7], gothic: ['viper', .72], cat: ['vtec', .6], pixel: ['evo', .8], dream: ['lfa', .66]};
+    await open(CAR, 'dash.html?id=yellow', 1960, 980, .27);
+    for (const [id, name] of await js('LOOKS')) {
+      const [eng, k] = with_[id];
+      await open(CAR, 'dash.html?id=' + id + '&eng=' + eng + '&on=0', 1960, 980, .27);
+      const red = await js(`CARS.filter(function(x){return x.id==='${eng}'})[0].red`);
+      await open(CAR, 'dash.html?id=' + id + '&eng=' + eng + '&rpm=' + Math.round(red * k), 1960, 980, .27);
+      await till('window.ready'); await sleep(200);
+      const data = webp([await cel(await grab())]);
+      fs.writeFileSync(path.join(ROOT, 'car/assets/ui/dash/see-' + id + '.webp'), data);
+      console.log('see-' + id + '.webp  ' + name + '  ' + Math.round(data.length / 1024) + ' KB');
+    }
   }
 };
 
@@ -231,7 +261,7 @@ const S = {
     await new Promise(r => { ws.onopen = r; });
     ws.onmessage = m => { const d = JSON.parse(m.data); if (!d.id) return; const [ok, no] = wait[d.id]; delete wait[d.id]; d.error ? no(new Error(JSON.stringify(d.error))) : ok(d.result); };
     await send('Runtime.enable'); await send('Page.enable'); await send('Emulation.setTouchEmulationEnabled', {enabled: true});
-    for (const k of only ? only.split(',') : Object.keys(S)) await S[k]();
+    for (const k of only ? only.split(',') : Object.keys(S).filter(k => k !== 'see')) await S[k]();
   } finally {
     kids.forEach(p => p.kill());
     try { fs.rmSync(prof, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}); } catch (e) { }

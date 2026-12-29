@@ -6,6 +6,8 @@
  *   noticeSeen()   看过了，记下来。记的是版本号，所以更新以后会再弹一次
  */
 var NOTICE = '此为免费分享的开源软件，严禁一切商业盈利行为。如有任何收费均为侵权行为，欢迎向原作者反映，协助索赔。';
+/** 免责说明 */
+var DISCLAIM = '本软件仅供学习，自愿试用，作者不对使用产生的一切损失负责。';
 /** 请大家帮着适配别的车型。path = 上报在哪一页，两边不一样 */
 function invite(path) { return '欢迎不同车型的车友测试，在「' + path + '」提交报告，帮助更快适配更多车型。'; }
 var AUTHOR = {name: 'shimmerjordan', web: 'github.com/shimmerjordan', repo: 'github.com/shimmerjordan/car-megaphone', mail: 'shimmerjordan@foxmail.com'};
@@ -13,10 +15,11 @@ var AUTHOR = {name: 'shimmerjordan', web: 'github.com/shimmerjordan', repo: 'git
 var WORKS = [
   ['car-outward-speaker', '作者 yonah0704，MIT 许可。本项目在它的代码上修改', 'github.com/yonah0704/car-outward-speaker'],
   ['车外喊话 Pro', '参考了它的功能，代码、图片和声音都是另做的'],
-  ['Kokoro-82M、sherpa-onnx', '合成行车语，Apache 2.0 许可，中文音色数据来自 LongMaoData'],
+  ['Kokoro-82M、sherpa-onnx', '合成行车语，Apache 2.0，音色数据来自 LongMaoData'],
   ['Radio Browser、苹果播客', '搜索电台和播客时用的公开目录'],
   ['QNX Neutrino 官方文档', '车外系统的命令用法'],
-  ['思源黑体、Barlow Condensed', '界面字体，SIL OFL 1.1 许可'],
+  ['engine-sim、brul.app', '声浪参考了它们的方法和玩法，代码、声音、图片都是另做的', 'github.com/ange-yaghi/engine-sim'],
+  ['思源黑体、Barlow 等字体', '界面和仪表用，SIL OFL 1.1 许可'],
   ['自带的趣味提示音', '来自网络，版权归原作者，请勿商用']
 ];
 /* 给本项目提交过代码的人，和 GitHub 上的名单一样。少了谁 contract_test.js 会说 */

@@ -134,7 +134,8 @@ slip() {   # 截图名 car|phone 新包 新包的代号
 
 echo "== Android API $api"
 for w in $WHO; do
-  adb install -r -g "${NEW[$w]}" | tail -1; say $? "$w 装上了"
+  adb uninstall "${PKG[$w]}" > /dev/null 2>&1      # 以前的数据还在的话，使用声明和引导就不会再出来
+  adb install -g "${NEW[$w]}" | tail -1; say $? "$w 装上了"
   adb shell appops set "${PKG[$w]}" SYSTEM_ALERT_WINDOW allow
 done
 declare -A CODE NAME

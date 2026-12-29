@@ -53,6 +53,8 @@ public class TellCheck {
     }
 
     public static void main(String[] a) throws Exception {
+        /* 中途抛了异常，假服务的线程还在，不退出就一直挂着 */
+        Thread.currentThread().setUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() { @Override public void uncaughtException(Thread t, Throwable e) { e.printStackTrace(); System.exit(1); } });
         System.out.println("== 上报问题");
         File zip = File.createTempFile("tell", ".zip"), big = File.createTempFile("tell", ".zip");
         byte[] x = new byte[300000];

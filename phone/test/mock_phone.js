@@ -6,18 +6,21 @@
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
   var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.8.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', noticed: !q.get('notice'), guided: !q.get('guide'), wrong: q.get('wrong') === '1', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, to: q.get('to') || 'out', sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', noticed: !q.get('notice'), guided: !q.get('guide'), wrong: q.get('wrong') === '1', dark: q.get('theme') !== 'light'};
   /** 地址里写了 ?oldcar=，而且比 1.n 还早。没写的，不管版本号写着几，功能都是全的 */
   function old(n) { return !!q.get('oldcar') && +d.version.split('.')[1] < n; }
+  /** 1.10.2 以前：车外放歌是车里车外一起响，不能点歌、去原唱 */
+  function both() { return old(10) || !!q.get('oldcar') && /^1\.10\.[01]/.test(d.version); }
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
    * 地址里 ?new=1 一打开就有新版要问，?new=car 只有车机旧，?next=1.8.0+pre1 新版是哪一版；?new=fell 换过、没起来；?sys=1 得走系统安装器；?oldcar=1.4.0 车机是哪一版；?net=0 上不了网
    */
   var NEXT = q.get('next') || '1.9.0', ask = q.get('new');
-  function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false}; }
+  function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false, old: false}; }
   d.up = {phone: app(ask === 'car' ? NEXT : '1.8.0'), car: app(q.get('first') ? '' : d.version)};
   d.app = d.up.phone.now;
+  d.up.phone.old = q.get('icon') === 'old';
   function found() {
     [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本'; u.size = x[1]; });
   }
@@ -34,8 +37,9 @@
     me();
   }
   var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '车外喊话诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
-  /* 当 K 歌话筒：半秒接通。?guest=1 另一部手机占着车机 */
-  d.sing = {on: false, ready: false, ms: 0, hot: false, vol: 7};
+  /* 当 K 歌话筒：半秒接通。to = in 一直从车内出来，song 跟着歌走；far = 现在从车外出来。?guest=1 另一部手机占着车机 */
+  d.sing = {on: false, ready: false, ms: 0, hot: false, vol: 7, to: 'song', far: false};
+  function far() { return d.sing.ready && d.sing.to === 'song' && !both() && car.d.set.music_on && !car.d.sandbox && !car.d.noext; }
   if (q.get('guest')) { d.phase = 'guest'; d.why = '「小米 14」已连接，请先断开那台手机'; }
   var hold = false, gone = false, speaking = false, rec = false, wave = [], seq = 0, no = 0, sent = [];
   function me() { if (window.__me) window.__me(); }
@@ -91,7 +95,8 @@
   if (q.get('ai')) mind.on();
   if (q.get('carai')) car.mind.on({model: 'Qwen/Qwen3-8B', tail: '9xK1'});
 
-  function busyNow() { d.song = car.d.music.playing; if (!d.busy) return; }
+  /* 歌只在车里放时，喊话话筒的声音还是单独往车外送，不混在歌里 */
+  function busyNow() { d.song = car.d.music.playing && car.d.set.music_on; d.sing.far = far(); }
 
   var api = {
     'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always || d.sing.on ? now() - t0 : 0, bg: brief(), ai: mind.m.on}, d); },
@@ -111,13 +116,19 @@
     'me/sing': function (b) {
       if ('vol' in b) { d.sing.vol = b.vol; return; }
       if (b.on === d.sing.on) return;
-      d.sing.on = b.on; d.sing.ready = d.sing.hot = false; d.sing.ms = 0; t0 = now();
+      d.sing.on = b.on; d.sing.ready = d.sing.hot = d.sing.far = false; d.sing.ms = 0; t0 = now();
+      if (b.on) d.sing.to = b.to || 'song';
       if (!b.on) { car.d.sing.mics = car.d.sing.mics.filter(function (m) { return m.id !== 'm这部手机'; }); return; }
       d.always = false;
       setTimeout(function () { if (!d.sing.on) return; car.join('这部手机', 118); d.sing.ready = true; d.sing.ms = 118; me(); }, 500);
     },
     'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
-    'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { window.__phone.buzzed = (window.__phone.buzzed || 0) + 1; }, 'me/bar': function (b) { d.bar = b; },
+    'me/set': function (b) {
+      Object.assign(d, b);
+      if (b.to === 'in') d.always = hold = d.air = false;
+      if (b.to === 'out' && d.sing.on) api['me/sing']({on: false});
+    },
+    'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { window.__phone.buzzed = (window.__phone.buzzed || 0) + 1; }, 'me/bar': function (b) { d.bar = b; },
     'me/bg': function () { return {bg: back}; },
     'me/bg/take': function (b) { last = car.shelf.map(function (x) { return x[0]; }).indexOf((window.__pickNext || [{}])[0].name); if (last < 0) return {ok: false, error: '图片打不开，请换一张 JPG 或 PNG'}; fresh[b.to] = car.backOf(last); if (b.to !== 'car') fresh.me.frame = SCREEN; else fresh.car.frame = SCREEN; return {bg: fresh[b.to]}; },
     'me/bg/set': function (b) { back = Object.assign({}, b.fresh ? fresh.me : back, b); delete back.fresh; seqB++; under(); return {bg: back}; },
@@ -148,6 +159,7 @@
       if (b.op === 'now') swap(true);
       if (b.op === 'shown') window.__phone.shown = true;
       if (b.op === 'install') window.__phone.installed = true;
+      if (b.op === 'again') window.__phone.again = true;
       if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + NEXT + '.apk', size: d.up.car.size, done: 0, state: 'run', why: '', tap: old(6), open: false});
     },
     'me/logs': function (b) {
@@ -181,6 +193,7 @@
       var out = Object.assign({ok: true}, f(r.body) || {});
       /* 老的车机端：1.6 以前没有放歌的开关，歌一直能放；1.7 以前没有最近说过的、换背景、车辆信号；1.8 以前只能识别三种，没有 AI 和记忆库 */
       /* 1.10 以前歌只能车里车外一起放，没有 K 歌话筒 */
+      if (r.path === 'car/state' && both()) delete out.ktv;
       if (r.path === 'car/state' && old(10)) { delete out.sing; delete out.mics; }
       if (r.path === 'car/music' && old(10)) { delete out.sing; if (out.play.out === 'in') out.play = Object.assign({}, out.play, {out: 'off'}); }
       if (r.path === 'car/state' && old(6)) delete out.music;

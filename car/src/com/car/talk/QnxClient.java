@@ -109,11 +109,12 @@ public class QnxClient {
     }
 
     private void connectOnce() throws IOException {
-        varsSet = false;
+        varsSet = flowSet = false;
         if (last != null && last != this) throw new IOException("软件正在退出");
         sock = new Socket();
         OPEN.add(sock);
         sock.connect(new InetSocketAddress(host, port), 3000);
+        sock.setTcpNoDelay(true);
         sock.setSoTimeout(20000);
         in = sock.getInputStream();
         out = sock.getOutputStream();
@@ -509,13 +510,16 @@ public class QnxClient {
     /** 每发 2KB 歇一下，终端来不及收就会丢字。3 毫秒是上游在实车上用的，丢过字就加倍 */
     private static volatile int gapMs = 3;
 
+    private void vars() throws IOException {
+        if (varsSet) return;
+        run(TTY_VAR, 3000);
+        run(AWK_VAR, 3000);
+        varsSet = true;
+    }
+
     private String send(byte[] data, String remote, int seek, int timeoutMs) throws IOException {
         boolean old = way == 2;
-        if (!varsSet) {
-            run(TTY_VAR, 3000);
-            run(AWK_VAR, 3000);
-            varsSet = true;
-        }
+        vars();
         int n = ++uploadSeq;
         plain.reset();
         sendLine(old ? buildUploadSetupEof(remote, n) : buildBlockWrite(remote, seek, n, data.length * 2));
@@ -544,6 +548,69 @@ public class QnxClient {
         plain.reset();
         if (said.contains("CTBAD_")) throw new NotWritten();      // 没收完的数据会被当成命令，这条连接也不能再用
         return said;
+    }
+
+    // ------------------------------------------------------------------
+    // 一条命令一直开着，声音一块一块往文件里接着写（见 ExtStream 的低延迟）
+    // ------------------------------------------------------------------
+
+    /**
+     * 收的那头：一块 12 行十六进制，后面跟一行「=第几块」。看到这一行就把手里的写出去，回一声 CTF_第几块_。
+     * 少了字的行不要，那一块用静音补齐，后面的不会错位；没有声音的块只发「=第几块」。
+     */
+    static final String FLOW_VAR = "CTF='BEGIN{print g>e} /^" + HEX_END + "$/{exit} /^=/{k=substr($0,2)+0;for(;T<k*" + BLOCK + ";T++)printf \"%c\",0;"
+            + "fflush();print \"CTF_\" k \"_\">e} length($0)==128{for(i=1;i<128;i+=2)printf \"%c\",strtonum(\"0x\" substr($0,i,2));T+=64}'";
+    private static final java.util.regex.Pattern FLOWED = java.util.regex.Pattern.compile("CTF_(\\d+)_");
+    private boolean flowSet;
+    private int flowed;
+    private long flowAt;
+
+    static String buildFlow(String remote, int seek, int n) {
+        return "stty $CTT; awk -v e=/dev/stderr -v g=CT\"\"GO_\"\"" + n + "\"\"_ \"$CTF\" | dd of=" + remote + " bs=" + BLOCK + " seek=" + seek
+                + " conv=notrunc 2>/dev/null; stty -icanon; echo CT\"\"OK_\"\"" + n + "\"\"_";
+    }
+
+    /** 从第 seek 块起接着写，直到 {@link #flowEnd}。中间这条连接不能干别的；出了错只能关掉 */
+    synchronized void flowOpen(String remote, int seek, int timeoutMs) throws IOException {
+        vars();
+        if (!flowSet) { run(FLOW_VAR, 3000); flowSet = true; }
+        int n = ++uploadSeq;
+        plain.reset();
+        sendLine(buildFlow(remote, seek, n));
+        if (!waitFor("CTGO_" + n + "_", timeoutMs)) throw new IOException("车外写入未就绪");
+        plain.reset();
+        flowed = 0;
+    }
+
+    /** 送一块。@param b 768 字节，空 = 静音 @param k 第几块，从 1 数起 */
+    synchronized void flowPut(byte[] b, int k) throws IOException {
+        byte[] hex = b == null ? new byte[0] : toHex(b), end = ("=" + k + "\n" + PAD).getBytes(StandardCharsets.ISO_8859_1);
+        byte[] all = java.util.Arrays.copyOf(hex, hex.length + end.length);
+        System.arraycopy(end, 0, all, hex.length, end.length);
+        put(all, 0, all.length, 1500);
+    }
+    private static final String PAD = String.format("%64s\n", "");
+
+    /** 读回执，读到 until 这一刻为止。@return 写到第几块了 */
+    synchronized int flowRead(long until) throws IOException {
+        for (long left; (left = until - System.currentTimeMillis()) > 0; ) {
+            sock.setSoTimeout((int) Math.min(500, left));
+            try { pump(); } catch (java.net.SocketTimeoutException e) { continue; }
+            java.util.regex.Matcher m = FLOWED.matcher(said());
+            int end = 0;
+            while (m.find()) { flowed = Math.max(flowed, Integer.parseInt(m.group(1))); end = m.end(); flowAt = System.currentTimeMillis(); }
+            if (end > 0) { byte[] rest = java.util.Arrays.copyOfRange(plain.toByteArray(), end, plain.size()); plain.reset(); plain.write(rest, 0, rest.length); }
+        }
+        return flowed;
+    }
+
+    /** 最近一次回执什么时候到的 */
+    long flowAt() { return flowAt; }
+
+    synchronized void flowEnd(int timeoutMs) throws IOException {
+        put((HEX_END + "\n").getBytes(StandardCharsets.ISO_8859_1));
+        if (!waitFor(okMark(uploadSeq) + "_", timeoutMs)) throw new IOException("车外写入超时");
+        plain.reset();
     }
 
     public boolean isOpen() { return sock != null && !sock.isClosed(); }

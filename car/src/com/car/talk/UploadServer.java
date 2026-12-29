@@ -37,7 +37,7 @@ import java.util.concurrent.Executors;
  *   GET  /get              同一个网页，打开就下载手机端
  *   GET  /api/list         已有的音效和传来的歌
  *   POST /up?name=         传一段音效，进音效库
- *   POST /up_song?name=    传一首歌，按原文件保存
+ *   POST /up_song?name=    传一首歌、一个 MV、一份歌词，按原文件保存
  *   POST /del?id=          删音效
  *   POST /del_song?name=   删歌
  *   GET  /dl?id=           把音效存回手机
@@ -49,7 +49,7 @@ public class UploadServer {
 
     private static final String TAG = "UploadServer";
     public static final int PORT = 8088;
-    private static final long MAX_SOUND = 40L * 1024 * 1024, MAX_SONG = 400L * 1024 * 1024;
+    private static final long MAX_SOUND = 40L * 1024 * 1024, MAX_SONG = 1024L * 1024 * 1024;
 
     private final Context ctx;
     private final SoundLib lib;
@@ -165,7 +165,7 @@ public class UploadServer {
                 received(snd.name);
                 json(out, TalkHost.ok().put("name", snd.name));
             } else if (path.equals("/up_song")) {
-                if (len <= 0 || len > MAX_SONG) throw new Exception("歌曲最大 400 MB");
+                if (len <= 0 || len > MAX_SONG) throw new Exception("歌曲最大 1 GB");
                 File f = MusicLib.receive(ctx, name, in, len);
                 MusicEngine.get(ctx).lib.scanAsync();
                 received(f.getName());
@@ -175,7 +175,7 @@ public class UploadServer {
                 json(out, TalkHost.ok());
             } else if (path.equals("/del_song")) {
                 /* 只认目录里真实存在的文件名，带路径的一律找不到 */
-                for (File f : songs()) if (f.getName().equals(name)) f.delete();
+                for (File f : songs()) if (f.getName().equals(name)) MusicLib.delete(f);
                 MusicEngine.get(ctx).lib.scanAsync();
                 json(out, TalkHost.ok());
             } else {
@@ -206,10 +206,10 @@ public class UploadServer {
             a.put(new JSONObject().put("id", s.id).put("name", s.name).put("sec", Math.round(s.dur * 10) / 10.0));
         }
         for (File f : songs()) {
-            if (!f.isFile() || !Formats.song(f.getName())) continue;
-            b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0));
+            if (!f.isFile() || !Formats.tune(f.getName())) continue;
+            b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0).put("words", Lyrics.beside(f) != null));
         }
-        return TalkHost.ok().put("sounds", a).put("songs", b).put("music", TalkHost.get(ctx).musicOn()).put("app", Own.size(APP)).put("ver", AppVersion.TEXT);
+        return TalkHost.ok().put("sounds", a).put("songs", b).put("app", Own.size(APP)).put("ver", AppVersion.TEXT);
     }
 
     /** 手机端安装包跟着车机端一起打包，手机扫码就能装，不用上网 */
@@ -371,19 +371,16 @@ public class UploadServer {
         return out;
     }
 
-    static void scanUsb(int maxDepth, JSONArray out, Want want) {
-        String[] roots = {"/storage", "/mnt/media_rw", "/mnt/usb", "/udisk"};
-        for (String root : roots) {
-            File d = new File(root);
-            if (!d.isDirectory()) continue;
-            File[] kids = d.listFiles();
-            if (kids == null) continue;
-            for (File k : kids) {
-                String n = k.getName();
-                if (n.equals("emulated") || n.equals("self") || n.equals("sdcard0")) continue;
-                walk(k, 0, maxDepth, out, want);
-            }
+    static void scanUsb(int maxDepth, JSONArray out, Want want) { for (File k : disks()) walk(k, 0, maxDepth, out, want); }
+
+    /** 插着的 U 盘、存储卡 */
+    static List<File> disks() {
+        List<File> a = new ArrayList<File>();
+        for (String root : new String[]{"/storage", "/mnt/media_rw", "/mnt/usb", "/udisk"}) {
+            File[] kids = new File(root).listFiles();
+            if (kids != null) for (File k : kids) if (!k.getName().matches("emulated|self|sdcard0")) a.add(k);
         }
+        return a;
     }
 
     /** 车机本地放音频的几个目录。App 自己存的音效不算，那些已经在音效页里了 */

@@ -59,6 +59,8 @@ final class CarLog {
     /** 两边的灯最近一次一起亮起来是什么时候，0 = 没见过。人在车外锁车、解锁，灯才会这样闪；车自己落锁、自己开锁都不闪 */
     volatile long flashAt;
     volatile float kmh = -1;
+    /** 实时车速：配置里标了 live 的那条，几十毫秒一个新的 */
+    volatile float pace;
     /** 开起来看出来的：停着时是 0、跑起来是 3，那就是 P R N D 按 0 1 2 3 排 */
     volatile boolean prnd;
     /** 听懂过哪几种 */
@@ -97,7 +99,10 @@ final class CarLog {
         String is = r.of(v);
         boolean on = is.equals("on");
         switch (r.what) {
-            case "": show(r.show, r.unit, CarFile.neat(v, r.scale), now); return false;
+            case "":
+                if (r.live) pace = (float) (CarFile.value(v) * r.scale);
+                show(r.show, r.unit, CarFile.neat(v, r.scale), now);
+                return false;
             case "speed": speed((float) (CarFile.value(v) * r.scale)); return know("speed");
             case "battery": return battery((int) Math.round(CarFile.value(v) * r.scale));
             case "gear":
@@ -172,7 +177,7 @@ final class CarLog {
 
     private boolean power(int v) {
         power = v;
-        if (power == 0) { kmh = 0; belted = null; }      // 仪表灭了，下一趟重新听
+        if (power == 0) { kmh = pace = 0; belted = null; }      // 仪表灭了，下一趟重新听
         return know("power");
     }
 
@@ -183,6 +188,9 @@ final class CarLog {
     }
 
     private boolean know(String what) { heard.add(what); return true; }
+
+    /** 这款车有没有实时车速 */
+    boolean paced() { for (CarFile.Rule r : file.rules) if (r.live) return true; return false; }
 
     /** 换成标准的电源状态：1 断电，3 ACC，4 通电，-1 不知道 */
     int ignition() { return power < 0 ? -1 : power == 0 ? 1 : power == 1 ? 3 : 4; }

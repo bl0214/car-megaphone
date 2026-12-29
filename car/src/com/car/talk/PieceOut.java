@@ -94,6 +94,7 @@ final class PieceOut implements MusicOut {
 
     @Override public void clearOverlay() { track.clearFrom(next); }
     @Override public void setGain(double gain) { track.setGain(gain); }
+    @Override public void redo(int atByte) { }                  // 到了才取，自然就是新的
     @Override public boolean checkAlive() { return !stopped && !dead; }
 
     @Override public void stop() {

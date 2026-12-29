@@ -8,7 +8,7 @@ const read = (f, r) => fs.readFileSync(path.join(r || ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
 const carJava = f => read('src/com/car/talk/' + f + '.java', CAR), update = read('../shared/src/com/car/talk/link/Update.java');
-const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), every = learn + mind + auto + guide + credit + jig + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), song = read('assets/ui/song.js'), every = learn + mind + auto + guide + credit + jig + song + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -23,8 +23,10 @@ const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.js
 win.window = win;
 vm.runInNewContext(read('test/mock_host.js', CAR), win);
 vm.runInNewContext(read('test/mock_phone.js'), win);
-const calls = [].concat(...(ui.match(/\bapi\([^,)]+/g) || []).map(s => all(/'((?:me|car)\/[\w/]+)'/g, s)));
+const calls = [].concat(...(ui.match(/\bapi\([^,)]+/g) || []).map(s => all(/'((?:me|car)\/[\w/]*\w)'/g, s)));
 const me = calls.filter(x => x.startsWith('me/')), car = calls.filter(x => x.startsWith('car/')).map(x => x.slice(4));
+/* 放歌的接口都从 songApi、songSet 走，前面的 music/ 它们自己加 */
+car.push(...[].concat(...every.match(/\bsong(?:Api|Set)\([^,)]+/g).map(s => all(/'(\w+)'/g, s))).map(x => 'music/' + x));
 /* 对 AI 设置、合记忆库是手机的原生代码自己去问车机的，页面不经手 */
 car.push(...all(/link\.call\("([\w/]+)"/g, Object.values(java).join('\n')));
 const uMe = [...new Set(me)], uCar = [...new Set(car)], host = all(/case "(me\/[\w/]+)"/g, java.Host), pl = carJava('PhoneLink');
@@ -34,8 +36,9 @@ check(uMe.length > 15 && !lack(uMe, host).length, '用到的手机接口原生�
 check(!lack(host, uMe).length, '手机原生没有多余的接口', lack(host, uMe).join(' '));
 check(!lack(uMe, Object.keys(win.__phone.api)).length, '假接口都有', lack(uMe, Object.keys(win.__phone.api)).join(' '));
 check(uCar.length > 20 && !lack(uCar, open).length, '用到的车机接口都对手机开放', lack(uCar, open).join(' ') || uCar.length + ' 个');
-/* diag：1.0.0 的手机端还在用，现在的手机端改成导出日志了 */
-check(!lack(open, uCar.concat('diag')).length, '车机没有对手机多开放什么', lack(open, uCar.concat('diag')).join(' '));
+/* 只有旧手机端还在用的：diag 是 1.0.0 的，现在改成导出日志了；music/align 是 1.10.1 以前对齐车里车外用的，现在只从一边出声 */
+const OLD = ['diag', 'music/align'];
+check(!lack(open, uCar.concat(OLD)).length, '车机没有对手机多开放什么', lack(open, uCar.concat(OLD)).join(' '));
 check(!lack(open, native).length, '开放的接口车机真的有', lack(open, native).join(' '));
 check(!open.some(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)), '开车里话筒、改连接参数、恢复默认设置都不开放', open.filter(x => /^(rec|log|channel|sig|phone|reset|talk\/start|file)/.test(x)).join(' '));
 
@@ -55,11 +58,11 @@ mock['music/play']({id: 'm1'});
 mock.play({ref: 'lib:s1'});
 const mindJs = read('../shared/src/com/car/talk/link/Mind.java'), md = win.__phone.api['me/mind']({}), mindPut = puts(mindJs.slice(mindJs.indexOf('JSONObject json()'), mindJs.indexOf('private synchronized int begin')));
 check(!lack(Object.keys(md), mindPut.concat('ok', 'car')).length && !lack(Object.keys(md.car), puts(java.Twin)).length, 'AI 助手的字段原生都给', Object.keys(md.car).join(' '));
-const data = {S: mock.state(), U: mock.setup(), M: mock.music({}).play, C: mock.scene().scene};
+const data = {S: mock.state(), U: mock.setup(), M: mock.music({}).play, K: mock.music({}).sing, LY: mock['music/lyrics'](), C: mock.scene().scene}, shows = song + ui;
 Object.keys(data).forEach(k => {
   const o = data[k], wrong = [];
-  ui.replace(new RegExp('\\b' + k + '\\.(\\w+)(?:\\.(\\w+))?', 'g'), (m, a, b, at) => {
-    if (/[\w.$]/.test(ui[at - 1])) return m;
+  shows.replace(new RegExp('\\b' + k + '\\.(\\w+)(?:\\.(\\w+))?', 'g'), (m, a, b, at) => {
+    if (/[\w.$]/.test(shows[at - 1])) return m;
     if (!(a in o) && !(k === 'S' && a === 'at')) wrong.push(m);
     else if (b && o[a] && typeof o[a] === 'object' && !Array.isArray(o[a]) && !(b in o[a])) wrong.push(m);
     return m;
@@ -69,7 +72,7 @@ Object.keys(data).forEach(k => {
 const th = carJava('TalkHost'), sb = th.slice(th.indexOf('private JSONObject settings('), th.indexOf('private JSONObject settings(') + 2200);
 const keys = all(/\b(?:seg|sw)\('car\.(\w+)'/g, ui).concat('ball_op', 'say_who', 'mode');
 check(keys.length > 8 && keys.every(k => sb.includes('"' + k + '"')), '每个车机设置项车机都会存', keys.filter(k => !sb.includes('"' + k + '"')).join(' ') || keys.join(' '));
-const mine = all(/\b(?:seg|sw)\('me\.(\w+)'/g, ui).concat('mode'), sett = java.Host.slice(java.Host.indexOf('case "me/set"'), java.Host.indexOf('case "me/mic"'));
+const mine = all(/\b(?:seg|sw)\('me\.(\w+)'/g, ui).concat('mode', 'to'), sett = java.Host.slice(java.Host.indexOf('case "me/set"'), java.Host.indexOf('case "me/mic"'));
 check(mine.every(k => sett.includes('"' + k + '"')), '每个手机设置项手机都会存', mine.join(' '));
 
 console.log('== 手机和车机之间的话');
@@ -85,15 +88,15 @@ const pf = carJava('PhoneFiles'), puts1 = [...new Set(all(/\bsend:(\w+)'/g, ui).
 check(puts1.length >= 8 && puts1.every(k => pf.includes('case "' + k + '":')), '手机会传的车机都会收', puts1.filter(k => !pf.includes('case "' + k + '":')).join(' ') || puts1.join(' '));
 check(/j\.kind = "log"/.test(java.Files) && /"log"\.equals\(kind\)/.test(pf), '车机会给日志');
 check(!lack(all(/\bb\.(\w+)/g, back2).concat(all(/\b(?:BG|CB)\.(\w+)/g, ui)), all(/put\("(\w+)"/g, read('../shared/src/com/car/talk/link/Backdrop.java'))).length, '背景的字段原生都给');
-check(/<script src="back\.js"><\/script>\s*<script src="jig\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景、长按排一排，再装界面');
+check(/<script src="back\.js"><\/script>\s*<script src="jig\.js"><\/script>\s*<script src="song\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景、长按排一排、唱歌，再装界面');
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back: back2, learn, mind, auto, guide, credit, jig, ui});
+const twin = require('../../tools/dups.js')({back: back2, learn, mind, auto, guide, credit, jig, song, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
-const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
+const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')) + song.slice(song.indexOf('var SongDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, song + ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
-const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every).concat(all(/\bbtn\('[^']*'(?: \+ \w+)?, [^()]*?, '[\w ]*', '(\w+)'\)/g, ui));
+const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every).concat(all(/\bbtn\('[^']*'(?: \+ \w+)?, [^()]*?, '[\w ]*', '(\w+)'\)/g, song + ui));
 check(icons.length > 10 && !lack(want, icons).length, '用到的图标都画了', lack(want, icons).join(' '));
 const back = [...new Set([].concat(...Object.values(java).map(s => all(/\bjs\("(?:window\.\w+&&)?(\w+)\(/g, s))))];
 check(back.length >= 4 && back.every(n => new RegExp('window\\.' + n + '\\b|function ' + n + '\\(').test(ui)), '原生回调的函数页面都有', back.join(' '));

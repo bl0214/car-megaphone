@@ -184,7 +184,7 @@ public class GateCheck {
         System.out.println(String.format("        （不加这条规矩的话：开了 %.0f 次，说完 %.1f 秒后还有声音）", k[0], k[1] - 3 - len));
 
         /* 手机就在车外喇叭旁边：传回来的和说话声差不多响、甚至更响，那条规矩拦不住，会一直绕下去 */
-        int loops = 0, caught = 0, blind = 0;
+        int loops = 0, caught = 0, near = 0, blind = 0;
         double slow = 0, late = 0;
         for (double db : new double[]{-4, 0, 6, 12}) for (double delay : new double[]{0.9, 1.3, 1.8, 2.4, 3.5, 5.0}) {
             k = circle(say, 3, 60, db, delay, true, 0);
@@ -193,10 +193,11 @@ public class GateCheck {
             k = circle(say, 3, 40, db, delay, true, 1);
             if (delay < 4 && k[2] > 0 && k[1] <= k[2]) { caught++; slow = Math.max(slow, k[2] - 3 - len); }
             k = circle(say, 3, 60, db, delay, true, delay < 4 ? 2 : 1);
+            if (db > 0) near++;
             if (db > 0 && k[2] > 0) { blind++; late = Math.max(late, k[2] - 3 - len); }
         }
         check(loops >= 6 && caught >= 8 && slow < 9, String.format("手机贴着车外喇叭，放出来的又被听见：%d 次绕起圈来，认出 %d 次，最慢说完 %.1f 秒后停下", loops, caught, slow));
-        check(blind == 11 && late < 32, String.format("隔 5 秒才传回来的、声音变得认不出来的，只要一直响：%d 次都停下，最慢说完 %.1f 秒", blind, late));
+        check(near >= 10 && blind == near && late < 32, String.format("隔 5 秒才传回来的、声音变得认不出来的，只要一直响：%d 次都停下，最慢说完 %.1f 秒", blind, late));
 
         /* 只看车外响了多久：一直响的半分钟就停；人说话有停顿，说多久都不算 */
         Round only = new Round();

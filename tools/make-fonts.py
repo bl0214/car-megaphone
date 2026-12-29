@@ -17,7 +17,7 @@ for hi in range(0xB0, 0xD8):
     for lo in range(0xA1, 0xFF):
         try: chars.add(bytes([hi, lo]).decode('gb2312'))
         except UnicodeDecodeError: pass
-for f in [*root.glob('assets/ui/*.*'), *root.glob('assets/lockchime/index.json'), *root.glob('src/**/*.java')]:
+for f in [*(root / 'assets/ui').glob('*.[jhc]*'), *root.glob('assets/ui/dash/*.js'), *root.glob('assets/lockchime/index.json'), *root.glob('src/**/*.java')]:
     chars |= set(f.read_text('utf-8'))
 chars |= set(map(chr, range(0x20, 0x7F))) | set('，。、；：？！“”‘’（）《》「」—…·～￥％＋－×')
 

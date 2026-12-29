@@ -626,7 +626,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     }
 
     /** 1 断电，3 ACC，4 通电，-1 不知道 */
-    private int ignition() {
+    int ignition() {
         Sig x = sigs.get("power");
         Boolean off = x == null ? null : x.state(System.currentTimeMillis());
         return off != null ? off ? 1 : 4 : VehicleMonitor.ignition() >= 0 ? VehicleMonitor.ignition() : car.ignition();
@@ -685,6 +685,12 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     int kmh() {
         float v = VehicleMonitor.speedKmh();
         return Math.round(v >= 0 ? v : car.kmh);
+    }
+
+    /** 实时车速，声浪跟着它走；-1 = 这款车没有。不动的时候不会报，没听到过就是停着 */
+    float pace() {
+        float v = VehicleMonitor.speedKmh();
+        return car.paced() ? car.pace : v;
     }
 
     private Boolean locked() {

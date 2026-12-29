@@ -146,7 +146,11 @@ public class FileCheck {
         check(shown.contains("左前胎压=276kPa") && shown.contains("充电功率=6kW") && shown.contains("续航=510km") && shown.contains("剩余充电时间=254小时") && shown.contains("右后胎压=kPa") && shown.contains("电池电压=348.25V 电池电流=-21.2A 小电瓶电压=13.9V"), "只拿来看的：" + shown);
         check(CarFile.neat("0.500000", 1).equals("0.5") && CarFile.neat("100", 1).equals("100") && CarFile.neat("100", 0.1).equals("10") && CarFile.neat("-0.001", 1).equals("0") && CarFile.neat("300", 10).equals("3000"), "给人看的数最多两位小数");
         check(!c.line(raw("OTHER.9", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 7000) && c.locked == null, "同样的字，别的程序打的不算");
+        c.line(raw("avasSvr.1749122", "[signalAdapter][222]ESP_FD2_VehSpd value:0.000000"), 7100);
+        float slow = c.kmh;
+        check(c.paced() && !c.line(raw("avasSvr.1749122", "[signalAdapter][222]ESP_FD2_VehSpd value:7.143750"), 7200) && Math.abs(c.pace - 7.14f) < 0.01 && c.kmh == slow, "实时车速只给声浪用，不影响场景的判断：" + c.pace);
         CarLog n = new CarLog(stock);
+        check(!n.paced(), "没写实时车速的车，用不了「跟随车速」");
         check(!n.line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1) && n.heard.isEmpty() && n.shown().isEmpty() && n.lever().isEmpty(), "其他车型什么都不认");
         check("off".equals(tank.says("belt", "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@3", "1")) && tank.says("belt", "log:X HMI # doorWarn=# seatWarn=#@2", "1") == null
                 && "R".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]TCU#_TGS_LEVER value:#@3", "7")), "识别出来的和规则是同一行，看得出来");

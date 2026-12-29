@@ -216,7 +216,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     /** 这会儿不能在车外响的原因，能响就是空 */
     private String skip(String key) {
         ExtPlayer.Job cur = ExtPlayer.get().current();
-        return BallTalk.isLive() ? "正在喊话，未播放" : level() == 0 ? MUTE : cur != null && cur.kind != ExtPlayer.SCENE && !"reverse".equals(key) ? "正在播放其他声音，未播放" : "";
+        return BallTalk.isLive() ? "正在喊话，未播放" : level() == 0 ? MUTE : !"reverse".equals(key) && Howl.get(app).outside() ? "正在播放声浪，未播放" : cur != null && cur.kind != ExtPlayer.SCENE && !"reverse".equals(key) ? "正在播放其他声音，未播放" : "";
     }
 
     /** 自动播放里的一段短声音，和场景音走一条路，音量也是同一个。@return 怎么样了 */
@@ -284,29 +284,30 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         }
     }
 
-    /** 识别信号、试车时的一句提示，念完才返回。车里车外一起念：人可能在车上，也可能下了车 */
+    /** 识别信号、试车时的一句提示，念完才返回。车里车外一起念：人可能在车上，也可能下了车。音量跟场景走 */
     @Override public void say(String cue, boolean outside) {
         final Clip c = Phrases.cue(app, cue);
         if (c == null) return;
+        final int vol = cueLevel();
         Thread in = new Thread(new Runnable() {
-            @Override public void run() { LocalSpeaker.remind(app, Render.cabin(c, Render.gain(8)), c.rate, null); }
+            @Override public void run() { LocalSpeaker.remind(app, Render.cabin(c, Render.gain(vol)), c.rate, null); }
         }, "cue");
         in.start();
         try {
             if (outside && !TalkHost.isSandbox() && !BallTalk.isLive()) {
                 ExtPlayer.Job j = new ExtPlayer.Job(ExtPlayer.SCENE, "cue:" + cue, "提示");
                 j.busyWaitMs = 1500;
-                ExtPlayer.get().play(j, spoken(c));
+                ExtPlayer.get().play(j, spoken(c, vol));
             }
             in.join(5000);
         } catch (IOException e) { Log.w(TAG, "车外念不了提示: " + e.getMessage()); }
         catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
-    private static ExtPlayer.Pcm spoken(final Clip c) {
+    private static ExtPlayer.Pcm spoken(final Clip c, final int vol) {
         return new ExtPlayer.Pcm() {
             @Override public int ms() { return c.ms(); }
-            @Override public byte[] get(int rate) { return Render.out(c, 8, rate); }
+            @Override public byte[] get(int rate) { return Render.out(c, vol, rate); }
         };
     }
 
@@ -376,6 +377,8 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
     // ---------------------------------------------------------------- 声音
 
     int level() { return sp.getInt("scene_level", WavUtil.SFX_VOLUME_DEFAULT); }
+    /** 识别的每一步都要听提示，场景静音时按最小的念 */
+    private int cueLevel() { return Math.max(1, level()); }
     private int lowAt() { return sp.getInt("scene_low_at", 20); }
     private boolean loops(String key) { return sp.getBoolean("scene_loop_" + key, LOOPED.contains(key)); }
 

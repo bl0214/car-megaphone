@@ -72,7 +72,7 @@ final class PhoneFiles {
         if (("sound".equals(kind) || "voice".equals(kind) || "play".equals(kind)) && size > 40 * MB) throw new IOException("超过 40 MB，请作为歌曲传");
         if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB");
         if ("bg".equals(kind) && size > 320 * MB) throw new IOException("视频太大，请剪短");
-        if ("song".equals(kind) && size > 400 * MB) throw new IOException("超过 400 MB");
+        if ("song".equals(kind) && size > 1024 * MB) throw new IOException("超过 1 GB");
         if ("update".equals(kind) && size > 100 * MB) throw new IOException("这不是「车外喊话」的安装包");
     }
 
@@ -170,7 +170,7 @@ final class PhoneFiles {
         File[] a = ("song".equals(kind) ? MusicLib.uploadDir(c) : downloads()).listFiles();
         if (a == null) return new File[0];
         int n = 0;
-        for (File f : a) if (f.isFile() && !f.getName().startsWith(".")) a[n++] = f;
+        for (File f : a) if (f.isFile() && !f.getName().startsWith(".") && !("song".equals(kind) && MusicLib.words(f.getName()))) a[n++] = f;
         a = Arrays.copyOf(a, n);
         Arrays.sort(a, new Comparator<File>() {
             @Override public int compare(File x, File y) { return Long.compare(y.lastModified(), x.lastModified()); }
@@ -188,7 +188,8 @@ final class PhoneFiles {
     }
 
     private static void del(Context c, String kind, String name) throws IOException {
-        if (!find(c, kind, name).delete()) throw new IOException("删除失败");
+        File f = find(c, kind, name);
+        if (!("song".equals(kind) ? MusicLib.delete(f) : f.delete())) throw new IOException("删除失败");
         if ("song".equals(kind)) MusicEngine.get(c).lib.scanAsync();
     }
 

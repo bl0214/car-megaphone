@@ -21,8 +21,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * 声音有三个去处：
  *   · 松手播出：先整段录着，松手才处理、播放。播的时候麦克风是关的，没有回声，所以能开到最响；
- *   · 实时，车外没在放歌：LiveTalk 分片推过去，一秒左右车外出声；
- *   · 车外正在放歌：交给 MusicEngine，按说（唱）的那一刻叠到歌里，歌不断。
+ *   · 实时，车外没在放歌：LiveTalk 推过去，手机的话筒半秒左右车外出声，车机的话筒一秒左右；
+ *   · 车外正在放歌：交给 MusicEngine 叠到歌里，歌压低，不断。
  *
  * 不管从哪里打开的，没人来关也会自己关，见 {@link AutoOff}。
  */
@@ -36,6 +36,8 @@ final class BallTalk {
     /** 首两片 480 ms，之后 960 ms：先出声再拉长，摊薄每片的固定开销 */
     private static final int FIRST_MS = 480;
     private static final int STD_MS = LiveTalk.CHUNK_MS;
+    /** 手机的话筒：处理是连着的，切小片不影响声音，车外能早点响 */
+    private static final int NEAR_MS = 96;
 
     /** 当前正在进行的会话（同一时刻只允许一条） */
     static volatile BallTalk CURRENT;
@@ -58,9 +60,9 @@ final class BallTalk {
         final boolean voice;
         Out(byte[] pcm, boolean voice) { this.pcm = pcm; this.voice = voice; }
     }
-    private static final Out END = new Out(new byte[0], false);
+    private static final Out END = new Out(new byte[0], false), GAP = new Out(new byte[0], false);
     /** 还没接通时先攒着，最多攒这么多片（七秒多）：第一次连车外要一两秒，丢了就是开头几个字 */
-    private static final int WAITING = 9;
+    private static final int WAITING = 9, NEAR = STD_MS / NEAR_MS;
 
     private final Context app;
     /** 什么时候该自己关 */
@@ -72,7 +74,7 @@ final class BallTalk {
     /** 不为空 = 松手播出，录到的都先存在这里 */
     private final ByteArrayOutputStream take;
     private volatile Listener listener;
-    private final BlockingQueue<Out> queue = new ArrayBlockingQueue<Out>(WAITING + 1);
+    private final BlockingQueue<Out> queue = new ArrayBlockingQueue<Out>(WAITING * NEAR + 1);
 
     private final AtomicBoolean stopping = new AtomicBoolean();
     private volatile boolean stopFlag;
@@ -236,6 +238,7 @@ final class BallTalk {
         /* 喊话优先：正在放的音效、场景音先停 */
         startThread = new Thread(new Runnable() {
             @Override public void run() {
+                Howl.free();
                 ExtPlayer.get().stop(400);
                 if (take != null) {
                     /* 录着的时候就把车外喇叭叫醒，松手马上能放，开头也不缺 */
@@ -281,9 +284,9 @@ final class BallTalk {
         if (fail.length() > 0) return false;
         try {
             if (TalkHost.isSandbox()) {
-                local = new LocalSpeaker(OUT_RATE);
+                local = new LocalSpeaker(OUT_RATE, phone != null ? 200 : 500);
             } else {
-                LiveTalk s = new LiveTalk();
+                LiveTalk s = new LiveTalk(true, phone != null);
                 s.start();
                 s.onSent(new LiveTalk.Sent() {
                     @Override public void sent(byte[] pcm, long at) { LiveGain g = gain; if (g != null) g.played(pcm, at); }
@@ -322,7 +325,6 @@ final class BallTalk {
     private RateStream songConv, nearConv;
     private LiveLoud loud;
     private Loud near;
-    private long songBase;
 
     private void recordLoop() {
         Mic mic = phone;
@@ -344,6 +346,8 @@ final class BallTalk {
                     acc.reset();
                     pieces = 0;
                     gap = true;
+                    while (queue.size() > WAITING * NEAR - 1) queue.poll();
+                    queue.offer(GAP);
                     continue;
                 }
                 if (n == 0) continue;
@@ -403,7 +407,7 @@ final class BallTalk {
         return Math.abs(at - guess) < 300 ? at : guess;
     }
 
-    private int pieceBytes(int pieces) { return REC_RATE * (pieces < 2 || song() != null ? FIRST_MS : STD_MS) / 1000 * 2; }
+    private int pieceBytes(int pieces) { return phone != null ? REC_RATE * NEAR_MS / 1000 * 2 : REC_RATE * (pieces < 2 || song() != null ? FIRST_MS : STD_MS) / 1000 * 2; }
 
     /** 尾片补静音成完整片：不补的话最后半句会被丢掉 */
     private byte[] tail(ByteArrayOutputStream acc, int pieces) {
@@ -423,17 +427,13 @@ final class BallTalk {
         }
         MusicEngine m = song();
         byte[] raw;
-        long nano = 0;
         if (m != null) {
             /* 叠到歌上的人声要一片接一片没有缝，用能跨片衔接的转换器 */
             if (songConv == null) {
                 songConv = new RateStream(REC_RATE, 1, OUT_RATE, false);
-                songBase = first;
-                m.voiceStart(phone != null);
+                m.voiceStart();
             }
-            long at = songBase + songConv.produced() * REC_RATE / OUT_RATE;
             raw = songConv.feed(pcm16k, pcm16k.length);
-            nano = mic.nano(at, read);
         } else {
             songConv = null;
             if (phone == null) raw = TalkHost.resample(pcm16k, REC_RATE, OUT_RATE);
@@ -486,14 +486,14 @@ final class BallTalk {
 
         /* 逐片电平：采集是「进麦克风多少」，输出是「送去车外多少」。
            回声/啸叫在这两列上会表现为持续上升，门受压则表现为门值掉到 0.1 附近。 */
-        Log.w(TAG, "片" + n + " 采集=" + TalkHost.dbfs(pRaw) + " 输出=" + TalkHost.dbfs(peak(out))
+        if (phone == null || n % NEAR == 1) Log.w(TAG, "片" + n + " 采集=" + TalkHost.dbfs(pRaw) + " 输出=" + TalkHost.dbfs(peak(out))
                 + (dsp == null ? " 手机" : " 门=" + String.format(java.util.Locale.US, "%.2f", dsp.gate())) + (m != null ? " 叠到歌上" : "") + how);
 
-        if (m != null) m.voice(out, raw, nano, kind() != SING);
+        if (m != null) m.voice(out, spoke, kind() != SING);
         else {
             tap.feed(pcm16k, spoke, kind() == HOLD);
             /* 接通以后队列满了丢最旧，保实时不越拖越久；还没接通时先都留着 */
-            for (int most = live != null || local != null ? LiveTalk.MAX_QUEUE : WAITING; queue.size() >= most; ) queue.poll();
+            for (int most = (live != null || local != null ? LiveTalk.MAX_QUEUE : WAITING) * (phone != null ? NEAR : 1); queue.size() >= most; ) queue.poll();
             queue.offer(new Out(out, spoke));
         }
 
@@ -535,7 +535,8 @@ final class BallTalk {
                 if (!connect()) { end(); return; }
                 LiveTalk s = live;
                 LocalSpeaker spk = local;
-                if (s != null) s.push(c.pcm, OUT_RATE, c.voice);
+                if (c == GAP) { if (s != null) s.gap(); }
+                else if (s != null) s.push(c.pcm, OUT_RATE, c.voice);
                 else if (spk != null) spk.write(c.pcm);
             } catch (Exception e) {
                 Log.w(TAG, "推流中断: " + e.getMessage());

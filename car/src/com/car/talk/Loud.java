@@ -42,7 +42,7 @@ final class Loud {
     private int n = 0, quiet = 0;
     private boolean known;
 
-    /** @param maxUp 最多放大多少倍。整段处理没有啸叫问题可以放开，实时的要留余地 @param drive 压缩之后再推多少倍 */
+    /** @param maxUp 最多放大多少倍。整段处理没有啸叫问题可以放开，实时的要留余地；0 = 已经拉齐过了，不用管 @param drive 压缩之后再推多少倍 */
     Loud(int rate, double maxUp, double drive) {
         this.maxUp = maxUp;
         this.drive = drive;
@@ -81,6 +81,7 @@ final class Loud {
 
     /** 每 10 毫秒看一次平均幅度，决定该放大多少。没人说话时不把底噪抬起来 */
     private void follow(double rms) {
+        if (maxUp == 0) return;
         floor = rms < floor ? floor + 0.2 * (rms - floor) : Math.min(0.02, floor * 1.0008 + 1e-7);
         if (rms > Math.max(0.0015, floor * 3) && rms > level * 0.06) {
             quiet = 0;

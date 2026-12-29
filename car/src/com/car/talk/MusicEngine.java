@@ -1,31 +1,36 @@
 package com.car.talk;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
-import android.media.MediaPlayer;
-import android.media.MediaTimestamp;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
 
 /**
- * 伴奏引擎。默认只在车里放，给 K 歌当伴奏（人声见 {@link Sing}）；
- * 打开「放歌和唱歌」以后，车里放原音质，车外同步放一份，麦克风的声音叠进车外那份里。
- *
- * 怎么做到合拍：
- *   车里比车外早放两秒多。唱的人跟着车里的歌唱，人声带着「唱的那一刻歌放到哪」的位置，
- *   等车外放到同一个位置时，人声已经提前写进去了。所以传输慢一点、快一点都不影响合拍，
- *   只影响车外比车里晚多少。
- *   功放和麦克风本身的延迟由 AlignFinder 从拾到的歌里量出来，自动扣掉。
+ * 放歌。车里响或者车外响，二选一，不同时响：两边传过去的快慢差两秒多，一起响谁也唱不准。
+ *   车里：解出来直接给车内音响（{@link Deck}）；
+ *   车外：解成 8 kHz 一段一段写过去（{@link ExtStream}），喊话、唱歌的声音现写进去。
+ * 去原唱、升降调、已点的歌都归这里管；话筒见 {@link Sing}，画面见 {@link Stage}。
  */
 final class MusicEngine {
     private static final String TAG = "MusicEngine";
@@ -47,23 +52,19 @@ final class MusicEngine {
     private final AudioManager am;
     private Object focusReq;
     private boolean pausedByFocus;
-    /** 只在车里放时，车机的麦克风一开就先停住，说完接着放 */
+    /** 在车里放时，车机的麦克风一开就先停住，说完接着放 */
     private boolean hush;
 
     private volatile MusicLib.Track track;
-    private volatile MediaPlayer mp;
-    private volatile SongPcm pcm;
-    private volatile MixTrack mix;
+    private volatile Deck deck;
     private volatile MusicOut out;
-    private volatile boolean playing, loading, ending, outOn;
-    /** 这首歌车外也放 */
+    private volatile boolean playing, loading, outOn;
+    /** 这一首在车外放 */
     private volatile boolean outside;
     private volatile int pausedMs, durMs;
     private volatile String error = "", outError = "";
     /** 每次换歌、暂停、拖动加一；旧的车外任务发现号码变了就自己收尾 */
     private volatile int gen = 0;
-    private volatile boolean restart;
-    private volatile int lagMs = 0;
     private final Object outLock = new Object();
 
     /** 车外最多连着放多久；停下来歇够这么久，才重新算起 */
@@ -72,49 +73,50 @@ final class MusicEngine {
     private volatile long loudAt, quietAt;
 
     private volatile int level;
-    private volatile int userAlignMs, extraLeadMs;
-
-    /** 人声比歌晚多少毫秒。车机麦克风和手机差得多，各量各的 */
-    private static final class Lag {
-        final String key;
-        final AlignFinder finder = new AlignFinder();
-        volatile int ms;
-        volatile boolean known;
-        Lag(String key, int ms) { this.key = key; this.ms = ms; }
-    }
-    private final Lag carLag, phoneLag;
-    private volatile Lag lag;
-    private int voiceNext = -1, lateRow = 0;
-
     private volatile Thread probing;
+    /** 第一次在车外放，先试一下喇叭，歌等着 */
+    private volatile boolean testing;
+    /** 低延迟以前试过几次没成 */
+    private volatile int tried;
 
     private MusicEngine(Context c) {
         app = c;
         sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
         am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         lib = new MusicLib(c);
-        level = sp.getInt("music_level", WavUtil.VOLUME_DEFAULT);
-        userAlignMs = sp.getInt("music_align", 0);
-        lag = carLag = new Lag("music_lag_auto", sp.getInt("music_lag_auto", 0));
-        phoneLag = new Lag("music_lag_phone", sp.getInt("music_lag_phone", carLag.ms + 90));    // 手机话筒、预读、网络加起来大约晚这么多，唱两句会自己校准
-        extraLeadMs = sp.getInt("music_lead_extra", 0);
+        load();
         HandlerThread t = new HandlerThread("music");
         t.start();
         h = new Handler(t.getLooper());
+        IntentFilter f = new IntentFilter(Intent.ACTION_MEDIA_EJECT);
+        f.addAction(Intent.ACTION_MEDIA_BAD_REMOVAL);
+        f.addDataScheme("file");
+        c.registerReceiver(new BroadcastReceiver() {
+            @Override public void onReceive(Context x, Intent i) { if (i.getData() != null) gone(i.getData().getPath()); }
+        }, f, null, h);
+    }
+
+    void load() {
+        level = sp.getInt("music_level", WavUtil.VOLUME_DEFAULT);
+        cut = sp.getBoolean("song_cut", false);
+        way = sp.getInt("song_way", CUT);
     }
 
     // ---------------------------------------------------------------- 对外
 
     boolean playing() { return playing; }
+    /** 正在放的有没有画面 */
+    boolean film() { Deck d = deck; return d != null && d.film; }
 
-    /** 车外这会儿归伴奏用：喊话、音效都要叠到歌上，不能另起一路 */
-    boolean claims() { return outside && (playing || loading || ending) && outError.length() == 0 && !TalkHost.isSandbox(); }
+    /** 车外这会儿归歌用：喊话、音效都要叠到歌上，不能另起一路 */
+    boolean claims() { return outside && (playing || loading) && !TalkHost.isSandbox(); }
 
     void play(final String id) {
         h.post(new Runnable() {
             @Override public void run() {
                 MusicLib.Track t = lib.find(id);
                 if (t == null) { error = "歌曲不在列表里，请重新扫描"; return; }
+                wait.remove(id);
                 open(t, 0);
             }
         });
@@ -125,9 +127,10 @@ final class MusicEngine {
             @Override public void run() {
                 pausedByFocus = false;
                 if (playing) doPause();
-                else if (track != null) open(track, pausedMs);
+                else if (track != null) resume();
                 else {
-                    MusicLib.Track t = lib.find(sp.getString("music_last", ""));
+                    MusicLib.Track t = next(null);
+                    if (t == null) t = lib.find(sp.getString("music_last", ""));
                     if (t == null && !lib.all().isEmpty()) t = lib.all().get(0);
                     if (t != null) open(t, 0);
                 }
@@ -136,7 +139,7 @@ final class MusicEngine {
     }
 
     void pause() {
-        h.post(new Runnable() { @Override public void run() { pausedByFocus = hush = false; if (playing || loading || ending) doPause(); } });
+        h.post(new Runnable() { @Override public void run() { pausedByFocus = hush = false; if (playing || loading) doPause(); } });
     }
 
     void step(final int d) {
@@ -144,20 +147,33 @@ final class MusicEngine {
             @Override public void run() {
                 MusicLib.Track t = track;
                 /* 放了一会儿再点上一首，先回到这首开头，和一般播放器一样 */
-                if (d < 0 && t != null && posMs() > 4000) { open(t, 0); return; }
-                t = lib.step(t == null ? "" : t.id, d);
+                if (d < 0 && t != null && posMs() > 4000) { jump(0, true); return; }
+                t = d > 0 ? next(t) : lib.step(t == null ? "" : t.id, d);
                 if (t != null) open(t, 0);
             }
         });
     }
 
-    void seek(final int ms) {
+    /** 从头再来 */
+    void again() { h.post(new Runnable() { @Override public void run() { jump(0, true); } }); }
+    void seek(final int ms) { h.post(new Runnable() { @Override public void run() { jump(ms, false); } }); }
+
+    private void jump(int ms, boolean go) {
+        if (track == null) return;
+        int to = Math.max(0, Math.min(Math.max(0, durMs - 1500), ms));
+        Deck d = deck;
+        if (d != null && !outside) { d.seek(to); pausedMs = to; if (go && !playing) resume(); }
+        else if (playing || loading || go) open(track, to);
+        else pausedMs = to;
+    }
+
+    /** 在车里放还是在车外放，改了以后叫：正放着的，从这里接着在那边放 */
+    void moved() {
         h.post(new Runnable() {
             @Override public void run() {
-                if (track == null) return;
-                int to = Math.max(0, Math.min(Math.max(0, durMs - 1500), ms));
-                if (playing) open(track, to);
-                else pausedMs = to;
+                if (track == null || outside == wide()) return;
+                if (playing || loading) open(track, posMs());
+                else { pausedMs = posMs(); drop(); }
             }
         });
     }
@@ -170,128 +186,254 @@ final class MusicEngine {
         if (o != null) o.setGain(gain());
     }
 
-    /** 人声相对伴奏再往后挪多少毫秒（负数往前） */
-    void setAlign(int ms) {
-        userAlignMs = Math.max(-400, Math.min(400, ms));
-        sp.edit().putInt("music_align", userAlignMs).apply();
-        voiceNext = -1;
-    }
-
     int posMs() {
-        MediaPlayer p = mp;
-        if (!playing || p == null) return pausedMs;
-        try { return p.getCurrentPosition(); } catch (IllegalStateException e) { return pausedMs; }
+        Deck d = deck;
+        MusicOut o = out;
+        if (d == null) return pausedMs;
+        if (outside) return outOn && o != null ? o.heardByte() / B : pausedMs;
+        return (int) (d.us() / 1000);
+    }
+    /** 听到第几微秒了，给画面用；-1 = 没在放 */
+    long clock() {
+        Deck d = deck;
+        MusicOut o = out;
+        if (d == null) return -1;
+        return outside ? outOn && o != null ? o.heardByte() * 1000L / B : -1 : d.us();
     }
 
     JSONObject json() {
         JSONObject o = new JSONObject();
         try {
             MusicLib.Track t = track;
+            Deck d = deck;
             if (t == null) t = lib.find(sp.getString("music_last", ""));
             o.put("track", t == null ? JSONObject.NULL : t.json());
             o.put("playing", playing);
             o.put("loading", loading);
             o.put("pos", posMs());
-            o.put("dur", durMs > 0 ? durMs : t == null ? 0 : t.durMs);
+            o.put("dur", durMs > 0 ? durMs : t == null ? 0 : Math.max(0, t.durMs));
             o.put("error", error);
-            o.put("out", !wide() ? "in" : TalkHost.isSandbox() ? "sandbox" : outError.length() > 0 ? "error"
-                    : outOn ? "on" : playing ? "opening" : "off");
+            o.put("out", !sp.getBoolean("music_on", false) ? "in" : TalkHost.isSandbox() ? "sandbox" : outError.length() > 0 ? "error"
+                    : outOn ? "on" : loading ? "opening" : "off");
             o.put("out_error", outError);
-            o.put("lag", outOn ? lagMs : 0);
             o.put("level", level);
-            o.put("align", userAlignMs);
-            o.put("aligned", lag.known);
             o.put("scanning", lib.scanning());
+            o.put("film", d != null ? d.film : t != null && t.film);
+            o.put("cut", cut).put("way", way(d)).put("voices", d == null ? 1 : d.voices).put("mono", d != null && d.mono()).put("key", key);
+            o.put("lyric", words != null).put("wait", waiting()).put("testing", testing);
         } catch (Exception ignore) { }
         return o;
     }
 
-    // ---------------------------------------------------------------- 车里
+    // ---------------------------------------------------------------- 已点
 
-    private boolean wide() { return sp.getBoolean("music_on", false); }
+    private static final int WAIT_MOST = 100;
+    private final List<String> wait = java.util.Collections.synchronizedList(new ArrayList<String>());
 
-    /** 只在车里放时，伴奏的音量自己调；往车外放时车里保持原样 */
-    void trim() {
-        MediaPlayer p = mp;
-        float v = outside ? 1 : Sing.get(app).songGain();
-        if (p != null) try { p.setVolume(v, v); } catch (IllegalStateException ignore) { }
+    /** @param op add 加到最后 / top 下一首就唱 / drop 不唱了 / clear 都不唱了 @return 没做成的原因 */
+    String queue(String op, String id) {
+        if ("clear".equals(op)) { wait.clear(); return null; }
+        if ("drop".equals(op)) { wait.remove(id); return null; }
+        if (lib.find(id) == null) return "歌曲不在列表里，请重新扫描";
+        boolean top = "top".equals(op);
+        if (!top && wait.contains(id)) return "已经点过了";
+        wait.remove(id);
+        if (wait.size() >= WAIT_MOST) return "最多点 " + WAIT_MOST + " 首";
+        if (top) wait.add(0, id); else wait.add(id);
+        /* 没在放歌，点了就唱 */
+        h.post(new Runnable() {
+            @Override public void run() {
+                if (deck != null || loading || pausedMs > 0) return;
+                MusicLib.Track t = next(null);
+                if (t != null) open(t, 0);
+            }
+        });
+        return null;
+    }
+    private JSONArray waiting() throws JSONException {
+        JSONArray a = new JSONArray();
+        for (String id : wait.toArray(new String[0])) { MusicLib.Track t = lib.find(id); if (t != null) a.put(new JSONObject().put("id", id).put("title", t.title).put("artist", t.artist)); }
+        return a;
+    }
+    /** 下一首：先放点了的，没有就按列表往下 */
+    private MusicLib.Track next(MusicLib.Track now) {
+        while (!wait.isEmpty()) { MusicLib.Track t = lib.find(wait.remove(0)); if (t != null) return t; }
+        return now == null ? null : now.id.startsWith("bgm_") ? now : lib.step(now.id, 1);
     }
 
-    private void open(MusicLib.Track t, int fromMs) {
+    // ---------------------------------------------------------------- 原唱、伴奏、升降调
+
+    /** 哪一种是伴奏：消掉人声、左声道、右声道、第 2 条声音、第 1 条声音 */
+    static final int CUT = 0, LEFT = 1, RIGHT = 2, SECOND = 3, FIRST = 4;
+    /** 现在放伴奏；上次选的哪一种；这首歌升降几个半音 */
+    private volatile boolean cut;
+    private volatile int way, key;
+    /** 这首歌单独选过的，-1 = 没选过 */
+    private volatile int own = -1;
+
+    private int way(Deck d) {
+        int w = own >= 0 ? own : way;
+        if (d == null) return w;
+        /* 有两条声音的，多半一条原唱一条伴奏；只有一条的，选不了第几条 */
+        return d.voices > 1 ? own >= 0 || w >= SECOND ? w : SECOND : w >= SECOND ? CUT : w;
+    }
+
+    /** 原唱还是伴奏 */
+    void cut(final boolean on) {
+        h.post(new Runnable() { @Override public void run() { cut = on; sp.edit().putBoolean("song_cut", on).apply(); tone(); } });
+    }
+    void way(final int w) {
+        h.post(new Runnable() {
+            @Override public void run() {
+                way = own = Math.max(CUT, Math.min(FIRST, w));
+                cut = true;
+                sp.edit().putInt("song_way", way).putBoolean("song_cut", true).apply();
+                keep();
+                tone();
+            }
+        });
+    }
+    void key(final int half) {
+        h.post(new Runnable() { @Override public void run() { key = Math.max(-KeyShift.MOST, Math.min(KeyShift.MOST, half)); keep(); tone(); } });
+    }
+
+    private void tone() {
+        Deck d = deck;
+        if (d == null) return;
+        int w = way(d), mode = w == CUT ? cut ? NoVoice.CUT : NoVoice.ALL : w == LEFT || w == RIGHT ? (w == LEFT) == cut ? NoVoice.LEFT : NoVoice.RIGHT : NoVoice.ALL;
+        MusicOut o = out;
+        /* 从头解过来要一会儿，留点时间 */
+        d.tone(mode, key, w >= SECOND && (w == SECOND) == cut ? 1 : 0, !outside ? 0 : outOn && o != null ? o.earliestByte() + 900 * B & ~1 : pausedMs * B);
+    }
+
+    /** 每首歌选过的伴奏、调，记着 */
+    private void keep() {
+        MusicLib.Track t = track;
+        if (t == null) return;
+        try {
+            JSONObject all = tones();
+            all.remove(t.id);
+            if (own >= 0 || key != 0) all.put(t.id, new JSONArray().put(own).put(key));
+            for (Iterator<String> i = all.keys(); all.length() > 300 && i.hasNext(); ) { i.next(); i.remove(); }
+            sp.edit().putString("song_tone", all.toString()).apply();
+        } catch (JSONException ignore) { }
+    }
+    private JSONObject tones() {
+        try { return new JSONObject(sp.getString("song_tone", "{}")); } catch (JSONException e) { return new JSONObject(); }
+    }
+
+    /** 这首歌的歌词，没有就是空 */
+    private volatile Lyrics words;
+    JSONObject lyrics() throws JSONException {
+        MusicLib.Track t = track;
+        Lyrics l = words;
+        return new JSONObject().put("ok", true).put("id", t == null ? "" : t.id).put("timed", l != null && l.timed).put("lines", l == null ? new JSONArray() : l.json());
+    }
+
+    // ---------------------------------------------------------------- 开始、停下
+
+    /** 歌在车外放 */
+    boolean wide() { return sp.getBoolean("music_on", false) && !TalkHost.isSandbox(); }
+
+    /** 在车里放时，伴奏的音量自己调 */
+    void trim() { Deck d = deck; if (d != null) d.volume(Sing.get(app).songGain()); }
+
+    private final Deck.Ear ear = new Deck.Ear() {
+        @Override public void redo(Deck d, int at) { MusicOut o = out; if (d == deck && o != null) o.redo(at); }
+        @Override public void over(final Deck d) { h.post(new Runnable() { @Override public void run() { if (d == deck && playing) songEnd(); } }); }
+        @Override public void bad(final Deck d, final String why) {
+            h.post(new Runnable() { @Override public void run() { if (d != deck) return; pausedMs = posMs(); drop(); playing = loading = false; error = why; } });
+        }
+    };
+
+    /** U 盘在拔了：盘上的文件马上关掉。系统只等几秒，谁还开着就把谁整个结束掉 */
+    private void gone(String disk) {
+        if (disk == null || disk.length() < 2) return;
+        lib.leave(disk);
+        MusicLib.Track t = track;
+        if (t == null || deck == null || !MusicLib.on(disk, t.path)) return;
+        Log.w(TAG, "U 盘拔出，停下");
+        pausedMs = posMs();
+        drop();
+        playing = loading = hush = false;
+        error = "U 盘已拔出";
+    }
+
+    /** 收掉正在放的 */
+    private void drop() {
         gen++;
+        Deck d = deck;
+        deck = null;
+        if (d != null) d.close();
+        Stage.get().song(null);
+    }
+
+    private void open(final MusicLib.Track t, int fromMs) {
+        drop();
         hush = false;
         outside = wide();
-        ending = false;
         playing = false;
-        error = "";
-        outError = "";
-        long rest = !outside || quietAt - loudAt < MOST_MS || TalkHost.isSandbox() ? 0 : quietAt + REST_MS - Fuse.now();
+        error = outError = "";
+        long rest = !outside || quietAt - loudAt < MOST_MS ? 0 : quietAt + REST_MS - Fuse.now();
         if (rest > 0) {
             error = "连续播放太久，请 " + (rest + 999) / 1000 + " 秒后再放";
             return;
         }
         loading = true;
-        boolean same = track != null && t.id.equals(track.id) && mp != null;
+        if (track == null || !t.id.equals(track.id)) {
+            words = null;
+            JSONArray was = tones().optJSONArray(t.id);
+            own = was == null ? -1 : was.optInt(0, -1);
+            key = was == null ? 0 : was.optInt(1);
+        }
         track = t;
         pausedMs = fromMs;
+        final int g = gen;
         try {
-            if (!same) {
-                releasePlayer();
-                MusicLib.materialize(t);
-                final MediaPlayer p = new MediaPlayer();
-                p.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
-                p.setDataSource(t.path);
-                p.prepare();
-                p.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
-                    @Override public void onCompletion(MediaPlayer x) { songEnd(p); }
-                });
-                p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                    @Override public boolean onError(MediaPlayer x, int what, int extra) {
-                        if (p != mp) return true;
-                        error = Formats.bad(track.path);
-                        doPause();
-                        releasePlayer();
-                        return true;
-                    }
-                });
-                mp = p;
-                durMs = Math.max(0, p.getDuration());
-                pcm = new SongPcm(app.getCacheDir(), t.path, durMs);
-                sp.edit().putString("music_last", t.id).apply();
-            }
+            MusicLib.materialize(t);
+            Deck d = new Deck(t.path, outside, fromMs, Math.max(0, t.durMs), ear);
+            deck = d;
+            durMs = d.durMs;
+            tone();
             trim();
+            sp.edit().putString("music_last", t.id).apply();
             requestFocus();
-            if (Math.abs(mp.getCurrentPosition() - fromMs) > 30) {
-                mp.setOnSeekCompleteListener(new MediaPlayer.OnSeekCompleteListener() {
-                    @Override public void onSeekComplete(MediaPlayer x) {
-                        x.setOnSeekCompleteListener(null);
-                        if (x == mp && loading) begin();
-                    }
-                });
-                if (Build.VERSION.SDK_INT >= 26) mp.seekTo(fromMs, MediaPlayer.SEEK_CLOSEST);
-                else mp.seekTo(fromMs);
-            } else {
-                begin();
+            if (outside) out(g, d);
+            else {
+                d.play();
+                h.removeCallbacks(polite);
+                h.postDelayed(polite, 300);
             }
+            d.start();
+            if (!outside) h.post(new Runnable() {
+                @Override public void run() {
+                    if (g != gen || !loading) return;
+                    if (deck.filled()) { loading = false; playing = true; } else h.postDelayed(this, 20);
+                }
+            });
+            if (d.film) Stage.get().song(t.path);
         } catch (Exception e) {
             Log.w(TAG, "打不开 " + t.path + ": " + e);
+            drop();
             loading = false;
-            error = e instanceof IOException && e.getMessage() != null && e.getMessage().contains("找不到")
-                    ? e.getMessage() : new java.io.File(t.path).isFile() ? Formats.bad(t.path) : "找不到歌曲文件，U 盘可能已拔出";
-            releasePlayer();
+            error = e instanceof IOException && e.getMessage() != null ? e.getMessage() : Formats.bad(t.path);
+            return;
         }
+        if (words == null) new Thread(new Runnable() {
+            @Override public void run() {
+                Lyrics l = t.id.startsWith("bgm_") ? null : Lyrics.of(new File(t.path));
+                if (track == t) words = l;
+            }
+        }, "music-words").start();
     }
 
-    private void begin() {
-        MediaPlayer p = mp;
-        if (p == null) return;
-        int from = p.getCurrentPosition();
-        p.start();
-        loading = false;
+    private void resume() {
+        Deck d = deck;
+        if (d == null || outside || wide()) { open(track, pausedMs); return; }
+        requestFocus();
+        d.play();
         playing = true;
-        voiceNext = -1;
-        if (outside) { startOutside(from * B & ~1, System.currentTimeMillis() + leadMs()); return; }
+        hush = false;
         h.removeCallbacks(polite);
         h.postDelayed(polite, 300);
     }
@@ -301,67 +443,43 @@ final class MusicEngine {
             if (outside || !playing && !hush) return;
             boolean mic = TalkHost.get(app).micBusy();
             if (mic && playing) { doPause(); hush = true; }
-            else if (!mic && hush) { open(track, pausedMs); return; }
+            else if (!mic && hush) { resume(); return; }
             h.postDelayed(this, 300);
         }
     };
 
     private void doPause() {
-        MediaPlayer p = mp;
-        if (p != null) {
-            try {
-                if (playing) pausedMs = p.getCurrentPosition();
-                p.pause();
-            } catch (IllegalStateException ignore) { }
-        }
+        pausedMs = posMs();
+        if (outside || loading) drop();
+        else { Deck d = deck; if (d != null) d.pause(); }
         playing = false;
         loading = false;
-        ending = false;
-        gen++;
     }
 
-    private void songEnd(MediaPlayer p) {
-        if (p != mp || !playing) return;
-        ending = true;
+    private void songEnd() {
         playing = false;
         pausedMs = 0;
-        final int g = gen;
-        final MusicLib.Track t = track;
-        /* 车外比车里晚，等它也放完再换下一首 */
-        h.postDelayed(new Runnable() {
-            @Override public void run() {
-                if (g != gen) return;
-                ending = false;
-                MusicLib.Track n = t.id.startsWith("bgm_") ? t : lib.step(t.id, 1);
-                if (n != null) open(n, 0); else gen++;
-            }
-        }, (outOn ? lagMs : 0) + 400);
-    }
-
-    private void releasePlayer() {
-        MediaPlayer p = mp;
-        mp = null;
-        if (p != null) p.release();
-        SongPcm s = pcm;
-        pcm = null;
-        if (s != null) s.close();
-        durMs = 0;
+        MusicLib.Track n = next(track);
+        if (n != null) open(n, 0); else drop();
     }
 
     private void requestFocus() {
+        if (focusReq != null) return;
         AudioManager.OnAudioFocusChangeListener l = new AudioManager.OnAudioFocusChangeListener() {
             @Override public void onAudioFocusChange(int c) {
+                /* 在车外放着，车里换别的听：各放各的，下次放歌再要 */
+                if (outside && c == AudioManager.AUDIOFOCUS_LOSS) { focusReq = null; return; }
                 if (c == AudioManager.AUDIOFOCUS_GAIN) {
-                    if (pausedByFocus && track != null && !playing) open(track, pausedMs);
+                    if (pausedByFocus && track != null && !playing) resume();
                     pausedByFocus = false;
                 } else if (c == AudioManager.AUDIOFOCUS_LOSS || c == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
                     boolean was = playing;
                     if (was) doPause();
                     pausedByFocus = was && c == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT;
+                    if (c == AudioManager.AUDIOFOCUS_LOSS) focusReq = null;            // 被别的软件拿走了，下次放的时候再要
                 }
             }
         };
-        if (focusReq != null) return;
         if (Build.VERSION.SDK_INT >= 26) {
             AudioFocusRequest r = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -379,80 +497,71 @@ final class MusicEngine {
 
     private double gain() { return level * 0.16; }
 
-    private int leadMs() {
-        return (Boolean.FALSE.equals(ExtStream.rewriteOk) ? 2600 : ExtStream.leadMs()) + extraLeadMs;
-    }
-
-    /** @param startByte 车外从曲子哪里开始放；at = 计划开声的时刻 */
-    private void startOutside(final int startByte, final long at) {
-        final int g = gen;
+    private void out(final int g, final Deck d) {
         outOn = false;
-        restart = false;
-        if (TalkHost.isSandbox()) return;
-        final SongPcm src = pcm;
-        final MixTrack m = new MixTrack(src, gain());
-        mix = m;
-        new Thread(new Runnable() {
-            @Override public void run() { session(g, m, startByte, at); }
-        }, "music-out").start();
+        new Thread(new Runnable() { @Override public void run() { session(g, d, new MixTrack(d.ring, gain()), pausedMs * B & ~1); } }, "music-out").start();
     }
 
     /** 一次车外播放从连接到收尾都在这一条线程里，不会和下一次交错 */
-    private void session(int g, MixTrack m, int startByte, long at) {
+    private void session(final int g, Deck d, MixTrack m, int at) {
+        Howl.free();
         synchronized (outLock) {
-            if (g != gen) return;
             for (int tries = 0; g == gen; tries++) {
                 MusicOut o = null;
                 long up = 0;
                 try {
-                    waitProbe();
-                    o = openOut(m, startByte);
+                    waitProbe(g);
                     if (g != gen) break;
-                    out = o;
-                    while (g == gen && System.currentTimeMillis() < at) sleep(Math.min(20, Math.max(1, at - System.currentTimeMillis())));
+                    out = o = Boolean.FALSE.equals(ExtStream.rewriteOk) ? new PieceOut(m, at) : new ExtStream(m, at);
+                    o.open();
                     if (g != gen) break;
                     o.launch();
                     up = System.currentTimeMillis();
                     if (loudAt == 0 || Fuse.now() - quietAt > REST_MS) loudAt = Fuse.now();
-                    lagMs = Math.max(0, posMs() - o.heardByte() / B);
                     outOn = true;
-                    Log.w(TAG, "车外开始放，比车里晚 " + lagMs + "ms");
-                    if (watch(g, o, m)) return;
-                    Log.w(TAG, restart ? "人声总是来不及，加大提前量重开" : "车外播放中断，重开");
+                    if (g == gen) { loading = false; playing = true; }
+                    boolean over = watch(g, o, m, d);
+                    at = o.heardByte();
+                    if (over) return;
+                    Log.w(TAG, "车外播放中断，重开");
                     if (o instanceof ExtStream && ((ExtStream) o).full()) ExtStream.rewriteOk = Boolean.FALSE;
                 } catch (IOException e) {
                     Log.w(TAG, "车外放歌失败: " + e.getMessage());
                     /* 整首放不下就一片一片放，每片只占几十 KB */
                     if (e instanceof QnxClient.NotWritten && !Boolean.FALSE.equals(ExtStream.rewriteOk)) ExtStream.rewriteOk = Boolean.FALSE;
-                    else if (g == gen && tries >= 1) { outError = "车外没有声音：" + TalkHost.plain(e, "连接断开"); return; }
+                    else if (g == gen && tries >= 1) { fail(g, "车外没有声音：" + TalkHost.plain(e, "连接断开")); return; }
                 } finally {
+                    if (outOn && g == gen) pausedMs = at / B;
                     outOn = false;
                     out = null;
                     if (o != null) o.stop();
                     if (up > 0) quietAt = Fuse.now();
                 }
-                if (g != gen || !playing) return;
-                /* 连着断三次就不再试，车里照常放 */
+                if (g != gen) return;
+                /* 连着断三次就不再试 */
                 if (up > 0 && System.currentTimeMillis() - up > 30000) tries = 0;
-                if (tries >= 3) { outError = "车外喇叭被占用，只在车里播放"; return; }
-                restart = false;
-                int lead = leadMs(), ahead = Math.max(lead, 2600);
-                at = System.currentTimeMillis() + ahead;
-                startByte = Math.max(0, posMs() + ahead - lead) * B & ~1;
-                m = new MixTrack(pcm, gain());
-                mix = m;
-                voiceNext = -1;
+                if (tries >= 3) { fail(g, "车外喇叭被占用，请稍后再放"); return; }
+                m = new MixTrack(d.ring, gain());
             }
         }
     }
 
+    private void fail(final int g, final String why) {
+        h.post(new Runnable() { @Override public void run() { if (g != gen) return; drop(); playing = loading = false; outError = why; } });
+    }
+
     /** 盯着播放进程；正常放完或被换掉返回 true，需要重开返回 false */
-    private boolean watch(int g, MusicOut o, MixTrack m) {
+    private boolean watch(final int g, MusicOut o, MixTrack m, Deck d) {
+        if (o instanceof ExtStream) ((ExtStream) o).live(live);
         long check = System.currentTimeMillis() + 1000;
         while (g == gen) {
             sleep(20);
-            if (restart) return false;
-            if (o.heardByte() >= m.bytes()) { sleep(300); return true; }
+            d.heard(o.heardByte());
+            if (o.heardByte() >= m.bytes()) {
+                sleep(300);
+                h.post(new Runnable() { @Override public void run() { if (g == gen) songEnd(); } });
+                return true;
+            }
             if (System.currentTimeMillis() < check) continue;
             check = System.currentTimeMillis() + 4000;
             if (Fuse.now() - loudAt > MOST_MS) {
@@ -461,42 +570,68 @@ final class MusicEngine {
                 TalkHost.get(app).warn("已连续放歌 " + MOST_MS / 60000 + " 分钟，自动停止。请过一会儿再放");
                 return true;
             }
-            if (playing) lagMs = Math.max(0, posMs() - o.heardByte() / B);
             if (!o.checkAlive() && g == gen) return false;
         }
         return true;
     }
 
-    private MusicOut openOut(MixTrack m, int startByte) throws IOException {
-        MusicOut o = Boolean.FALSE.equals(ExtStream.rewriteOk) ? new PieceOut(m, startByte) : new ExtStream(m, startByte);
-        try {
-            o.open();
-            return o;
-        } catch (IOException e) {
-            o.stop();
-            throw e;
+    // ---------------------------------------------------------------- 自检：能不能边放边改，低延迟行不行
+
+    /** 要用低延迟了（手机连上了、打开了唱歌页），提前把连接和自检做掉。车外正用着就不去添乱 */
+    void warm() { if (!TalkHost.isSandbox() && !claims() && BallTalk.CURRENT == null && !ExtPlayer.get().busy() && !ExtStream.using()) probe(); }
+
+    /** 低延迟正试着，还不知道行不行 */
+    boolean trying() { return probing != null && ExtStream.flow == null; }
+
+    /** 声浪放车外之前：低延迟没试过的，等它试完。头一回要七八秒，以后都记着；试不成的不多等 */
+    void settle(Howl.Far f) {
+        long from = Fuse.now(), t = from;
+        for (boolean ran = false; ExtStream.flow == null && !f.over && t - from < 15000; t = Fuse.now()) {
+            if (trying()) ran = true;
+            else if (ran || t - from > 1000) return;
+            else warm();
+            sleep(20);
         }
     }
 
-    /** 「唱歌」页开着时提前把连接和自检做掉，点播放就能马上开始。连接正用着就不去添乱 */
-    void warm() { if (!claims() && BallTalk.CURRENT == null) probe(); }
+    /** 低延迟试出来的结果：同一版软件、同一条通道，记着就行，不用每次开机都试 */
+    private String same() { return AppVersion.CODE + "|" + ChannelConfig.host() + ":" + ChannelConfig.port() + ChannelConfig.shareDir() + "|" + ChannelConfig.waveArgs(); }
 
     private void probe() {
         LiveTalk.warmup();
+        if (ExtStream.flow == null) {
+            String[] was = sp.getString("flow_ok", "").split("#");
+            int n = was.length == 2 && was[0].equals(same()) ? Integer.parseInt(was[1]) : 0;
+            tried = Math.max(0, -n);
+            if (n > 0) ExtStream.shortBuffer = Boolean.TRUE;
+            if (n > 0 || n <= -3) ExtStream.flow = n;                    // 试过三次都不成，就不再试
+        }
         synchronized (this) {
-            if (ExtStream.rewriteOk != null || probing != null || TalkHost.isSandbox()) return;
+            if (probing != null || TalkHost.isSandbox() || ExtStream.rewriteOk != null && ExtStream.flow != null && Flow.prepared()) return;
+            ExtStream.hurry = false;
             probing = new Thread(new Runnable() {
                 @Override public void run() {
-                    QnxClient q = null;
+                    QnxClient q = null, c = null;
                     try {
                         q = LiveTalk.take(0);
-                        ExtStream.rewriteOk = ExtStream.selfTest(q);
-                        if (ExtStream.rewriteOk && !ExtPlayer.get().busy() && !BallTalk.isLive()) ExtStream.probeShortBuffer(q);
+                        if (ExtStream.rewriteOk == null) ExtStream.rewriteOk = ExtStream.selfTest(q);
+                        if (ExtStream.flow == null) {
+                            if (!ExtStream.rewriteOk) ExtStream.flow = -1;
+                            else if (quiet()) {
+                                c = LiveTalk.take(2);
+                                int lead = ExtStream.probeShortBuffer(q) ? ExtStream.tryFlow(c, q) : -1;
+                                if (lead < 0 && ExtStream.hurry) throw new IOException("有人要用喇叭");          // 撞上了，不能算这台车不行
+                                sp.edit().putString("flow_ok", same() + "#" + (lead > 0 ? lead : -++tried)).apply();
+                                ExtStream.flow = lead;
+                            }
+                        }
+                        Flow.prepare(q);
                     } catch (QnxClient.NotWritten e) {
                         ExtStream.rewriteOk = Boolean.FALSE;
                     } catch (IOException e) {
-                        Log.w(TAG, "车外自检没做成，播放时再说: " + e.getMessage());
+                        Log.w(TAG, "车外自检没做成，以后再说: " + e.getMessage());
                     } finally {
+                        LiveTalk.giveBack(c, 2);
                         LiveTalk.giveBack(q, 0);
                         probing = null;
                     }
@@ -505,123 +640,77 @@ final class MusicEngine {
             probing.start();
         }
     }
+    private boolean quiet() { return !ExtPlayer.get().busy() && !BallTalk.isLive() && !ExtStream.hurry; }
 
-    private void waitProbe() {
-        if (ExtStream.rewriteOk == null) probe();
+    /** 放歌之前：能不能边放边改一定要先知道；低延迟没试过的等它试完，这一版只等这一回，试过不成的就催它停下 */
+    private void waitProbe(int g) {
+        if (ExtStream.rewriteOk == null || ExtStream.flow == null) probe();
         Thread t = probing;
-        if (t != null) try { t.join(9000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        if (t == null) return;
+        boolean first = tried == 0;
+        testing = first && ExtStream.flow == null;
+        for (int i = 0; i < 25000 && t.isAlive() && g == gen; i += 20) { if (!first && ExtStream.rewriteOk != null) ExtStream.hurry = true; sleep(20); }
+        testing = false;
     }
 
     /** 换了车外通道：之前的自检结论作废 */
     void channelChanged() {
+        ExtStream.hurry = true;
         ExtStream.rewriteOk = null;
         ExtStream.shortBuffer = null;
+        ExtStream.flow = null;
         pause();
     }
 
     // ---------------------------------------------------------------- 人声
 
-    /** 某个时刻（System.nanoTime 时基）车里的歌放到了第几个字节；没在放返回 -1 */
-    private int songByteAt(long nano) {
-        MediaPlayer p = mp;
-        if (!playing || p == null) return -1;
-        try {
-            double us;
-            MediaTimestamp ts = p.getTimestamp();
-            if (ts != null && ts.getMediaClockRate() > 0) {
-                us = ts.getAnchorMediaTimeUs() + (nano - ts.getAnchorSytemNanoTime()) / 1000.0 * ts.getMediaClockRate();
-            } else {
-                us = p.getCurrentPosition() * 1000.0 - (System.nanoTime() - nano) / 1000.0;
-            }
-            return us < 0 ? -1 : (int) (us * B / 1000) & ~1;
-        } catch (IllegalStateException e) {
-            return -1;
-        }
-    }
+    private final Said said = new Said();
+    private volatile boolean press;
+    private final ByteArrayOutputStream acc = new ByteArrayOutputStream();
+    private int after;
 
-    /** 开麦或换了一次开麦时调用：下一段人声重新对位置 */
-    /** 开始往歌上叠一段新的人声。phone = 声音从手机来 */
-    void voiceStart(boolean phone) {
-        voiceNext = -1;
-        lateRow = 0;
-        micLen = 0;
-        lag = phone ? phoneLag : carLag;
-    }
+    /** 现写进歌里的：喊的话，和往车外唱的话筒 */
+    private final ExtStream.Voice live = new ExtStream.Voice() {
+        @Override public boolean on() { return said.on() || Sing.get(app).out(); }
+        @Override public boolean duck() { return press && said.on(); }
+        @Override public byte[] next(long heard) {
+            byte[] a = said.take(QnxClient.BLOCK, System.currentTimeMillis()), b = Sing.get(app).next();
+            if (a == null || b == null) return a == null ? b : a;
+            for (int i = 0; i < a.length; i += 2) {
+                int v = MixTrack.limit((short) (a[i] & 255 | a[i + 1] << 8) + (short) (b[i] & 255 | b[i + 1] << 8));
+                a[i] = (byte) v;
+                a[i + 1] = (byte) (v >> 8);
+            }
+            return a;
+        }
+    };
+    /** 话筒的声音交出去，多久以后从车外响 */
+    int lateness() { MusicOut o = out; return o instanceof ExtStream ? ((ExtStream) o).lateness() : 1200; }
+    /** 车外放着歌，话筒的声音能现写进去 */
+    boolean quick() { MusicOut o = out; return outOn && o instanceof ExtStream && ((ExtStream) o).quick(); }
+
+    /** 开始往歌上叠一段新的 */
+    void voiceStart() { after = 0; synchronized (acc) { acc.reset(); } said.clear(); }
 
     /**
-     * 麦克风的一段声音，叠到「唱它的那一刻」歌放到的位置。
-     * @param voice 处理好、准备播出去的 8kHz 声音
-     * @param raw   没处理过的同一段，用来量延迟
-     * @param nano  第一个采样进麦克风的时刻
-     * @param duck  喊话时把歌压低；唱歌不压
+     * 叠到车外正放着的歌上。
+     * @param pcm 处理好的 8 kHz 声音 @param voice 里面有人说话 @param duck 喊话时把歌压低；唱歌不压
      */
-    void voice(byte[] voice, byte[] raw, long nano, boolean duck) {
-        int pos = songByteAt(nano);
-        if (pos < 0) { voiceNext = -1; return; }
-        measure(raw, pos);
-        int at = pos + (userAlignMs - lag.ms) * B;
-        /* 时间戳每次有几毫秒的抖动，跟着它走会在接缝处听到咔嗒声；偏得不多就紧接着上一段放 */
-        if (voiceNext >= 0 && Math.abs(at - voiceNext) < 60 * B) at = voiceNext;
-        voiceNext = at + voice.length;
+    void voice(byte[] pcm, boolean voice, boolean duck) {
         MusicOut o = out;
-        MixTrack m = mix;
-        if (o == null) { if (m != null) m.add(voice, at, duck); return; }
-        int late = o.overlay(voice, at, duck);
-        lateRow = late > 60 ? lateRow + 1 : 0;
-        if (lateRow >= 3 && extraLeadMs < 2400 && outOn) {
-            lateRow = 0;
-            extraLeadMs += 800;
-            sp.edit().putInt("music_lead_extra", extraLeadMs).apply();
-            restart = true;
+        if (o == null || !outOn) return;
+        if (quick()) { press = duck; said.put(pcm, voice, System.currentTimeMillis()); return; }
+        /* 低延迟用不了：攒够半秒，叠到来得及的最早的地方 */
+        byte[] b;
+        synchronized (acc) {
+            acc.write(pcm, 0, pcm.length);
+            if (acc.size() < 480 * B) return;
+            b = acc.toByteArray();
+            acc.reset();
         }
-    }
-
-    private final byte[] micBuf = new byte[AlignFinder.WIN * 2];
-    private int micLen = 0, micAt = 0;
-    private volatile boolean measuring;
-
-    private void measure(byte[] raw, int pos) {
-        final Lag l = lag;
-        if (l.known || measuring || raw == null) return;
-        if (micLen > 0 && Math.abs(pos - (micAt + micLen)) > 30 * B) micLen = 0;
-        if (micLen == 0) micAt = pos;
-        int n = Math.min(raw.length, micBuf.length - micLen);
-        System.arraycopy(raw, 0, micBuf, micLen, n);
-        micLen += n;
-        if (micLen < micBuf.length) return;
-        micLen = 0;
-        measuring = true;
-        final short[] mic = shorts(micBuf);
-        final int from = micAt - AlignFinder.MAX_LAG * 2;
-        final SongPcm s = pcm;
-        new Thread(new Runnable() {
-            @Override public void run() {
-                try {
-                    byte[] seg = new byte[(AlignFinder.WIN + AlignFinder.MAX_LAG - AlignFinder.MIN_LAG) * 2];
-                    int skip = Math.max(0, -from);
-                    if (s != null && skip < seg.length) s.read(from + skip, seg, skip, seg.length - skip);
-                    AlignFinder.Hit hit = l.finder.add(mic, shorts(seg));
-                    Log.w(TAG, "量到车里的歌晚 " + hit.ms() + "ms 可信度 " + Math.round(hit.score));
-                    if (l.finder.trusted(hit)) {
-                        l.ms = hit.ms();
-                        l.known = true;
-                        voiceNext = -1;
-                        sp.edit().putInt(l.key, l.ms).apply();
-                        Log.w(TAG, "人声自动对齐：提前 " + l.ms + "ms");
-                    }
-                } catch (Exception e) {
-                    Log.w(TAG, "量延迟失败: " + e);
-                } finally {
-                    measuring = false;
-                }
-            }
-        }, "music-align").start();
-    }
-
-    private static short[] shorts(byte[] b) {
-        short[] s = new short[b.length / 2];
-        for (int i = 0; i < s.length; i++) s[i] = (short) ((b[i * 2] & 0xFF) | (b[i * 2 + 1] << 8));
-        return s;
+        int first = o.earliestByte() + 40 * B, at = after >= first && after < first + 900 * B ? after : first;
+        after = at + b.length;
+        o.overlay(b, at, duck);
     }
 
     // ---------------------------------------------------------------- 音效叠在歌上
@@ -630,7 +719,7 @@ final class MusicEngine {
     boolean playOver(ExtPlayer.Job j, byte[] clip) {
         for (int i = 0; i < 200 && claims() && !outOn && !j.stop; i++) sleep(20);
         MusicOut o = out;
-        if (!claims() || o == null) return false;
+        if (!claims() || o == null || !outOn) return false;
         int at = o.earliestByte() + 40 * B;
         o.overlay(clip, at, true);
         j.startAt = System.currentTimeMillis() + Math.max(0, at - o.heardByte()) / B;

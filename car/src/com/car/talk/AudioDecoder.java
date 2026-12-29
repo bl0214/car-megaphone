@@ -133,7 +133,7 @@ final class AudioDecoder {
         }
         throw new IOException(Formats.mute(path));
     }
-    private static MediaCodec codec(MediaFormat f, String path) throws IOException {
+    static MediaCodec codec(MediaFormat f, String path) throws IOException {
         String m = f.getString(MediaFormat.KEY_MIME);
         try { return MediaCodec.createDecoderByType(m); }
         catch (Exception e) {

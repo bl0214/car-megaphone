@@ -1,0 +1,292 @@
+package com.car.talk;
+
+/**
+ * 油门踩多少，转速、车速、挡位怎么变。{@link Roar} 每算一小段声音就走一小步，仪表看到的也是这里的数。
+ * 只做计算，不碰系统，可以单独测试。
+ */
+final class Revs {
+    /** 空挡、自动、手动、跟着车速 */
+    static final int NEUTRAL = 0, AUTO = 1, MANUAL = 2, FOLLOW = 3;
+    /** 熄火、正在打火、着着 */
+    static final int OFF = 0, CRANK = 1, ON = 2;
+
+    private final Motor m;
+
+    // ---- 人给的，随时会变
+    /** 油门、刹车，0~1 */
+    volatile double gas, brake;
+    volatile int mode = NEUTRAL;
+    /** 自动挡什么时候换：0 早，1 中，2 拉到红线 */
+    volatile int eager = 1;
+    /** 跟着车速时：真的车速，-1 = 现在读不到 */
+    volatile double road = -1;
+    private volatile int asked;
+    private volatile boolean start, stop;
+
+    // ---- 算出来的
+    volatile int state = OFF;
+    volatile double rpm, kmh;
+    /** 0 = 空挡 */
+    volatile int gear;
+    /** 进气有多足 0~1；涡轮压力 0~1；正在断油 */
+    volatile double load, boost;
+    volatile boolean cutting, shifting, launching;
+
+    /** 刚发生的，Roar 取走就清掉：放炮有多厉害、泄气有多厉害、换挡的那一声 */
+    double bang, sigh, clunk;
+    /** 一共放过几炮，仪表上闪一下用 */
+    volatile int shots;
+    /** 这一刻点不点火 */
+    boolean spark = true;
+
+    private double t, crankAt, cutTo, shiftTo, blipTo, held, wave, waveAt, calm, last, sighAt, bangNext, lean = 0.12;
+    private int next;
+    /** 离合器咬死了，发动机和车轮一起转 */
+    private boolean tied;
+    private double sway, smooth = -1, seen, est;
+    private long seed = 88172645463325252L;
+
+    Revs(Motor m) { this.m = m; }
+
+    // ---------------------------------------------------------------- 按钮
+
+    void ignite() { start = true; }
+    void kill() { stop = true; }
+    /** 熄着火，也没有刚按下启动 */
+    boolean off() { return state == OFF && !start; }
+    /** 手动挡：+1 升，-1 降 */
+    void paddle(int d) { asked += d; }
+
+    /** 接着另一台的样子来：换了发动机，车还在跑 */
+    void like(Revs r) {
+        gas = r.gas;
+        brake = r.brake;
+        mode = r.mode;
+        eager = r.eager;
+        road = r.road;
+        if (r.state != ON) return;
+        state = ON;
+        kmh = r.kmh;
+        rpm = Math.max(m.idle, r.rpm / r.m.red * m.red);
+        gear = Math.min(r.gear, m.top.length);
+        load = 0.2;
+        tied = gear > 0 && wheels(gear) > m.idle * 1.05;
+        smooth = r.smooth;
+    }
+
+    // ---------------------------------------------------------------- 走一步
+
+    /** 这个挡、这个车速，该是多少转 */
+    private double wheels(int g) { return kmh / speed(g) * m.red; }
+    /** 这个挡拉到红线是多少车速。跟着真车跑时挡要排得密，城里的车速也换得起来，拖拉机也跟得上高速 */
+    private double speed(int g) {
+        int n = m.top.length, i = Math.max(1, Math.min(n, g)) - 1;
+        return mode != FOLLOW ? m.top[i] : n == 1 ? 170 : 28 + 142.0 * i / (n - 1);
+    }
+
+    /** @param dt 秒，一两毫秒一步 */
+    void step(double dt) {
+        t += dt;
+        if (stop) { stop = start = false; if (state != OFF) { state = OFF; spark = false; bang = 0; } }
+        if (start) {
+            start = false;
+            if (state == OFF) { state = CRANK; crankAt = t; gear = 0; kmh = mode == FOLLOW ? kmh : 0; }
+        }
+        if (state == OFF) { off(dt); return; }
+        if (state == CRANK) { crank(dt); return; }
+
+        double gasNow = Math.max(0, Math.min(1, gas)), brakeNow = Math.max(0, Math.min(1, brake));
+        if (mode == FOLLOW) { follow(dt); gasNow = est; brakeNow = 0; }
+        box(gasNow, brakeNow);
+        cutter();
+
+        /* 换挡时断开动力；降挡补一脚油 */
+        shifting = t < shiftTo;
+        boolean blip = t < blipTo;
+        double want = shifting && !blip ? 0.04 : blip ? 0.75 : gasNow;
+        double idle = idling(dt);
+        double air = Math.max(idle, want);
+        load += (air - load) * Math.min(1, dt / (air > load ? 0.022 : 0.045));
+        turbine(dt, want);
+
+        double r = rpm, red = m.red, k = red / m.up, drag = red / m.down;
+        double most = m.pull(r) * (m.turbo > 0 ? 0.6 + 0.4 * boost : 1), fire = spark ? load * most : 0;
+        /* 空挡：踩到底约 up 秒到红线，松开约 down 秒掉回来 */
+        double free = fire * k * 1.25 - drag * (0.1 + 1.28 * r / red) * (1 - 0.8 * Math.min(1, (spark ? load : 0) * 1.4));
+
+        if (gear == 0) {
+            tied = false;
+            rpm = r + free * dt;
+            roll(dt, 0, brakeNow);
+        } else {
+            double w = wheels(gear), g = m.push * speed(1) / speed(gear);
+            if (shifting) {
+                /* 动力断开，转速去找新的挡 */
+                rpm = r + (Math.max(m.idle, w) - r) * Math.min(1, dt / (m.shift / 3500.0));
+                tied = w > m.idle;
+                sway = 0;
+                roll(dt, 0, brakeNow);
+            } else {
+                if (tied && w < m.idle * 1.02) tied = false;
+                if (!tied && !launching && w > m.idle * 1.05 && r <= w * 1.01) { tied = true; sway = 0; }
+                if (tied) {
+                    /* 一起转。传动轴像弹簧：给油往前一窜，断油往回一缩 */
+                    double torque = fire - 0.16 * r / red * (1 - load), aim = w + torque * 0.014 * red;
+                    sway += ((aim - r) * 1900 - 42 * sway) * dt;
+                    rpm = r + sway * dt;
+                    roll(dt, g * torque, brakeNow);
+                } else {
+                    /* 起步，离合器在打滑：转得越高咬得越紧，油门越大停在越高的转速上 */
+                    double low = m.idle * 1.05, hold = low + Math.max(low * 0.2, m.red * m.launch - low) * Math.min(1, gasNow * 1.1);
+                    double bite = launching || gasNow < 0.02 ? 0 : Math.max(0, Math.min(1.25, (r - low) / (hold - low)));
+                    double torque = bite * bite * most;
+                    rpm = r + (free - torque * k * 1.25) * dt;
+                    roll(dt, g * torque, brakeNow);
+                }
+            }
+        }
+        if (rpm < m.idle * 0.55) rpm += (m.idle * 0.55 - rpm) * Math.min(1, dt / 0.05);
+        rpm = Math.max(0, Math.min(rpm, m.cut * 1.03));
+        overrun(gasNow);
+        last = gasNow;
+    }
+
+    private void off(double dt) {
+        load = 0;
+        cutting = shifting = launching = false;
+        boost *= Math.exp(-dt / 0.5);
+        rpm = Math.max(0, rpm - (rpm * 2.2 + 260) * dt);
+        if (rpm < 5) rpm = 0;
+        gear = 0;
+        roll(dt, 0, 2);
+    }
+
+    /** 起动机带着转，过一会儿着了，先冲上去一下再落回怠速 */
+    private void crank(double dt) {
+        double at = t - crankAt, spin = m.hum != null ? 0 : m.idle * 0.3;
+        spark = false;
+        load = 0.3;
+        rpm += (spin * (1 + 0.22 * Math.sin(t * 2 * Math.PI * 7)) - rpm) * Math.min(1, dt / 0.07);
+        if (at < (m.hum != null ? 0.15 : 0.62)) return;
+        state = ON;
+        spark = true;
+        load = 0.8;
+        calm = t + 0.3;
+    }
+
+    /** 怠速：低了多给一点气，高了就关。大凸轮的车自己会一抖一抖 */
+    private double idling(double dt) {
+        if (m.hum != null) return 0;
+        if (t > waveAt) { waveAt = t + 0.09 + 0.2 * random(); wave = (random() * 2 - 1) * m.lope; }
+        double aim = m.idle * (1 + 0.05 * wave) * (t < calm ? 1.75 : 1), off = (aim - rpm) / m.idle;
+        /* 差一点点就慢慢补上，免得一直停在偏低的地方 */
+        if (Math.abs(off) < 0.3) lean = Math.max(0, Math.min(0.62, lean + off * dt * 2.6));
+        return Math.max(t < calm ? 0.4 : 0.02, Math.min(0.75, lean + off * 1.2 + 0.1 * wave));
+    }
+
+    /** 断油：到了就停一小会儿不点火，掉下来再点着，嗒嗒嗒地顶着 */
+    private void cutter() {
+        launching = gear == 1 && mode != FOLLOW && brake > 0.5 && gas > 0.7 && kmh < 3;
+        double top = launching ? m.red * m.launch : m.cut;
+        if (rpm >= top && t >= cutTo) { cutTo = t + (m.red > 11000 ? 0.034 : 0.062); if (gas > 0.5) { bang += launching ? 0.8 : 0.35; if (launching) shots++; } }
+        cutting = t < cutTo;
+        spark = !cutting && !(shifting && t < shiftTo - 0.02 && t >= blipTo);
+    }
+
+    /** 车往前走。风阻算成最高挡刚好能拉到红线附近 */
+    private void roll(double dt, double push, double brake) {
+        if (mode == FOLLOW) return;
+        double top = m.top[m.top.length - 1], v = kmh / 3.6, wind = 0.62 * m.push * m.top[0] / top * 12.96 / (top * top);
+        double a = push - (v > 0.05 ? 0.1 : 0) - wind * v * v - brake * 9.8;
+        kmh = Math.max(0, v + a * dt) * 3.6;
+        if (kmh < 0.05 && push < 0.05) kmh = 0;
+    }
+
+    // ---------------------------------------------------------------- 换挡
+
+    private void box(double gas, double brake) {
+        int ask = asked;
+        asked = 0;
+        if (mode == NEUTRAL) { gear = 0; return; }
+        if (gear == 0) { gear = mode == FOLLOW ? Math.max(1, best()) : 1; return; }
+        if (t < shiftTo + 0.02) return;
+        if (mode == MANUAL) {
+            if (ask > 0 && gear < m.top.length) change(gear + 1, gas);
+            else if (ask < 0 && gear > 1 && kmh < speed(gear - 1) * 1.02) change(gear - 1, gas);
+            else if (gear > 1 && wheels(gear) < m.idle * 0.95 && t - held > 0.3) change(gear - 1, gas);   // 慢得带不动了，自己退一挡
+            return;
+        }
+        double w = wheels(gear) / m.red, late = eager == 0 ? 0.36 : eager == 1 ? 0.56 : 0.93, hi = late + (0.985 - late) * Math.pow(gas, 1.6);
+        if (mode == FOLLOW) hi = Math.min(hi, late + 0.3);
+        if (w > hi && gear < m.top.length && t - held > 0.35) { change(gear + 1, gas); return; }
+        if (gear > 1 && t - held > 0.4) {
+            double lower = kmh / speed(gear - 1);
+            /* 降下去以后离该升挡的地方还远，才降 */
+            if (lower < hi * 0.82 && (w < hi * 0.42 || gas > 0.75 && lower < 0.86 && w < 0.62 && mode != FOLLOW)) change(gear - 1, gas);
+        }
+    }
+    private int best() {
+        for (int g = 1; g < m.top.length; g++) if (kmh / speed(g) < 0.55) return g;
+        return m.top.length;
+    }
+
+    private void change(int to, double gas) {
+        boolean up = to > gear;
+        shiftTo = t + m.shift / 1000.0;
+        blipTo = up ? 0 : shiftTo;
+        held = shiftTo;
+        gear = to;
+        clunk = 1;
+        /* 双离合、序列式变速箱升挡时断一下油，再接上就是「砰」的一声 */
+        if (up && gas > 0.45 && m.shift < 200) { bang += m.pops * (0.6 + gas); shots++; }
+    }
+
+    // ---------------------------------------------------------------- 涡轮、放炮
+
+    private void turbine(double dt, double want) {
+        if (m.turbo <= 0) { boost = 0; return; }
+        double aim = want * Math.min(1, Math.max(0, (rpm / m.red - 0.12) / 0.34)), lag = aim > boost ? 0.42 / m.spool : 0.22;
+        if (m.antilag && rpm > m.red * 0.3) aim = Math.max(aim, 0.55);
+        double was = boost;
+        boost += (aim - boost) * Math.min(1, dt / lag);
+        /* 收油时憋着的压力放出来 */
+        if (want < 0.15 && last >= 0.15 && was > 0.35 && t > sighAt) { sigh = was; sighAt = t + 0.25; }
+    }
+
+    /** 高转收油：没烧完的油在排气管里炸 */
+    private void overrun(double gas) {
+        if (gas < 0.12 && last >= 0.12) next = rpm > m.red * 0.45 ? (int) (3 + 9 * m.pops * rpm / m.red) : 0;
+        if (m.antilag && gas < 0.12 && rpm > m.red * 0.32 && next < 2) next = 2;
+        if (gas > 0.3) next = 0;
+        if (next > 0 && t > bangNext && rpm > m.red * 0.3) {
+            bangNext = t + 0.03 + 0.16 * random() * random() + (m.antilag ? 0.02 : 0);
+            bang += (0.35 + 0.65 * random()) * m.pops;
+            shots++;
+            next--;
+        }
+    }
+
+    // ---------------------------------------------------------------- 跟着车速
+
+    /** 车外几十毫秒报一次车速，报的是一格一格的：先抹平，再看是在加速还是在滑行，倒推出油门 */
+    private void follow(double dt) {
+        double v = road;
+        if (v < 0) v = 0;
+        if (smooth < 0) smooth = v;
+        double was = smooth;
+        smooth += (v - smooth) * Math.min(1, dt / 0.13);
+        kmh = Math.max(0, smooth);
+        double a = (smooth - was) / 3.6 / dt;
+        seen += (a - seen) * Math.min(1, dt / 0.22);
+        double cruise = kmh < 2 ? 0 : 0.13 + kmh * 0.0011, need = cruise + seen / 3.2;
+        if (seen < -0.35) need = 0;
+        est += (Math.max(0, Math.min(1, need)) - est) * Math.min(1, dt / 0.12);
+    }
+
+    private double random() {
+        seed ^= seed << 13;
+        seed ^= seed >>> 7;
+        seed ^= seed << 17;
+        return (seed >>> 11) / (double) (1L << 53);
+    }
+}

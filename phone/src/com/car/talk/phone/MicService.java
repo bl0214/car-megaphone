@@ -19,14 +19,15 @@ import com.car.talk.link.Own;
 /** 话筒一直开着、当 K 歌话筒、或者正在传文件时，锁屏和切到别的软件都不停。通知栏上能直接关 */
 public class MicService extends Service {
     private static final String TAG = "MicService", OFF = "off";
-    private static volatile boolean mic, sing, files, up;
+    private static volatile boolean mic, sing, far, files, up;
 
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi, fast;
 
     static void start(Context c) { mic = true; kick(c); }
     static void stop(Context c) { mic = false; kick(c); }
-    static void sing(Context c, boolean on) { sing = on; kick(c); }
+    /** @param out 声音正从车外出来 */
+    static void sing(Context c, boolean on, boolean out) { sing = on; far = out; kick(c); }
     /** 刚允许了通知：之前发的那条系统没有显示，再发一次 */
     static void again(Context c) { if (mic || sing || files) kick(c); }
     /** 软件要退出了 */
@@ -54,7 +55,7 @@ public class MicService extends Service {
         nm.createNotificationChannel(new NotificationChannel("mic", "喊话和传文件", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = new Notification.Builder(this, "mic").setSmallIcon(Own.icon(this)).setContentIntent(open).setOngoing(true)
-                .setContentTitle(sing ? "正在当 K 歌话筒，声音在车里播放" : mic ? "手机话筒已打开，说话会播到车外" : "正在和车机传文件");
+                .setContentTitle(sing ? "正在当 K 歌话筒，声音从车" + (far ? "外" : "内") + "播放" : mic ? "手机话筒已打开，说话会播到车外" : "正在和车机传文件");
         if (mic || sing) b.addAction(new Notification.Action.Builder(null, "关闭", PendingIntent.getService(this, 1, new Intent(this, MicService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE)).build());
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(1, b.build(), mic || sing ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE | (files ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0) : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);

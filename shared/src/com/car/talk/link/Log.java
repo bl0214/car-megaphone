@@ -11,6 +11,7 @@ import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 /**
@@ -72,6 +73,7 @@ public final class Log {
         final Thread.UncaughtExceptionHandler old = Thread.getDefaultUncaughtExceptionHandler();
         Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
             @Override public void uncaughtException(Thread t, Throwable e) {
+                if (slow(t, e)) { put('W', "系统", "回收得太慢，接着用：" + e.getMessage()); return; }
                 StringWriter s = new StringWriter();
                 e.printStackTrace(new PrintWriter(s));
                 put('E', "闪退", "线程 " + t.getName() + "\n" + s);
@@ -82,6 +84,9 @@ public final class Log {
             }
         });
     }
+
+    /** 画面忙的时候，系统回收一个关掉的窗口要是超过 10 秒，就会把软件结束掉。东西没坏，忙完就好了，不用结束 */
+    public static boolean slow(Thread t, Throwable e) { return e instanceof TimeoutException && t.getName().equals("FinalizerWatchdogDaemon"); }
 
     /** 平时由 open 调；自检时直接指定目录 */
     public static void start(File dir, int each) {

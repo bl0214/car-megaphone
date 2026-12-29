@@ -197,21 +197,58 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 - 定位权限是 1.10.0 加的，写在 `tools/pack.py` 的 `LATER` 里，不影响清单编号。没有这项权限时，页面会提示重新安装
 - 位置不写进日志，也不上报
 
-## 车里 K 歌
+## 放歌和 K 歌
 
 | 类 | 作用 |
 |---|---|
+| `MusicEngine`、`Deck` | 放歌：解码后从车内或车外播放。已点的歌、去原唱、升降调也在这里 |
+| `SongPipe` | 去原唱（`NoVoice`）、升降调（`KeyShift`） |
+| `SongRing`、`MixTrack` | 车外播放用的 8 kHz 单声道声音，人声写在歌里 |
+| `MusicLib`、`Initials`、`Lyrics` | 歌单、拼音首字母、歌词 |
+| `Stage` | MV 画面，在网页下面，跟着声音的进度走。开车时不显示 |
 | `Singer`（手机） | 录音、发送。48 kHz 单声道，10 毫秒一包 |
-| `Sing`（车机） | 接收、混合、播放到车内音响 |
+| `Sing`（车机） | 接收、混合，播放到车内音响；歌在车外时把人声送到车外 |
 | `SingIn` | 一支话筒的接收缓冲：按网络抖动调整等待时间，丢包时补上 |
 | `SingFx` | 去噪、防啸叫、混响、限幅 |
+| `Flow`、`Said` | 没在放歌时，把手机话筒的声音连续送到车外 |
 
-- 每支话筒是一条单独的连接，配对和主连接相同。发 `{"open":"mic"}`，车机回答 `{"t":"mic","id":编号,"port":端口}`，或 `{"t":"bye","why":原因}`
+- 歌只从一边播放（设置项 `music_on`：开 = 车外，关 = 车内）。两边相差两秒多，一起播放没法唱
+- 车外的低延迟在 `ExtStream.flow()`：`wave` 边播放边读文件，还没读到的部分可以改。先测出它提前多久读，有人说话时保持一条写入命令，每 48 毫秒改一块。在电脑上的假车外系统里，人声从车外出来晚约 0.42 秒，没在放歌时第一个字晚约 0.66 秒；还没有在实车上量过
+- 车外系统用不了低延迟，或中途断了，自动换回一片一片播放。日志里搜「低延迟」
+- 状态里有 `ktv` 的车机（1.10.2 起）才能点歌、去原唱；没有的，手机端用旧的歌曲页。接口 `music/align` 只给 1.10.1 以前的手机端留着
+
+- 每支话筒是一条单独的连接，配对和主连接相同。发 `{"open":"mic","to":"song"}`，车机回答 `{"t":"mic","id":编号,"port":端口}`，或 `{"t":"bye","why":原因}`
 - 声音走 UDP（`Beam`，默认端口 18289），每包用这次连接的密钥加密。UDP 不通时自动改走 TCP
+- `to` 是 `song` 时人声跟着歌走，歌在车外就从车外出来；是 `in` 或没有写，只从车内出来。车机的 `pong` 里有 `far`，表示现在从车外出来
 - 手机每秒发一次 `ping`，车机 6 秒收不到就断开
 - 主连接已被占用时，车机回答的 `bye` 带 `"full":true`，手机仍可以当话筒
 - 车机版本低于 1.10.0 时不要发 `{"open":"mic"}`，先看状态里有没有 `sing`
-- 修改 `SingIn`、`SingFx` 后运行 `car/test/pure_test.sh sing`
+- 修改 `SingIn`、`SingFx` 后运行 `car/test/pure_test.sh sing`；修改放歌的部分运行 `car/test/pure_test.sh deck`；修改车外播放的部分运行 `car/test/ext_test.sh`
+
+## 声浪
+
+| 文件 | 作用 |
+|---|---|
+| `Motor`、`Engines` | 一台发动机的参数，全部 34 台的表 |
+| `Revs` | 转速、挡位、离合、断油：踩多少油门，转速怎么变 |
+| `Roar` | 按转速算出声音：每次点火一个脉冲，经过排气管共振，再加进气、涡轮、回火、回声 |
+| `Horn` | 换成车外喇叭放得出的 8 kHz 单声道 |
+| `Howl` | 播放、保存设置、限制（行驶中、车外、麦克风开着） |
+| `rev.js`、`dash.js`、`dash/*.js` | 页面、仪表的公用部分、每套仪表 |
+
+- 页面每一帧调用一次 `H.rev(油门, 刹车)`，拿回转速、车速、挡位去画。0.4 秒没有调用，当作松开油门
+- 增加发动机：在 `Engines` 里加一行，再运行 `car/test/pure_test.sh roar`，它会检查音量、削波、怠速和换挡
+- 「跟随车速」用车型配置里标了 `live` 的那条信号，见 [cars.md](cars.md)
+- 车外走低延迟的那条路（见上一节），满 10 秒提醒，满 60 秒停。喊话、场景音、放歌要用车外时，声浪让开
+- 仪表不用 canvas：车机的 WebView 里大块的 canvas 是黑的。底图、表盘、指针先在电脑上画成图片，刻度、数字和灯用 SVG
+
+增加一套仪表：
+
+1. 在 `tools/dash/` 写画法，公用的材质、光影在 `kit.js`。用新版 Chrome 或 Edge 生成图片：`node --experimental-websocket tools/make-dash.js "$EDGE" 编号`，每套不超过 300 KB
+2. 在 `car/assets/ui/dash/` 写同名的脚本，在 `dash.js` 的 `LOOKS` 里加一行
+3. 生成列表里的小图：`node --experimental-websocket tools/make-shots.js "$CHROME" see`
+4. 单独看一套：`node car/test/preview_server.js`，打开 `/dash.html?id=编号&eng=r35&rpm=7000`
+5. 运行 `car/test/browser.js` 的 `dash` 和 `rev` 两组。用到新的字，运行 `tools/make-dash-fonts.py`
 
 ## 日志
 
@@ -233,8 +270,8 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 - 车机的 WebView 是 Chromium 66，不支持 flex 的 `gap`、`clamp()`、`?.`、`??`，`contract_test.js` 会检查
 - 同一页的脚本共用全局变量，动作和函数不能重名，`tools/dups.js` 会检查
-- `auto.js`、`back.js`、`credit.js`、`guide.js`、`jig.js`、`learn.js`、`mind.js` 两端各有一份，内容必须一致。首页卡片的 `home.js` 只有车机端有
-- 使用声明、参考的项目、贡献者写在 `credit.js`，首次安装和每次更新后弹出一次。有新的人提交代码时，把名字加进 `PEOPLE`，`contract_test.js` 会和提交记录核对
+- `auto.js`、`back.js`、`credit.js`、`guide.js`、`jig.js`、`learn.js`、`mind.js`、`song.js` 两端各有一份，内容必须一致。首页卡片的 `home.js` 和声浪的 `rev.js`、`dash.js` 只有车机端有
+- 使用声明、免责说明、参考的项目、贡献者写在 `credit.js`，首次安装和每次更新后弹出一次。有新的人提交代码时，把名字加进 `PEOPLE`，`contract_test.js` 会和提交记录核对
 - `back.js` 的裁剪换算要和 `Fit.java` 一致，用 `car/test/fit.txt` 核对。背景视频由原生画在网页下面，网页背景要透明
 - 界面、文档里提到的页面路径要真实存在，`contract_test.js` 会检查。改了界面名称，`Manual` 也要改
 
@@ -258,6 +295,6 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 - 车机能访问 `api.github.com`，不能访问 `github.com` 的下载地址，系统的下载管理器也不可用，所以更新走接口的附件地址
 - 安卓 9 的 `MediaPlayer` 在播放网上的声音时被释放，会弄坏整个进程共用的网络缓冲，之后的 `HttpURLConnection` 会抛数组越界。所有联网都要套 `Net.run`，`contract_test.js` 会检查
 - GitHub 接口未登录时每小时限 60 次，只在打开软件或用户点击时查询，不要改成定时
-- 发布的文件名由 `Update.apk` 决定。1.8.0 pre1 和更早的版本只认 `CarTalk-…`，`publish.sh` 会多传一份，不要去掉
+- 发布的文件名由 `Update.apk` 决定。1.8.0 pre1 和更早的版本只认 `CarTalk-…`，`publish.sh` 会多传一份，到 2027-01-12 为止；以前几次发布里重复的那份，发新版时删掉
 
 测试里的车外系统是模拟的（`car/test/fakeqnx/`），可以模拟连接卡死、登录已满、存储已满、丢字、缺少命令。实车的声音效果、锁车时机、信号读取只能上车验证。

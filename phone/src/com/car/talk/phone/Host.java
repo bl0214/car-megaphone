@@ -109,11 +109,11 @@ final class Host {
             case "me/cancel": hub.link.cancelPair(); return ok();
             case "me/leave": hub.singer.on(false); hub.talker.always(false); hub.link.close(); return ok();
             case "me/forget": hub.link.forget(b.optString("id")); return ok();
-            /* K 歌话筒：on 开关，vol 话筒音量 */
+            /* K 歌话筒：on 开关，to 声音从哪里出来（in 总在车内 / song 跟着歌），vol 话筒音量 */
             case "me/sing": {
                 if (b.has("vol")) { hub.singer.vol(b.optInt("vol")); return ok(); }
                 if (b.optBoolean("on")) ui.askNotice();
-                return done(hub.sing(b.optBoolean("on")));
+                return done(hub.sing(b.optBoolean("on"), "in".equals(b.optString("to")) ? "in" : "song"));
             }
             case "me/hold": return b.optBoolean("on") && hub.singer.on() ? CarLink.err(SINGING) : done(hub.talker.hold(b.optBoolean("on"), b.optBoolean("drop")));
             case "me/always": {
@@ -127,6 +127,12 @@ final class Host {
                 if (b.optBoolean("noticed")) e.putInt("noticed", AppVersion.CODE);
                 if (b.has("sense")) e.putInt("sense", Math.max(0, Math.min(2, b.optInt("sense"))));
                 if (b.has("mode")) e.putString("mode", "open".equals(b.optString("mode")) ? "open" : "hold");
+                /* 喊话页的大键，声音从车外还是车内出来。换了一边，开着的那边先关 */
+                if (b.has("to")) {
+                    boolean in = "in".equals(b.optString("to"));
+                    e.putString("to", in ? "in" : "out");
+                    if (in) hub.hush(); else hub.singer.on(false);
+                }
                 e.apply();
                 hub.changed();
                 return ok();
@@ -230,7 +236,7 @@ final class Host {
 
     /**
      * 软件更新：check 查一次 / go 更新，车机的下好就传过去 / cancel 不下了 / later 忽略 / skip 忽略此版本 /
-     * now 不等了，马上换 / install 走系统安装器 / push 再传一次给车机 / shown 界面画出来了
+     * now 不等了，马上换 / install 走系统安装器 / again 把现在这一版重新安装一次 / push 再传一次给车机 / shown 界面画出来了
      */
     private JSONObject up(String op, Update u) throws JSONException {
         switch (op) {
@@ -246,6 +252,7 @@ final class Host {
                 Again.now(hub.swap);
                 break;
             case "install": ui.install(false); break;
+            case "again": ui.again(); break;
             case "push": {
                 File f = hub.cars.ready();
                 if (f == null) return CarLink.err("安装包不存在，请重新下载");
@@ -280,7 +287,7 @@ final class Host {
         return ok().put("phase", l.phase).put("why", l.why).put("code", l.code).put("car", l.carName).put("host", c == null ? "" : c.host).put("version", AppVersion.show(l.version))
                 .put("found", found).put("cars", cars).put("lan", CarLink.ON.equals(l.phase) || Finder.anyLan(ui))
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
-                .put("mode", sp.getString("mode", "hold")).put("opened", sp.getBoolean("opened", false)).put("always", hub.talker.always()).put("sing", hub.singer.json())
+                .put("mode", sp.getString("mode", "hold")).put("to", sp.getString("to", "out")).put("opened", sp.getBoolean("opened", false)).put("always", hub.talker.always()).put("sing", hub.singer.json())
                 .put("ms", hub.singer.on() ? System.currentTimeMillis() - hub.singer.since() : hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
                 .put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onCar())

@@ -42,7 +42,9 @@ public class SingCheck {
     // ---------------------------------------------------------------- 网络
 
     interface Way { /** 第 no 包路上走多少毫秒；负的 = 丢了 */ double ms(int no); }
-    static final class Got { float[] pcm; double delay, worst; int cuts, lost, late; }
+    static final class Got { float[] pcm; double delay, worst; int cuts, lost, late, tail; }
+    /** 车机一次连着取几回。有的音响一次要 20 毫秒 */
+    static int burst = 1;
 
     /** 一支话筒唱一个 220 Hz 的音，过一个网络，车机 5 毫秒取一次 @param drift 手机的钟快多少 */
     static Got run(double sec, double drift, Way way) {
@@ -63,17 +65,19 @@ public class SingCheck {
         double sum = 0;
         int m = 0;
         for (int t = 0; t < all; t++) {
-            while (!q.isEmpty() && when[q.peek()] <= t * 5) {
+            while (!q.isEmpty() && when[q.peek()] <= t / burst * burst * 5) {
                 int no = q.poll();
                 for (int i = 0; i < FRAME; i++) { int v = (int) (Math.sin(2 * Math.PI * 220 * (no * (double) FRAME + i) / RATE) * 12000); p[i * 2] = (byte) v; p[i * 2 + 1] = (byte) (v >> 8); }
                 in.put(no, p, 0);
             }
             in.take(out, n);
             System.arraycopy(out, 0, g.pcm, t * n, n);
+            if (t == all / 2) g.tail = -in.cuts - in.lost - in.late;
             if (t * 5 > 3000) { sum += in.depth(); m++; g.worst = Math.max(g.worst, in.depth()); }
         }
         g.delay = sum / Math.max(1, m);
         g.cuts = in.cuts; g.lost = in.lost; g.late = in.late;
+        g.tail += in.cuts + in.lost + in.late;
         return g;
     }
     /** 相邻两个采样最多差多少。12000/32768 的 220 Hz 正弦本来是 0.0106 */
@@ -98,6 +102,16 @@ public class SingCheck {
         check(g.lost > 30 && g.lost < 100 && g.cuts < 4 && jump(g.pcm) < 0.03, "五十包丢一包，补得上，没有「啪」声：" + say(g));
         g = run(12, 0, new Way() { @Override public double ms(int no) { return no >= 500 && no < 540 ? 3 + (540 - no) * 10 : 3; } });
         check(g.cuts <= 2 && jump(g.pcm) < 0.03 && g.delay < 30, "网络卡住 0.4 秒再一起到：旧的不要，马上回到近处：" + say(g));
+        burst = 4;
+        g = run(30, 0.0001, new Way() { @Override public double ms(int no) { return 3; } });
+        burst = 1;
+        check(g.delay < 32 && g.lost + g.cuts == 0 && jump(g.pcm) < 0.012, "车机一次取 20 毫秒：" + say(g));
+        for (final int part : new int[]{6, 10}) {
+            g = run(30, 0, new Way() { @Override public double ms(int no) { return (part - 1 - no % part) * 10 + 3; } });
+            check(g.delay < part * 10 + 5 && g.tail == 0 && jump(g.pcm) < 0.02, "Wi-Fi 省电，" + part * 10 + " 毫秒才来一批：很快就攒够，后面不再断：" + say(g));
+        }
+        g = run(40, 0, new Way() { @Override public double ms(int no) { int k = no % 500 - 300; return k >= 0 && k < 12 ? 3 + (12 - k) * 10 : 3; } });
+        check(g.delay < 22 && g.cuts <= 8 && jump(g.pcm) < 0.02, "五秒卡一下、每次 0.12 秒：只断那一下，不为它一直晚着：" + say(g));
         SingIn in = new SingIn();
         float[] o = new float[240];
         in.take(o, 240);

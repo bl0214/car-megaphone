@@ -639,7 +639,7 @@ public class FloatBallService extends Service {
         }
         box.addView(row);
         box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        if (!beside(box, pad / 2, 0)) return;
+        if (!beside(box, pad / 2)) return;
         panel = box;
         ui.post(paintPanel);
         ui.postDelayed(hidePanel, 30000);        // 不理它就收起来，录音留着，打开界面还能用
@@ -655,9 +655,8 @@ public class FloatBallService extends Service {
     }
 
     /** 放在球旁边，朝屏幕中间那一侧。调用前先量好大小 */
-    private boolean beside(View v, int gap, int flags) {
+    private boolean beside(View v, int gap) {
         WindowManager.LayoutParams p = overlay(v.getMeasuredWidth(), v.getMeasuredHeight());
-        p.flags |= flags;
         p.x = lp.x + winW / 2 > screenW() / 2 ? lp.x - p.width - gap : lp.x + winW + gap;
         p.y = Math.max(12, Math.min(lp.y + Math.round(cy) - p.height / 2, screenH() - p.height - 12));
         try { wm.addView(v, p); return true; }
@@ -675,7 +674,7 @@ public class FloatBallService extends Service {
         }
     };
 
-    /** 球旁边冒一个黄色的泡，6 秒后自己收，不挡触摸。球没显示着就返回 false */
+    /** 球旁边冒一个黄色的泡，带小叉，点一下就收，不点 6 秒后自己收。球没显示着就返回 false */
     static boolean bubble(final String text) {
         final FloatBallService s = instance;
         if (s == null || !running || BoardActivity.isForeground()) return false;
@@ -689,18 +688,23 @@ public class FloatBallService extends Service {
         int pad = Math.round(disc * 0.14f), dot = Math.round(disc * 0.3f);
         LinearLayout box = new LinearLayout(this);
         box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(pad, pad, Math.round(pad * 1.3f), pad);
+        box.setPadding(pad, pad, Math.round(pad * 0.6f), pad);
         box.setBackground(round(YELLOW, disc * 0.16f));
         TextView mark = label("!", YELLOW, dot * 0.72f), t = label(text.replaceFirst("。", "\n"), INK, disc * 0.17f);
         mark.setBackground(round(INK, dot / 2f));
         mark.setIncludeFontPadding(false);
         box.addView(mark, new LinearLayout.LayoutParams(dot, dot));
         t.setGravity(Gravity.LEFT);
-        t.setMaxWidth(Math.min(Math.round(disc * 3.8f), screenW() - winW - dot - pad * 4));
+        t.setMaxWidth(Math.min(Math.round(disc * 3.8f), screenW() - winW - dot - Math.round(disc * 0.42f) - pad * 4));
         t.setPadding(pad, 0, 0, 0);
         box.addView(t);
+        TextView x = label("×", INK, disc * 0.34f);
+        x.setIncludeFontPadding(false);
+        box.addView(x, new LinearLayout.LayoutParams(Math.round(disc * 0.42f), LinearLayout.LayoutParams.MATCH_PARENT));
+        /* 小叉不大，开车时点不准，点在泡上哪里都算 */
+        box.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { pop.run(); } });
         box.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        if (!beside(box, pad / 2, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)) return;
+        if (!beside(box, pad / 2)) return;
         bubble = box;
         ui.postDelayed(pop, 6000);
     }

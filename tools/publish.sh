@@ -11,8 +11,8 @@ skip() { echo "::notice::$1"; exit 0; }
 
 DIR=$1 V=$NAME
 CAR=car-megaphone-car-$V.apk PHONE=car-megaphone-phone-$V.apk
-# 1.8.0 pre1 和更早的软件只认这两个名字，不带上的话，他们再也收不到新版。内容和上面两个一样，等大家都更新上来了再去掉
-OLD_CAR=CarTalk-car-$V.apk OLD_PHONE=CarTalk-phone-$V.apk
+# 1.8.0 pre1 和更早的软件只认 CarTalk- 开头的名字，内容和上面两个一样。带到 2027-01-12，留两周给它们更新，之后只发上面两个
+OLD=''; [ "$(date -u +%Y%m%d)" -ge 20270112 ] || OLD=CarTalk
 ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$V" > /dev/null 2>&1 || skip "$V 已经发布过了"
 [ -f "$DIR/$CAR" ] && [ -f "$DIR/$PHONE" ] ||
   skip "$V 还没有发布：仓库的 Secrets 里没有签名密钥。加上 SIGN_KEYSTORE_BASE64 和 SIGN_PASSWORD，再点这一页右上角的 Re-run all jobs"
@@ -33,9 +33,10 @@ check "$DIR/$CAR" com.car.talk
 check "$DIR/$PHONE" com.car.talk.phone
 
 N=$(bash tools/version.sh notes "$V" "${LAST:-}") SHOW=$(bash tools/version.sh show "$V")
-cp "$DIR/$CAR" "$DIR/$OLD_CAR"; cp "$DIR/$PHONE" "$DIR/$OLD_PHONE"
-# GitHub 的接口连不上时，App 会改取这个文件，里面有大小和哈希。旧版也要看，所以写旧名字，新版两种都认
-python3 -I - "$V" "$N" "$DIR/$OLD_CAR" "$DIR/$OLD_PHONE" > "$DIR/update.json" <<'PY'
+FILES=("$DIR/$CAR" "$DIR/$PHONE")
+for w in car phone; do [ -z "$OLD" ] || { cp "$DIR/car-megaphone-$w-$V.apk" "$DIR/$OLD-$w-$V.apk"; FILES+=("$DIR/$OLD-$w-$V.apk"); }; done
+# GitHub 的接口连不上时，App 会改取这个文件，里面有大小和哈希。带着旧名字的时候写旧名字，新版两种都认
+python3 -I - "$V" "$N" "$DIR/${OLD:-car-megaphone}-car-$V.apk" "$DIR/${OLD:-car-megaphone}-phone-$V.apk" > "$DIR/update.json" <<'PY'
 import sys, json, os, hashlib
 one = lambda p: {'name': os.path.basename(p), 'size': os.path.getsize(p), 'sha': hashlib.sha256(open(p, 'rb').read()).hexdigest()}
 ver, notes, car, phone = sys.argv[1:]
@@ -43,7 +44,7 @@ print(json.dumps({'ver': ver, 'notes': notes, 'car': one(car), 'phone': one(phon
 PY
 cat "$DIR/update.json"
 # pre 版也标成最新：软件问的就是「最新的那个发布」，标成预发布的它看不到，谁也收不到更新
-gh release create "v$V" "$DIR/$CAR" "$DIR/$PHONE" "$DIR/$OLD_CAR" "$DIR/$OLD_PHONE" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "车外喊话 $SHOW" --notes "$N"
+gh release create "v$V" "${FILES[@]}" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "车外喊话 $SHOW" --notes "$N"
 
 # 发布页上不显示文件名，显示这几句话，一看就知道该下哪个。没标成也不碍事，已经发出去了
 label() {
@@ -53,6 +54,9 @@ label() {
 }
 label "$CAR" "车机装这个：$CAR"
 label "$PHONE" "手机装这个：$PHONE"
-label "$OLD_CAR" "不用下载：给 1.8.0 和更早的版本自动更新用（车机）"
-label "$OLD_PHONE" "不用下载：给 1.8.0 和更早的版本自动更新用（手机）"
 label update.json "不用下载：软件查新版用"
+[ -z "$OLD" ] || { label "$OLD-car-$V.apk" "不用下载：给 1.8.0 和更早的版本自动更新用（车机）"; label "$OLD-phone-$V.apk" "不用下载：给 1.8.0 和更早的版本自动更新用（手机）"; }
+
+# 旧软件只看最新的那次发布，以前几次里旧名字的那份没人用了。同一次发布里有新名字的、内容一模一样才删
+twins() { gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name != \"v$V\") | .assets as \$all | \$all[] | . as \$old | select((.name | startswith(\"CarTalk-\")) and (.digest // \"\") != \"\" and any(\$all[]; .digest == \$old.digest and .size == \$old.size and (.name | startswith(\"car-megaphone-\")))) | .id"; }
+for id in $(twins || true); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" > /dev/null || echo "::warning::旧名字的安装包 $id 没删掉"; done

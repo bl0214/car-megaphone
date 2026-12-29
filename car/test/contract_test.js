@@ -11,7 +11,7 @@ const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
 fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
 java.Update = link.Update;
 java.Backdrop = link.Backdrop;
-const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), home = read('assets/ui/home.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), every = learn + mind + auto + home + guide + credit + jig + ui, css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), home = read('assets/ui/home.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), song = read('assets/ui/song.js'), rev = read('assets/ui/rev.js'), dash = read('assets/ui/dash.js'), every = learn + mind + auto + home + guide + credit + jig + song + dash + rev + ui, css = read('assets/ui/ui.css') + read('assets/ui/dash.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -26,9 +26,11 @@ const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.js
 win.window = win;
 vm.runInNewContext(read('test/mock_host.js'), win);
 const mock = win.__mock.api;
-const names = [].concat(...(ui.match(/\bapi\([^,)]+/g) || []).map(s => all(/'([a-z]+(?:[/_][a-z]+)*)'/g, s))), used = [...new Set(names)].filter(n => n !== 'rec'), native = all(/case "\/api\/([\w/]+)"/g, java.TalkHost);
+const names = [].concat(...((rev + ui).match(/\bapi\([^,)]+/g) || []).map(s => all(/'([a-z]+(?:[/_][a-z]+)*)'/g, s)), ...every.match(/\bsong(?:Api|Set)\([^,)]+/g).map(s => all(/'(\w+)'/g, s).map(x => 'music/' + x))), used = [...new Set(names)].filter(n => n !== 'rec'), native = all(/case "\/api\/([\w/]+)"/g, java.TalkHost);
 check(!lack(used, native).length, '页面用到的接口原生都有', lack(used, native).join(' ') || used.length + ' 个');
-check(!lack(native, used.concat('log')).length, '原生没有多余的接口', lack(native, used.concat('log')).join(' '));
+/* music/align：1.10.1 以前的手机端还会调 */
+const KEPT = ['log', 'music/align'];
+check(!lack(native, used.concat(KEPT)).length, '原生没有多余的接口', lack(native, used.concat(KEPT)).join(' '));
 check(!lack(used, Object.keys(mock)).length, '假接口都有', lack(used, Object.keys(mock)).join(' '));
 const phoneUsed = all(/(\/(?:del_song|del|dl|api\/list|app\.apk))\b/g, phone).concat(all(/data-to="(\w+)"/g, phone).map(x => '/' + x));
 check(phoneUsed.length === 7 && phoneUsed.every(p => java.UploadServer.includes('path.equals("' + p + '")')), '手机传音频那一页的地址原生都有', phoneUsed.join(' '));
@@ -40,6 +42,9 @@ const data = {
   S: [mock.state(), ['TalkHost', 'RecShout', 'PhoneLink', 'BallTalk', 'Backdrop']],
   U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink', 'Update', 'Tune']],
   M: [mock.music({}).play, ['MusicEngine', 'MusicLib', 'TalkHost']],
+  K: [mock.music({}).sing, ['Sing', 'SingIn']],
+  ST: [mock.music({}).stage, ['Stage']],
+  LY: [mock['music/lyrics'](), ['MusicEngine', 'Lyrics', 'TalkHost']],
   C: [mock.scene().scene, ['Scenes', 'SignalLearn', 'Trial', 'Past']]
 };
 const [sceneKeys, sceneNames, sceneWhen] = ['KEYS', 'NAMES', 'WHEN'].map(n => all(/"([^"]*)"/g, java.Scenes.match(new RegExp('\\b' + n + ' = \\{([\\s\\S]*?)\\};'))[1]));
@@ -47,6 +52,7 @@ check(mock.scene().scene.list.length === sceneKeys.length && mock.scene().scene.
 /* 假接口故意不给的：只有出过问题的车上才有 */
 const RARE = {U: ['factory'], S: ['at']};      // S.at 是页面自己记的收到时间
 const topics = all(/new Topic\((?:"(\w+)"|SignalMatch)/g, java.Topic).filter(Boolean).concat(all(/String (?:LOCK|BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\b(?:BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\bpart\("(\w+)"/g, java.Topic));
+const shows = song + ui;
 Object.keys(data).forEach(k => {
   const [o, files] = data[k], src = files.map(f => java[f] || '').join('\n'), put = all(/put\("(\w+)"/g, src);
   const names = [];
@@ -54,8 +60,8 @@ Object.keys(data).forEach(k => {
   const ghost = lack(names, put.concat('ok', k === 'C' ? topics : []));          // 「认识了没有」是按信号的编号列的
   check(!ghost.length, k + ' 的字段原生都给', ghost.join(' ') || names.length + ' 个');
   const wrong = [];
-  ui.replace(new RegExp('\\b' + k + '\\.(\\w+)(?:\\.(\\w+))?', 'g'), (m, a, b, at) => {
-    if (/[\w.$]/.test(ui[at - 1])) return m;
+  shows.replace(new RegExp('\\b' + k + '\\.(\\w+)(?:\\.(\\w+))?', 'g'), (m, a, b, at) => {
+    if (/[\w.$]/.test(shows[at - 1])) return m;
     if (!(a in o) && !(RARE[k] || []).includes(a)) wrong.push(m);
     else if (b && o[a] && typeof o[a] === 'object' && !Array.isArray(o[a]) && !(b in o[a])) wrong.push(m);
     return m;
@@ -72,7 +78,7 @@ const keys = all(/\b(?:seg|sw)\('set\.(\w+)'/g, ui);
 check(keys.length > 5 && keys.every(k => setBody.includes('"' + k + '"')), '每个设置项原生都会存', keys.join(' '));
 
 console.log('== 识别信号、记忆库、AI 助手');
-check(['learn.js', 'mind.js', 'auto.js', 'jig.js', 'guide.js', 'credit.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
+check(['learn.js', 'mind.js', 'auto.js', 'jig.js', 'guide.js', 'credit.js', 'song.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
 const own = vm.runInNewContext('var MD=null,document={addEventListener(){}};function setInterval(){}' + every.slice(0, (learn + mind).length) + ';({SCENE,MARKS,LEARN,ACTS,SITES,QUICK,FROM,mindSite,mindOf})', {}), S2 = java.Scenes, list = n => (S2.match(new RegExp('String\\[\\] ' + n + ' = \\{([^}]*)\\}')) || [])[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
 check(String(Object.keys(own.SCENE)) === String(list('KEYS')) && String(Object.values(own.SCENE)) === String(list('NAMES')), '十六个场景的名字和原生一样');
 check(topics.length === 23 && String(Object.keys(own.LEARN).sort()) === String(topics.slice().sort()), '每种信号都写了怎么识别', topics.join(' '));
@@ -96,7 +102,7 @@ const helps = src => all(/^  (\w+): /gm, src.slice(src.indexOf('var HELP = {'), 
 check(hc.length > 10 && hp.length > 10 && !lack(hc.concat(hp), Object.keys(own.ACTS)).length && !lack(Object.keys(own.ACTS), hc.concat(hp)).length, 'AI 能给的按钮，点了都有反应', '车机 ' + hc.length + ' 种，手机 ' + hp.length + ' 种');
 check(own.SITES.every((s, i) => s.name && (i === own.SITES.length - 1 ? !s.url : /^https:/.test(s.url) && /^https:/.test(s.key) && s.model && own.mindSite(s.url) === i)), '每一家的地址都认得回来', own.SITES.map(s => s.name).join(' '));
 /* 写给 AI 的说明书里提到的页面、按钮，界面上得真有，不然它会指一条走不通的路 */
-const where = {车机: every, 手机: ph + learn + mind + auto + guide + credit}, isPage = (who, x) => ["'", '>'].some(q => where[who].includes(q + x));
+const where = {车机: every, 手机: ph + learn + mind + auto + guide + credit + song}, isPage = (who, x) => ["'", '>'].some(q => where[who].includes(q + x));
 /** 一段文字里提到的页面，哪些是没有的。每一处都写成 车机「设置 → 手机」 这样；没写哪一端的按 own 算，own 是空的就两端都算 */
 const lostIn = (s, own, all) => {
   const lost = [];
@@ -109,15 +115,16 @@ check(!lost.length, '写给 AI 的说明书里，页面都真的有', [...new Se
 const bareJava = o => Object.keys(o).filter(k => k !== 'Manual').map(k => o[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('\n'), top = path.join(ROOT, '..'), md = ['README.md'].concat(['development.md', 'cars.md'].map(f => 'docs/' + f));
 const pj0 = path.join(ROOT, '../phone/src/com/car/talk/phone'), pjava = {};
 fs.readdirSync(pj0).forEach(f => { pjava[f.replace('.java', '')] = fs.readFileSync(path.join(pj0, f), 'utf8'); });
-const lost2 = lostIn(every + bareJava(java), '车机').concat(lostIn(ph + bareJava(pjava), '手机'), lostIn(learn + mind + auto + guide + credit + bareJava(link), ''), ...md.map(f => lostIn(fs.readFileSync(path.join(top, f), 'utf8'), '').map(x => f + ' ' + x)));
+const lost2 = lostIn(every + bareJava(java), '车机').concat(lostIn(ph + bareJava(pjava), '手机'), lostIn(learn + mind + auto + guide + credit + song + bareJava(link), ''), ...md.map(f => lostIn(fs.readFileSync(path.join(top, f), 'utf8'), '').map(x => f + ' ' + x)));
 check(!lost2.length, '界面、提示、文档里提到的页面都真的有', [...new Set(lost2)].join('，'));
 
 console.log('== 使用声明');
-const about = vm.runInNewContext(credit + ';({NOTICE,AUTHOR,WORKS,PEOPLE})', {}), log = require('child_process').spawnSync('git', ['-C', top, 'log', '--format=%aN'], {encoding: 'utf8'});
+const about = vm.runInNewContext(credit + ';({NOTICE,DISCLAIM,AUTHOR,WORKS,PEOPLE})', {}), log = require('child_process').spawnSync('git', ['-C', top, 'log', '--format=%aN'], {encoding: 'utf8'});
 const people = log.status === 0 ? [...new Set(log.stdout.split('\n').filter(x => x && !/\[bot\]$/.test(x)))] : [];
 check(!lack(people, about.PEOPLE).length, '提交过代码的人都在贡献者里，少了就加进 credit.js（两端各一份）', lack(people, about.PEOPLE).join(' ') || about.PEOPLE.join(' '));
+check(/仅供学习/.test(about.DISCLAIM) && /自愿试用/.test(about.DISCLAIM) && /不对使用产生的一切损失负责/.test(about.DISCLAIM) && every.includes("'</p><p class=\"para told\">' + DISCLAIM") && ph.includes("'</p><p class=\"para told\">' + DISCLAIM"), '免责说明：学习用、自愿试用、不对损失负责，两端都显示');
 check(/^此为免费分享的开源软件，严禁一切商业盈利行为。/.test(about.NOTICE) && /^github\.com\/[\w-]+$/.test(about.AUTHOR.web) && about.AUTHOR.repo.startsWith(about.AUTHOR.web + '/') && /^[\w.-]+@[\w.-]+$/.test(about.AUTHOR.mail) && link.Update.includes('"' + about.AUTHOR.repo.slice(11) + '"'), '作者的主页、项目、邮箱都写了');
-check(/putInt\("noticed", AppVersion\.CODE\)/.test(java.TalkHost) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(java.TalkHost) && /putInt\("noticed", AppVersion\.CODE\)/.test(pjava.Host) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(pjava.Host) && /"guided", "noticed"\)/.test(java.TalkHost), '两端都记着看过的是哪一版，更新以后再弹一次；恢复默认设置不会再弹');
+check(/putInt\("noticed", AppVersion\.CODE\)/.test(java.TalkHost) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(java.TalkHost) && /putInt\("noticed", AppVersion\.CODE\)/.test(pjava.Host) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(pjava.Host) && /"guided", "noticed"[,)]/.test(java.TalkHost), '两端都记着看过的是哪一版，更新以后再弹一次；恢复默认设置不会再弹');
 
 console.log('== 自动播放');
 mock.auto({op: 'save', item: {when: 'place', lat: 1, lng: 2, src: 'id:zgzs', name: 'x', place: 'y', r: 300, days: 127, from: 0, to: 0, what: 'radio', min: 30, out: false, on: true}});
@@ -133,8 +140,8 @@ check(!/Log\.\w+\([^;]*(?:Latitude|Longitude|\b(?:lat|lng)\b)/.test(java.AutoPla
 check(manifest.includes('android.permission.ACCESS_FINE_LOCATION') && !/BACKGROUND_LOCATION/.test(manifest) && read('../tools/pack.py').includes("LATER = ['ACCESS_FINE_LOCATION']"), '定位权限算后加的：没有它也能自己换上新版');
 
 console.log('== 音频格式');
-const fm = n => java.Formats.match(new RegExp(' ' + n + ' = "([^"]+)"'))[1].replace(/\\\\/g, '\\'), exts = (fm('AUDIO') + '|' + fm('VIDEO')).split('|'), accept = all(/accept="([^"]+)"/g, read('assets/ui/upload.html'));
-check(accept.length === 1 && accept.every(a => a === 'audio/*,video/*,' + exts.map(x => '.' + x).join(',')) && ph.includes('/\\.(' + fm('AUDIO') + ')$/i, LOCKED = /\\.(' + fm('LOCKED') + ')$/i'), '网页、手机端、车机端认的是同一份格式', exts.length + ' 种');
+const fm = n => java.Formats.match(new RegExp(' ' + n + ' = "([^"]+)"'))[1].replace(/\\\\/g, '\\'), exts = (fm('AUDIO') + '|' + fm('VIDEO')).split('|'), accept = all(/accept="([^"]+)"/g, phone), any = 'audio/*,video/*,' + exts.map(x => '.' + x).join(',');
+check(String(accept) === String([any, any + ',.lrc,application/octet-stream,text/plain']) && ph.includes('/\\.(' + fm('AUDIO') + ')$/i, LOCKED = /\\.(' + fm('LOCKED') + ')$/i') && ph.includes('FILM = /\\.(' + fm('VIDEO') + ')$/i'), '网页、手机端、车机端认的是同一份格式', exts.length + ' 种');
 
 console.log('== 背景取景');
 check(back === fs.readFileSync(path.join(ROOT, '../phone/assets/ui/back.js'), 'utf8'), '车机端和手机端用的是同一份');
@@ -145,13 +152,13 @@ const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fi
 check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back, learn, mind, auto, home, guide, credit, jig, ui});
+const twin = require('../../tools/dups.js')({back, learn, mind, auto, home, guide, credit, jig, song, dash, rev, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
 const what = s => (s.match(/var WHAT = (\[[^\]]+\])/) || [])[1];
 check(what(ui) && what(ui) === what(ph), '上报问题，两边列的是同样几种', what(ui));
 check(/Mind\.noId\(s\.toString\(\)\)/.test(java.Diag) && java.Diag.includes('!Mind.whose(n, v)') && /private void put\(String s\) \{[^}]*Mind\.noId\(s\)/.test(java.BlackBox) && /Mind\.noId\(s\.toString\(\)\)/.test(fs.readFileSync(path.join(ROOT, '../phone/src/com/car/talk/phone/Report.java'), 'utf8')), '进日志包的检查结果、黑匣子，都先抹掉蓝牙地址和车架号，账号和车牌不收');
 check(jig.includes("'scene/set', {deck: d}") && java.Scenes.includes('optJSONObject("deck")') && !java.TalkHost.slice(java.TalkHost.indexOf('Set<String> kept()')).slice(0, 900).includes('scene_deck'), '场景里的声音怎么排，车机会存；恢复默认设置时还原');
-const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)[':]/g, every));
+const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')) + song.slice(song.indexOf('var SongDo = {')) + rev.slice(rev.indexOf('var RevDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)[':]/g, every));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*:").test(DoBody));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
 const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every);
@@ -165,9 +172,38 @@ check(!newCss.length, '样式没用车机不认识的写法', newCss.join(' '));
 
 const glyphs = require('./glyphs.js');
 const bold = glyphs(path.join(ROOT, 'assets/ui/fonts/NotoSansSC-Bold.woff2'));
-const shown = [every.replace(/\/\*[\s\S]*?\*\//g, ''), read('assets/ui/index.html'), java.Scenes, java.TalkHost, java.Chimes, java.BuiltinSounds, java.MusicLib].join('');
+const shown = [every.replace(/\/\*[\s\S]*?\*\//g, ''), read('assets/ui/index.html'), java.Scenes, java.TalkHost, java.Chimes, java.BuiltinSounds, java.MusicLib, java.Engines].join('');
 const gone = [...new Set(shown.match(/[\u3000-\u30ff\u4e00-\u9fff\uff00-\uffef]/g))].filter(c => !bold.has(c.codePointAt(0)));
 check(bold.size > 3000 && !gone.length, '自带的粗体字库不缺字', gone.join('') || bold.size + ' 个字');
+
+check(/final int vol = cueLevel\(\);/.test(java.Scenes) && /private int cueLevel\(\) \{ return Math\.max\(1, level\(\)\); \}/.test(java.Scenes) && /j\.busyWaitMs = 1500;\s+ExtPlayer\.get\(\)\.play\(j, spoken\(c, vol\)\)/.test(java.Scenes) && learn.includes('提示的音量和场景音量一样'), '识别时的提示，音量跟着场景走');
+console.log('== 声浪');
+/* 页面、假接口、原生三处说的是同一件事 */
+const howlSet = all(/\.put\("(\w+)"/g, java.Howl.slice(java.Howl.indexOf('private JSONObject set()'), java.Howl.indexOf('private static JSONArray cars()'))).filter(k => k !== 'rev' && k !== 'cars'), revOf = all(/\bR\.(\w+)/g, rev);
+const fakeRev = Object.keys(mock.rev({list: true}).rev), motors = [...java.Engines.matchAll(/add\([A-Z]+, "(\w+)"/g)].map(m => m[1]);
+check(howlSet.length > 12 && !lack(howlSet, fakeRev).length && !lack(fakeRev, howlSet).length && !lack(revOf, howlSet).length, '声浪的设置和现状，三处一样', [...lack(howlSet, fakeRev), ...lack(fakeRev, howlSet), ...lack(revOf, howlSet)].join(' ') || howlSet.length + ' 项');
+const revSets = vm.runInNewContext('(' + rev.match(/var REV_SET = (\[[^;]+\]);/)[1] + ')'), most = k => +java.Howl.match(new RegExp('\\b' + k + ' = in\\(b\\.optInt\\("' + k + '", ' + k + '\\), (\\d+)\\)'))[1];
+check(revSets.length === 5 && revSets.every(s => s[2].length === most(s[0]) + 1), '音效的每一档，原生都认', revSets.map(s => s[1] + ' ' + s[2].length).join('，'));
+check(all(/op: '(\w+)'/g, rev).every(o => java.Howl.includes('op.equals("' + o + '")')) && motors.length === 34 && new Set(motors).size === 34, '发动机 ' + motors.length + ' 台，编号不重复；启动、熄火、换挡都有人接');
+/* 每套仪表：脚本、小样、图都在，没有多余的图，也不太大 */
+const looks = vm.runInNewContext('(' + dash.match(/var LOOKS = (\[[\s\S]*?\n?\]);/)[1] + ')'), dir = path.join(ROOT, 'assets/ui/dash'), lying = fs.readdirSync(dir), seen = new Set(['OFL.txt']);
+const heavy = looks.map(([id]) => {
+  const box = {LOOK: {}}, wrong = [];
+  if (!lying.includes(id + '.js') || !lying.includes('see-' + id + '.webp')) return id + ' 没有脚本或小样';
+  const src = fs.readFileSync(path.join(dir, id + '.js'), 'utf8');
+  vm.runInNewContext(src + ';this.L=LOOK', box);
+  const L = box.L[id];
+  [...L.pics.map(p => p + '.webp'), ...L.fonts.map(f => f + '.woff2')].forEach(f => { if (!lying.includes(f)) wrong.push(f); seen.add(f); });
+  [id + '.js', 'see-' + id + '.webp'].forEach(f => seen.add(f));
+  const bare = src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''), odd = bare.match(/\?\.[a-zA-Z_[(]|\?\?|\.flat\(|\.flatMap\(|\.replaceAll\(|\.at\(-|fromEntries|<canvas|createElement\('canvas/g);
+  if (odd) wrong.push('写法 ' + odd[0]);
+  const kb = L.pics.reduce((n, p) => n + (lying.includes(p + '.webp') ? fs.statSync(path.join(dir, p + '.webp')).size : 0), 0) / 1024;
+  if (kb > 310) wrong.push(Math.round(kb) + ' KB');
+  if (!L.tone || typeof L.make !== 'function' || !fs.existsSync(path.join(ROOT, '../tools/dash', id + '.js'))) wrong.push('缺底色或画法');
+  return wrong.length ? id + ' ' + wrong.join(' ') : '';
+}).filter(Boolean);
+check(looks.length >= 10 && new Set(looks.map(x => x[0])).size === looks.length && !heavy.length, '仪表 ' + looks.length + ' 套，脚本、小样、图和画法都齐', heavy.join('；'));
+check(!lying.filter(f => !seen.has(f)).length, '仪表的文件夹里没有用不到的东西', lying.filter(f => !seen.has(f)).join(' '));
 
 console.log('== 打包');
 const name = (manifest.match(/versionName="([^"]+)"/) || [])[1], num = (manifest.match(/versionCode="(\d+)"/) || [])[1];
@@ -186,9 +222,7 @@ check(!old.length, '没有从系统给的旧资源里取东西', old.join(' '));
 const HI = /put\("t", "hi"\)[^;]*put\("version", AppVersion\.NAME\)/;
 /* 二维码里手机端的下载地址：标签和文件名要和 publish.sh 上传的一样 */
 const APK = 'Update.apk("phone", AppVersion.NAME)', WEB = 'https://github.com/shimmerjordan/car-megaphone/releases/download/v" + AppVersion.NAME + "/" + ' + APK, pub = read('../tools/publish.sh');
-check(java.TalkHost.includes(WEB) && link.Update.includes('return "car-megaphone-" + who + "-" + ver + ".apk";') && /CAR=car-megaphone-car-\$V\.apk PHONE=car-megaphone-phone-\$V\.apk/.test(pub) && /"v\$V" "\$DIR\/\$CAR" "\$DIR\/\$PHONE"/.test(pub), '扫码从 GitHub 下载的，就是发布时上传的那个文件');
-/* 装着 1.8.0 pre1 和更早版本的，只认 CarTalk- 开头的名字：不带上这一份，他们再也收不到新版 */
-check(/OLD_CAR=CarTalk-car-\$V\.apk OLD_PHONE=CarTalk-phone-\$V\.apk/.test(pub) && /gh release create [^\n]*"\$DIR\/\$OLD_CAR" "\$DIR\/\$OLD_PHONE" "\$DIR\/update\.json"/.test(pub), '发布时给旧版的软件也带一份旧名字的安装包');
+check(java.TalkHost.includes(WEB) && link.Update.includes('return "car-megaphone-" + who + "-" + ver + ".apk";') && /CAR=car-megaphone-car-\$V\.apk PHONE=car-megaphone-phone-\$V\.apk/.test(pub) && /FILES=\("\$DIR\/\$CAR" "\$DIR\/\$PHONE"\)/.test(pub) && /"v\$V" "\$\{FILES\[@\]\}"/.test(pub), '扫码从 GitHub 下载的，就是发布时上传的那个文件');
 const bare = Object.keys(mine).filter(k => !['AppVersion', 'Update'].includes(k) && /AppVersion\.NAME/.test(mine[k].replace(/json\(AppVersion\.NAME\)/g, '').replace(HI, '').replace(WEB, '').replace(APK, '')));
 check(HI.test(java.PhoneLink) && !bare.length, '版本号给人看的写明 pre 号，报给手机的能比大小', bare.join(' '));
 /* 外壳的编号：只改版本号和注释不变，动了别的就变 */

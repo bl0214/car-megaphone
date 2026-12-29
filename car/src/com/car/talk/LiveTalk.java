@@ -29,6 +29,9 @@ import java.util.concurrent.TimeUnit;
  *   ESCAPE —— 紧凑 telnet 转义（FF→FF FF、0D→0D 00），数据量约 1.2x，
  *             **尚未实车验证**，由 USE_FAST_ESCAPE 开关控制，start() 先探针自检，
  *             不通过自动保持 HEX。
+ *
+ * 手机的话筒声音稳、没有回声，不用整片处理，所以先试低延迟（{@link Flow}）：一条声音从头开到尾，说的话现写进去。
+ * 这台车用不了、中途断了，再像上面那样一片一片放。
  */
 public class LiveTalk {
     private static final String TAG = "LiveTalk";
@@ -187,6 +190,7 @@ public class LiveTalk {
                 if (out(kind)) {
                     /* 松手马上又按：上一段正在收尾，连接这就还回来，喇叭也要等它放完才空得出来。
                        等了 3 秒还没还就不指望了，重新开三条 */
+                    ExtStream.hurry = true;          // 多半是车外自检借走了，催它还
                     if (waited > 3000) { java.util.Arrays.fill(lent, null); warmup(); }
                 } else if (warmThread == null || !warmThread.isAlive() || !missing(kind) || waited > 12500) {
                     break;
@@ -277,8 +281,18 @@ public class LiveTalk {
 
     /** 放歌、放长声音也借这条通道，它们另外有地方计时 */
     private final boolean counted;
-    LiveTalk() { this(true); }
-    LiveTalk(boolean counted) { this.counted = counted; }
+    /** 声音是一小片一小片来的（手机） */
+    private final boolean small;
+    private volatile Flow flow;
+    /** 低延迟用不了，小片先攒成大片 */
+    private final ByteArrayOutputStream acc = new ByteArrayOutputStream();
+    private boolean accVoice;
+    private int made, accRate = SAMPLE_RATE;
+    /** 放的是声浪，见 {@link Said#latest} */
+    boolean latest;
+    LiveTalk() { this(true, false); }
+    LiveTalk(boolean counted) { this(counted, false); }
+    LiveTalk(boolean counted, boolean small) { this.counted = counted; this.small = small; }
 
     private volatile QnxClient up;        // 上传 + 还原
     private volatile QnxClient pl;        // 播放连接 A（时间表模式：两条轮转）
@@ -329,7 +343,17 @@ public class LiveTalk {
      */
     public int start() throws IOException {
         startMs = System.currentTimeMillis();
-        long t0 = startMs;
+        if (small && Flow.ok()) {
+            Flow f = flow = new Flow(null);
+            f.latest = latest;
+            try { f.open(); Log.w(TAG, "低延迟喊话，准备用了 " + (System.currentTimeMillis() - startMs) + "ms"); return MODE_LIVE_HEX; }
+            catch (IOException e) { flow = null; f.stop(true); }
+        }
+        return pieces();
+    }
+
+    private int pieces() throws IOException {
+        long t0 = System.currentTimeMillis();
 
         warmup();
         up = take(0);
@@ -375,8 +399,10 @@ public class LiveTalk {
 
     public int mode() { return mode; }
     public boolean twoLinks() { return twoLinks; }
-    public int playedCount() { return playedCount; }
-    public long firstPlayMs() { return firstPlayMs; }
+    public int playedCount() { Flow f = flow; return f != null ? f.played() / 20 : playedCount; }
+    public long firstPlayMs() { Flow f = flow; return f != null ? f.firstPlayMs() : firstPlayMs; }
+    /** 低延迟的：从收到声音到车外响，大约多少毫秒；0 = 不是低延迟 */
+    int lateness() { Flow f = flow; return f == null ? 0 : f.lateness(); }
     public long lastPushMs() { return lastPushMs; }
 
     /** 给状态栏看的实时量测摘要，改天调参全靠它 */
@@ -403,6 +429,40 @@ public class LiveTalk {
 
     /** @param voice 里面有人说话 */
     void push(byte[] pcm, int rate, boolean voice) throws IOException {
+        if (!small) { piece(pcm, rate, voice); return; }
+        Flow f = flow;
+        if (f != null) {
+            if (f.push(pcm, voice)) return;
+            Log.w(TAG, "低延迟断了，改成一片一片放");
+            flow = null;
+            byte[] left = f.rest();
+            f.stop(true);
+            pieces();
+            rouse(ExtPlayer.get().humReady());
+            acc.write(left, 0, left.length);
+        }
+        accRate = rate;
+        acc.write(pcm, 0, pcm.length);
+        accVoice |= voice;
+        if (acc.size() >= rate * 2 / 1000 * (made < 2 ? CHUNK_MS / 2 : CHUNK_MS)) flush();
+    }
+
+    /** 小片攒的，不满一片也送出去：一句说完了 */
+    void flush() throws IOException {
+        if (acc.size() == 0) return;
+        int unit = accRate * 2 / 1000 * CHUNK_MS / 2, n = (acc.size() + unit - 1) / unit * unit;
+        byte[] b = Arrays.copyOf(acc.toByteArray(), n);
+        boolean v = accVoice;
+        acc.reset();
+        accVoice = false;
+        made++;
+        piece(b, accRate, v);
+    }
+
+    /** 一句说完了：不满一片的也送出去，下一句重新从短片开始，才响得快 */
+    void gap() throws IOException { flush(); made = 0; }
+
+    private void piece(byte[] pcm, int rate, boolean voice) throws IOException {
         byte[] wav = WavUtil.pcmToWav(voice ? pcm : Outside.under(pcm, rate), rate);
         /* 编号只用到 99：三位数会让上传命令超过终端一行的上限。放过的片会随手删掉，不会撞名 */
         final int n = seq++ % 99 + 1;
@@ -447,7 +507,7 @@ public class LiveTalk {
     }
 
     /** 有 -38 dB 以上，车外听得见 */
-    private static boolean heard(byte[] pcm) {
+    static boolean heard(byte[] pcm) {
         double s = 0;
         for (int i = 0; i + 1 < pcm.length; i += 2) {
             int v = (short) ((pcm[i] & 0xFF) | (pcm[i + 1] << 8));
@@ -726,6 +786,9 @@ public class LiveTalk {
     synchronized void stop(boolean drop) {
         if (stopped) return;                     // pipelineLoop 与 finishSession 可能各调一次
         stopped = true;
+        Flow f = flow;
+        if (f != null) { f.stop(drop); return; }
+        if (!drop) try { flush(); } catch (IOException e) { Log.w(TAG, "最后一片没送出去: " + e.getMessage()); }
         if (playThread != null && ready != null) {
             java.util.ArrayDeque<Piece> left = new java.util.ArrayDeque<Piece>();
             int ms = 0;

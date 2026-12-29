@@ -133,6 +133,14 @@ public class MainActivity extends Activity {
         } });
     }
 
+    /** 把现在这一版重新安装一次，桌面图标才会换成新的 */
+    void again() {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            String why = hub.mine.again(MainActivity.this);
+            if (why != null) hub.toast(why);
+        } });
+    }
+
     // ---------------------------------------------------------------- 权限
 
     void askMic() {

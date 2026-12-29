@@ -8,6 +8,8 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.media.audiofx.NoiseSuppressor;
+import android.net.wifi.WifiManager;
+import android.os.Build;
 
 import com.car.talk.link.Log;
 
@@ -172,7 +174,17 @@ final class Talker {
         return "";
     }
 
+    /** 说话的时候 Wi-Fi 不打盹，不然声音攒在手里一阵一阵地发 */
+    private WifiManager.WifiLock awake() {
+        try {
+            WifiManager.WifiLock l = ((WifiManager) app.getSystemService(Context.WIFI_SERVICE)).createWifiLock(Build.VERSION.SDK_INT >= 29 ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cartalk-talk");
+            l.acquire();
+            return l;
+        } catch (RuntimeException e) { Log.w(TAG, "Wi-Fi 省电关不掉: " + e); return null; }
+    }
+
     private void loop() {
+        WifiManager.WifiLock wifi = awake();
         AudioRecord r = null;
         NoiseSuppressor ns = null;
         String kind = "";
@@ -252,6 +264,7 @@ final class Talker {
             speaking = false;
             if (ns != null) ns.release();
             if (r != null) { try { r.stop(); } catch (Exception ignore) { } r.release(); }
+            if (wifi != null) wifi.release();
             ear.changed();
         }
     }

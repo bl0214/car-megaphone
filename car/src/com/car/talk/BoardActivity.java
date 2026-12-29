@@ -36,13 +36,14 @@ import java.util.List;
  * 页面走一个虚拟的 https 地址，由 TalkHost.serve() 从安装包里取文件；其它地址一律不放行，
  * 所以带原生接口的这个 WebView 不会加载任何外来内容。
  * 背景铺在 WebView 下面（见 Backdrop），WebView 自己是透明的；用户说了不用背景时，WebView 才有底色。
+ * MV 的画面夹在中间（见 Stage），大屏打开时才有。
  */
 public class BoardActivity extends Activity {
     private static final String TAG = "BoardActivity";
     private static final int REQ_PERM = 1001;
 
     private WebView web;
-    private View under;
+    private View under, film;
     private TalkHost host;
     private static volatile boolean foreground;
     /** 界面是否在最前面 */
@@ -82,6 +83,7 @@ public class BoardActivity extends Activity {
         FrameLayout all = new FrameLayout(this);
         host.back.dark(host.dark());
         all.addView(under = host.back.view(this));
+        all.addView(film = Stage.get().view(this, host));
         all.addView(web);
         applyTheme();
         setContentView(all);
@@ -101,7 +103,7 @@ public class BoardActivity extends Activity {
                 boolean dark = host.dark();
                 int bg = dark ? 0xFF101214 : 0xFFE9EBEE;
                 host.back.dark(dark);
-                web.setBackgroundColor(host.back.on() ? 0 : bg);
+                web.setBackgroundColor(host.back.on() || host.staged() ? 0 : bg);
                 getWindow().addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
                 getWindow().setStatusBarColor(bg);
                 getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
@@ -201,10 +203,12 @@ public class BoardActivity extends Activity {
         if (!sent) host.update().open();
         sent = false;
         host.back.seen(true);
+        Stage.get().seen(true);
     }
 
     /** 看不见了就不放背景视频，省电 */
     @Override protected void onStop() {
+        Stage.get().seen(false);
         host.back.seen(false);
         super.onStop();
     }
@@ -279,6 +283,7 @@ public class BoardActivity extends Activity {
     @Override protected void onDestroy() {
         host.detach(this);
         host.back.drop(under);
+        Stage.get().drop(film);
         if (stuck != null) stuck.dismiss();
         WebView w = web;
         web = null;

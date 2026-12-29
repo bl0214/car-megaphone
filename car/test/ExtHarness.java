@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
  * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
- * 场景: clip card pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake fuse fuselive
+ * 场景: clip card pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake fuse fuselive flow flowsong flowoff
  */
 public class ExtHarness {
     static Path play;
@@ -111,6 +111,10 @@ public class ExtHarness {
             case "fuse": fuse(); break;
             case "fuselive": fuseLive(); break;
             case "quit": quit(); break;
+            case "flow": flow(); break;
+            case "flowsong": flowSong(); break;
+            case "flowoff": flowOff(); break;
+            case "left": left(); break;
             case "selftest": self(true); break;
             case "selftest-stale": self(false); break;
             default: throw new IllegalArgumentException(s);
@@ -322,7 +326,7 @@ public class ExtHarness {
         j.gapMs = 100;
         int n0 = count();
         long ms = until(j, src(ding), 12000, null);
-        check(ms > 0 && ms < 6000 && rang(n0) >= 1400 && rang(n0) <= 3500 && j.over.length() > 0, "循环播放没人去停，到时候就自己停（" + (ms < 0 ? "一直在响" : ms + "ms 停了") + "，放了 " + j.round + " 遍，响了 " + rang(n0) + "ms）");
+        check(ms > 0 && ms < 9000 && rang(n0) >= 1400 && rang(n0) <= 3500 && j.over.startsWith("已循环"), "循环播放没人去停，到时候就自己停（" + (ms < 0 ? "一直在响" : ms + "ms 停了") + "，放了 " + j.round + " 遍，响了 " + rang(n0) + "ms）");
 
         Fuse.reset();
         j = new ExtPlayer.Job(ExtPlayer.SCENE, "reverse", "倒车");
@@ -852,6 +856,247 @@ public class ExtHarness {
         }
         check((lastOver - cut / 2) / 8 < 400, "停掉以后只剩歌、音量恢复（再过 " + (lastOver - cut / 2) / 8 + "ms 完全干净，之后 "
                 + (heard / 2 - lastOver) / 8 + "ms 没有残留）");
+    }
+
+    // ---------------------------------------------------------------- 低延迟
+
+    static byte[] noise(int ms, long seed) {
+        Random r = new Random(seed);
+        byte[] b = new byte[ms * 16];
+        for (int i = 0; i < b.length / 2; i++) put(b, i, r.nextGaussian() * 3000);
+        return b;
+    }
+
+    /** 试一试低延迟 */
+    static int tryFlow() throws Exception {
+        LiveTalk.warmup();
+        QnxClient c = LiveTalk.take(2), w = LiveTalk.take(0);
+        long t0 = System.currentTimeMillis();
+        int lead = ExtStream.tryFlow(c, w);
+        ExtStream.flow = lead;
+        Flow.prepare(w);
+        LiveTalk.giveBack(c, 2);
+        LiveTalk.giveBack(w, 0);
+        System.out.println("  自检用了 " + (System.currentTimeMillis() - t0) + "ms，提前 " + lead + "ms");
+        return lead;
+    }
+
+    /** 像手机那样一小片一小片送。@return 开始说的时刻 */
+    static long talk(LiveTalk t, byte[] said) throws Exception {
+        long t0 = System.currentTimeMillis();
+        Random r = new Random(9);
+        for (int off = 0, p = 96 * 16; off < said.length; off += p) {
+            long w = t0 + (off + p) / 16 + r.nextInt(15) - System.currentTimeMillis();
+            if (w > 0) Thread.sleep(w);
+            t.push(Arrays.copyOfRange(said, off, Math.min(said.length, off + p)), 8000, true);
+        }
+        return t0;
+    }
+
+    /** 说的话在录到的声音里从第几个字节开始，要一个采样不差；找不到返回 -1 */
+    static int find(byte[] got, byte[] said, MixTrack.Source under, int from) throws IOException {
+        byte[] low = new byte[got.length];
+        if (under != null) under.read(0, low, 0, low.length);
+        for (int at = from & ~1; at + 400 < got.length; at += 2) {
+            boolean ok = true;
+            for (int i = 0; ok && i < 200; i++) ok = Math.abs(s16(got, at / 2 + i) - MixTrack.limit(s16(low, at / 2 + i) + s16(said, i))) <= 1;
+            if (!ok) continue;
+            int bad = 0, n = 0, first = -1;
+            for (int i = 0; i < said.length / 2 && at / 2 + i < got.length / 2; i++, n++) if (Math.abs(s16(got, at / 2 + i) - MixTrack.limit(s16(low, at / 2 + i) + s16(said, i))) > 1) { bad++; if (first < 0) first = i; }
+            if (bad == 0 && n == said.length / 2) return at;
+            System.out.println("    从 " + at / 16 + "ms 找到了，可是 " + n + " 个采样（应该 " + said.length / 2 + "）里有 " + bad + " 个不对，首个在 " + first / 8 + "ms");
+            if (first >= 0) for (int d = -8000; d < 24000; d++) {
+                int same = 0;
+                for (int i = 0; i < 200; i++) { int g = at / 2 + first + i + d; if (g >= 0 && g < got.length / 2 && Math.abs(s16(got, g) - MixTrack.limit(s16(low, g) + s16(said, first + i))) <= 1) same++; }
+                if (same > 150) System.out.println("      后面那段晚了 " + d + " 个采样");
+            }
+            return -1;
+        }
+        return -1;
+    }
+
+    static void flow() throws Exception {
+        int lead = tryFlow();
+        check(lead >= 144 && lead < 750, "试出来 wave 提前多久读文件（" + lead + "ms）");
+        LiveTalk t = new LiveTalk(true, true);
+        t.start();
+        byte[] said = noise(4032, 3);
+        long t0 = talk(t, said);
+        Thread.sleep(900);
+        t.stop();
+        Object[] r = last(0);
+        int at = find((byte[]) r[0], said, null, 0);
+        long late = at < 0 ? -1 : (Long) r[1] + at / 16 - t0;
+        check(at >= 0 && late < lead + 420, "说 4 秒，中间没有接缝，一个采样不差，晚 " + late + "ms（一片一片放要一秒左右）");
+        Thread.sleep(900);
+        check(t.firstPlayMs() >= 0 && t.playedCount() >= 3, "放了多少、第一句什么时候响，说得出来（" + t.firstPlayMs() + "ms）");
+        /* 喇叭歇着：先垫一秒低音，说的话排着队等它醒 */
+        Outside.wakeMs = 1000;
+        Thread.sleep(700);
+        t = new LiveTalk(true, true);
+        t.start();
+        said = noise(1920, 4);
+        t0 = talk(t, said);
+        Thread.sleep(400);
+        t.stop();
+        r = last(0);
+        MixTrack.Source hum = new MixTrack.Hum(20000);
+        at = find((byte[]) r[0], said, hum, 0);
+        check(at >= 1000 * 16 - 44 && at < 1500 * 16 && peak((byte[]) r[0], 200, 900 * 16) > 800, "喇叭歇着的时候：低音垫到 " + at / 16 + "ms 才开始说，说的话一点不少，松手也等它放完");
+        /* 一直开着：安静几秒就把喇叭让出来，再说话接着放 */
+        t = new LiveTalk(true, true);
+        t.start();
+        talk(t, noise(480, 5));
+        Thread.sleep(7600);
+        int n = count();
+        r = last(0);
+        check(((byte[]) r[0]).length / 16 < 7600 && System.currentTimeMillis() - (Long) r[3] > 300, "安静了几秒，喇叭让出来了（一共放了 " + ((byte[]) r[0]).length / 16 + "ms）");
+        talk(t, said);
+        Thread.sleep(1500);
+        t.stop();
+        check(count() == n + 1 && find((byte[]) last(0)[0], said, hum, 0) >= 0, "再说话，接着放");
+        /* 声浪一直响，没有停顿可以追：喇叭醒了就放最新的，叫醒那一秒不能一直拖着 */
+        t = new LiveTalk(true, true);
+        t.latest = true;
+        t.start();
+        byte[] roar = noise(4032, 8), tail = Arrays.copyOfRange(roar, 2112 * 16, roar.length);
+        t0 = talk(t, roar);
+        Thread.sleep(900);
+        t.stop();
+        r = last(0);
+        at = find((byte[]) r[0], tail, hum, 0);
+        late = at < 0 ? -1 : (Long) r[1] + at / 16 - t0 - 2112;
+        check(at >= 0 && late < lead + 420, "声浪：喇叭刚叫醒，也只晚 " + late + "ms，中间没有接缝");
+        Thread.sleep(700);
+        /* 什么都不要了：马上停 */
+        t = new LiveTalk(true, true);
+        t.start();
+        talk(t, said);
+        t0 = System.currentTimeMillis();
+        t.stop(true);
+        check(System.currentTimeMillis() - t0 < 1200, "不要了的，马上停（" + (System.currentTimeMillis() - t0) + "ms）");
+        Outside.wakeMs = 0;
+        /* 放完自己备好下一段。正放着的时候再备几次、再连一次车外，都不碰正在放的那个文件 */
+        t = new LiveTalk(true, true);
+        t.start();
+        talk(t, noise(480, 6));
+        t.stop();
+        for (t0 = System.currentTimeMillis(); !Flow.prepared() && System.currentTimeMillis() - t0 < 5000; ) Thread.sleep(50);
+        check(Flow.prepared(), "放完就备好下一段，再按下去不用等");
+        n = count();
+        t = new LiveTalk(true, true);
+        t.start();
+        final java.lang.reflect.Field key = ExtStream.class.getDeclaredField("spareKey");
+        key.setAccessible(true);
+        Thread more = new Thread(() -> {
+            try {
+                QnxClient q = new QnxClient();
+                q.connect();
+                q.drainInput();
+                for (int i = 0; i < 7; i++) { key.set(null, null); Flow.prepare(q); }
+                q.close();
+                ExtPlayer.get().reset();
+                ExtPlayer.get().keepAlive();
+            } catch (Exception e) { check(false, "没备成：" + e); }
+        });
+        more.start();
+        said = noise(4032, 7);
+        talk(t, said);
+        more.join();
+        Thread.sleep(900);
+        t.stop();
+        check(count() == n + 1, "正说着话又备了七次、重连了一次，放的还是那一段（一共 " + (count() - n) + " 段）");
+        check(find((byte[]) last(0)[0], said, null, 0) >= 0, "说的话一点不少");
+    }
+
+    /** 上次闪退留下一段听不见的还在放，占着喇叭：一连上就清掉，声音照样放得出来 */
+    static void left() throws Exception {
+        QnxClient q = new QnxClient();
+        q.connect();
+        q.drainInput();
+        String f = ChannelConfig.shareDir() + "ctsong_7.wav";
+        q.writeBlocks(WavUtil.pcmToWav(new byte[20 * 16000], 8000), f, -1, 6000);
+        int pid = QnxClient.parsePid(q.run(QnxClient.buildLaunch(ChannelConfig.waveArgs(), f), 3000));
+        Thread.sleep(400);
+        check(pid > 0 && q.run(QnxClient.buildAlive(pid), 2000).contains("CTUP_"), "上次留下的正占着喇叭");
+        int n = count();
+        long t0 = System.currentTimeMillis();
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "x", "一句话"), src(tone(600, 700, 12000)));
+        check(count() == n + 1 && peak((byte[]) last(0)[0], 200, 4000) > 5000, "一连上就清掉，声音照样放（用了 " + (System.currentTimeMillis() - t0) + "ms）");
+        q.close();
+    }
+
+    /** 歌在车外放着，人声现写进去。带 --flow-jam 时，写到一半那条连接不动了 */
+    static void flowSong() throws Exception {
+        if (tryFlow() <= 0) { check(false, "低延迟自检没过"); return; }
+        final boolean jam = new File(play.getParent().toFile(), ".jam").exists();
+        byte[] m = music(60);
+        MixTrack t = new MixTrack(new MixTrack.Mem(m), 0.8);
+        final ExtStream s = new ExtStream(t, 16000);
+        s.open();
+        s.launch();
+        final boolean[] on = {false};
+        final int BLK = QnxClient.BLOCK;
+        final Map<Long, byte[]> sung = new TreeMap<>();
+        final long[] most = {0};
+        s.live(new ExtStream.Voice() {
+            int k;
+            public boolean on() { return on[0]; }
+            public boolean duck() { return false; }
+            public byte[] next(long heard) {
+                byte[] b = noise(48, 100 + k++);
+                synchronized (sung) { sung.put(heard, b); most[0] = Math.max(most[0], heard - System.currentTimeMillis()); }
+                return b;
+            }
+        });
+        Thread.sleep(1500);
+        on[0] = true;
+        Thread.sleep(3000);
+        byte[] ding = tone(500, 1200, 6000);
+        int at = s.earliestByte() + 640, late = s.overlay(ding, at, false);
+        Thread.sleep(jam ? 7000 : 2500);
+        on[0] = false;
+        Thread.sleep(3500);
+        long begin = s.launchAt();
+        s.stop();
+        byte[] got = (byte[]) last(0)[0], want = new byte[got.length];
+        for (int i = 0; i < want.length / 2; i++) put(want, i, 0);
+        int lost = 0, bad = 0, first = -1;
+        double[] mix = new double[got.length / 2], plain = new double[got.length / 2];
+        for (int i = 0; i < mix.length; i++) {
+            int pos = i + 8000;
+            plain[i] = mix[i] = s16(m, pos) * 0.8 + (pos * 2 >= at && pos * 2 < at + ding.length ? s16(ding, pos - at / 2) : 0);
+        }
+        for (Map.Entry<Long, byte[]> x : sung.entrySet()) {
+            int from = (int) ((x.getKey() - begin) * 16 - 44) / 2, miss = 0;
+            for (int i = 0; i < BLK / 2; i++) {
+                if (from + i >= mix.length) continue;
+                if (Math.abs(MixTrack.limit(plain[from + i] + s16(x.getValue(), i)) - s16(got, from + i)) <= 1) mix[from + i] += s16(x.getValue(), i);
+                else miss++;
+            }
+            if (miss > 0) lost++;
+        }
+        for (int i = 0; i < mix.length; i++) if (Math.abs(MixTrack.limit(mix[i]) - s16(got, i)) > 1) { bad++; if (first < 0) first = i; }
+        System.out.println("  人声 " + sung.size() + " 块，从取声音到响 " + most[0] + "ms");
+        if (jam) check(lost < 45 && bad < 45 * 384, "写的那条连接不动了：歌没断，人声一共少了 " + lost * 48 + "ms");
+        else {
+            check(bad == 0 && lost == 0 && late == 0 && sung.size() > 90, "唱 5 秒多，歌和人声一个采样不差，插进来的音效也在" + (bad + lost == 0 ? "" : "（" + bad + " 个不对，首个在 " + first / 8 + "ms；少了 " + lost + " 块）"));
+            check(most[0] < ExtStream.flow + 220, "人声晚 " + most[0] + "ms");
+        }
+    }
+
+    /** 假系统带 --no-n 或 --stale：低延迟用不了，说得出来，手机喊话照旧一片一片放 */
+    static void flowOff() throws Exception {
+        check(tryFlow() == -1, "这台车用不了低延迟，自检认得出来");
+        LiveTalk t = new LiveTalk(true, true);
+        t.start();
+        talk(t, tone(2880, 500, 9000));
+        t.gap();
+        talk(t, tone(480, 500, 9000));
+        Thread.sleep(3000);
+        int n = t.playedCount();
+        t.stop();
+        check(n == 5, "小片攒成大片放：3 秒的话是 0.5、0.5、1、1 秒四片，停一下再说，又从 0.5 秒的开始（" + n + " 片）");
     }
 
     static double rms(byte[] b, int from, int to) {

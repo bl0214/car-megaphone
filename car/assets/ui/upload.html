@@ -41,18 +41,18 @@ li a,li button{flex:none;font:inherit;font-size:15px;color:var(--t2);background:
 <section>
   <h1>音效</h1>
   <p>建议不超过 10 秒，播放太久可能损伤车外喇叭。传完在车机的「音效」里，也能用作锁车、倒车的提示音。常见的音频格式都可以，选视频会取出里面的声音。</p>
-  <label class="pick">选择音频<input type="file" multiple accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.wma,.ape,.amr,.aiff,.aif,.aifc,.caf,.au,.snd,.m4r,.m4b,.oga,.mka,.mp2,.3ga,.awb,.mid,.midi,.mp4,.m4v,.mov,.3gp,.mkv,.webm" data-to="up"></label>
+  <label class="pick">选择音频<input type="file" multiple accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.wma,.ape,.amr,.aiff,.aif,.aifc,.caf,.au,.snd,.m4r,.m4b,.oga,.mka,.mp2,.3ga,.awb,.mid,.midi,.mp4,.m4v,.mov,.3gp,.mkv,.webm,.ts,.m2ts,.mts,.mpg,.mpeg,.vob,.avi,.flv,.wmv" data-to="up"></label>
   <ul id="q_up"></ul><ul id="sounds"></ul>
 </section>
-<section id="song" hidden>
-  <h1>歌曲</h1>
-  <p>按原音质保存，传完在车机的「唱歌」里。不支持加密格式（ncm、mflac 等）。</p>
-  <label class="pick">选择歌曲<input type="file" multiple accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.wma,.ape,.amr,.aiff,.aif,.aifc,.caf,.au,.snd,.m4r,.m4b,.oga,.mka,.mp2,.3ga,.awb,.mid,.midi,.mp4,.m4v,.mov,.3gp,.mkv,.webm" data-to="up_song"></label>
+<section>
+  <h1>歌曲、MV</h1>
+  <p>传完在车机的「唱歌」里，一个最大 1 GB。歌词是同名的 .lrc 文件，和歌一起选。不支持加密格式（ncm、mflac 等）。</p>
+  <label class="pick">选择歌曲<input type="file" multiple accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus,.wma,.ape,.amr,.aiff,.aif,.aifc,.caf,.au,.snd,.m4r,.m4b,.oga,.mka,.mp2,.3ga,.awb,.mid,.midi,.mp4,.m4v,.mov,.3gp,.mkv,.webm,.ts,.m2ts,.mts,.mpg,.mpeg,.vob,.avi,.flv,.wmv,.lrc,application/octet-stream,text/plain" data-to="up_song"></label>
   <ul id="q_up_song"></ul><ul id="songs"></ul>
 </section>
 <script>
 'use strict';
-var MAX = {up: 40, up_song: 400}, queue = [], busy = null, got = false;
+var MAX = {up: 40, up_song: 1024}, queue = [], busy = null, got = false;
 function $(id) { return document.getElementById(id); }
 function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 
@@ -83,9 +83,8 @@ function list() {
     $('sounds').innerHTML = d.sounds.map(function (s) {
       return '<li><div><b>' + esc(s.name) + '</b><small>' + s.sec + ' 秒</small></div><a href="/dl?id=' + encodeURIComponent(s.id) + '" download>存到手机</a><button data-del="/del?id=' + encodeURIComponent(s.id) + '" data-name="' + esc(s.name) + '">删除</button></li>';
     }).join('');
-    $('song').hidden = !d.music;
     $('songs').innerHTML = d.songs.map(function (s) {
-      return '<li><div><b>' + esc(s.name) + '</b><small>' + s.mb + ' MB</small></div><button data-del="/del_song?name=' + encodeURIComponent(s.name) + '" data-name="' + esc(s.name) + '">删除</button></li>';
+      return '<li><div><b>' + esc(s.name) + '</b><small>' + s.mb + ' MB' + (s.words ? '，有歌词' : '') + '</small></div><button data-del="/del_song?name=' + encodeURIComponent(s.name) + '" data-name="' + esc(s.name) + '">删除</button></li>';
     }).join('');
   });
 }
@@ -101,7 +100,7 @@ function next() {
     list();
     next();
   }
-  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB' + ($('song').hidden ? '' : '，请作为歌曲传') : '超过 400 MB'}); return; }
+  if (busy.file.size > MAX[busy.to] * 1048576) { finish({error: busy.to === 'up' ? '超过 40 MB，请作为歌曲传' : '超过 1 GB'}); return; }
   ask('POST', '/' + busy.to + '?name=' + encodeURIComponent(busy.file.name), busy.file, finish, function (v) {
     bar.style.width = v * 100 + '%';
     note.textContent = v < 1 ? '正在传 ' + Math.floor(v * 100) + '%，请不要锁屏' : '车机正在处理';

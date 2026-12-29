@@ -69,7 +69,8 @@ public final class Ai {
         final Closeable c = line;
         if (c != null) new Thread(new Runnable() { @Override public void run() { shut(c); } }, "ai-stop").start();
     }
-    private static void shut(Closeable c) { if (c != null) try { c.close(); } catch (IOException ignore) { } }
+    /** 点停的和正在读的会同时来关，慢一步的那个可能抛空指针 */
+    private static void shut(Closeable c) { if (c != null) try { c.close(); } catch (IOException | RuntimeException ignore) { } }
 
     // ---------------------------------------------------------------- 地址
 

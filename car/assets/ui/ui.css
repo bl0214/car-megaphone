@@ -29,8 +29,8 @@ body.pic.light{
   --t2:#3E454D;--t3:#4A515A;
 }
 /* 弹层还是不透明的 */
-body.pic.dark #sheet{--s1:#1A1D21;--s2:#262A30;--s3:#3A4049;--line:#2A2F35;--t2:#A3A9B2;--t3:#6B727C}
-body.pic.light #sheet{--s1:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;--t2:#545C66;--t3:#68707A}
+body.pic.dark #sheet,body.pic.dark #show{--s1:#1A1D21;--s2:#262A30;--s3:#3A4049;--line:#2A2F35;--t2:#A3A9B2;--t3:#6B727C}
+body.pic.light #sheet,body.pic.light #show{--s1:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;--t2:#545C66;--t3:#68707A}
 /* 字直接写在底上的几块，垫一层 */
 .pic .lib,.pic .side,.pic .player,.pic .list{background:var(--bg)}
 .pic .quick .add{background:var(--s1)}
@@ -49,12 +49,12 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 
 /* ---------------------------------------------------------------- 左侧标签 */
 #rail{flex:none;width:2.4rem;height:100%;background:var(--rail);display:flex;flex-direction:column}
-#rail button[data-tab]{position:relative;flex:none;height:1.5rem;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--t2);font-size:.32rem}
-#rail svg{width:.58rem;height:.58rem;margin-bottom:.1rem}
+#rail button[data-tab]{position:relative;flex:none;height:1.27rem;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--t2);font-size:.32rem}
+#rail svg{width:.54rem;height:.54rem;margin-bottom:.06rem}
 #rail button[hidden]{display:none}
 #rail .cur{background:var(--bg);color:var(--t1)!important;font-family:H,sans-serif;font-weight:700}
 .new{flex:none;min-width:.5rem;height:.5rem;padding:0 .1rem;border-radius:.25rem;background:var(--on);color:var(--onT);font:700 .28rem/.5rem H,sans-serif;text-align:center}
-#rail .new{position:absolute;right:.42rem;top:.12rem}
+#rail .new{position:absolute;right:.42rem;top:.06rem}
 #stop{flex:1;padding:0 .24rem;text-align:center;color:var(--t3);font-size:.27rem;line-height:1.4}
 #stop.live{background:var(--air);color:var(--airT)}
 #stop.live:active{background:var(--airS)}
@@ -253,20 +253,38 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 
 /* ---------------------------------------------------------------- 唱歌 */
 .player{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;padding:.5rem .6rem .4rem}
-.player h1{font-size:.84rem;line-height:1.25;margin-right:5.3rem}
-.player .by{font-size:.34rem;color:var(--t2);height:.5rem;margin-right:5.3rem}
-.where{position:absolute;right:.6rem;top:.5rem;width:5rem}
+.player h1{font-size:.84rem;line-height:1.25;margin-right:7.2rem}
+.player .by{font-size:.34rem;color:var(--t2);height:.5rem;margin-right:7.2rem}
+.where{position:absolute;right:.6rem;top:.5rem;display:flex}
+.where .seg{width:4.2rem;margin-left:.2rem}
+.mv{display:inline-block;margin-right:.14rem;padding:0 .1rem;border-radius:.06rem;background:var(--s3);color:var(--t1);font:700 .26rem/.4rem H,sans-serif;vertical-align:.02rem}
 .bar{position:relative;height:1rem;margin-top:.14rem;touch-action:none}
 .bar:before{content:"";position:absolute;left:0;right:0;top:.38rem;height:.24rem;background:var(--s3);border-radius:.04rem}
 .bar i{position:absolute;left:0;top:.38rem;height:.24rem;background:var(--on);border-radius:.04rem;pointer-events:none}
 .times{display:flex;justify-content:space-between;min-height:.6rem;font-size:.4rem;color:var(--t2);margin-top:-.12rem}
 .times .st{font-family:sans-serif;font-weight:400;font-size:.3rem;line-height:.5rem}
 .keys{flex:1;display:flex;align-items:center}
-.keys button{width:2.2rem;height:1.6rem;border-radius:.2rem;background:var(--s1);display:flex;align-items:center;justify-content:center}
-.keys button+button{margin-left:.2rem}
-.keys svg{width:.76rem;height:.76rem}
-.keys .main{width:3.4rem;background:var(--on);color:var(--onT)}
-.keys .btn{width:auto;margin-left:auto!important;height:1.2rem}
+.keys>button{width:1.8rem;height:1.5rem;border-radius:.2rem;background:var(--s1);display:flex;align-items:center;justify-content:center}
+.keys>button+button{margin-left:.2rem}
+.keys>button svg{width:.72rem;height:.72rem}
+.keys>.main{width:2.6rem;background:var(--on);color:var(--onT)}
+/* 原唱和伴奏、升降调 */
+.tones{flex:1;display:flex;margin-left:.5rem}
+.tones .seg{flex:1;height:1.5rem}
+.tones .seg svg{display:inline-block;width:.34rem;height:.34rem;margin-left:.1rem;vertical-align:-.03rem}
+.pitch{flex:1.15;display:flex;height:1.5rem;margin-left:.2rem;background:var(--s2);border-radius:.18rem}
+.pitch button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pitch button:nth-child(2){flex:1.2}
+.pitch svg{width:.5rem;height:.5rem}
+.pitch small{font-size:.26rem;line-height:1.3;color:var(--t2)}
+.pitch b{font:700 .44rem/1.25 H,sans-serif}
+.pitch button:active{opacity:.6}
+.ways{display:grid;grid-template-columns:1fr 1fr;grid-gap:.18rem}
+.ways button{min-height:1.5rem;padding:.16rem .36rem;border-radius:.18rem;background:var(--s2);text-align:left}
+.ways .b{font-size:.4rem}
+.ways .d{font-size:.28rem;color:var(--t2)}
+.ways .cur{background:var(--on);color:var(--onT)}
+.ways .cur .d{color:inherit}
 .desk{flex:none;height:3.5rem;display:flex}
 #mic{flex:1;position:relative;background:var(--s1);border-radius:.24rem;overflow:hidden;text-align:left}
 #mic>*{pointer-events:none}
@@ -299,10 +317,25 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .singer.on{background:var(--on);color:var(--onT)}
 .singer.on .d,.singer.on button svg{color:var(--onT)}
 .singer.free{justify-content:center;padding:0;color:var(--t2);font-size:.32rem}
+/* 车外放又连着手机：麦克风让出地方，手机一行一部 */
+.both #mic{flex:none;width:3.6rem;margin-right:.2rem}
+.both #mic .b{left:.3rem;font-size:.6rem}
+.both #mic .sub{left:.3rem;right:.3rem;top:1rem;font-size:.28rem}
+.both #mic .n{display:none}
+.both #mic .key{right:.3rem;top:auto;bottom:.3rem;width:1.2rem;height:1.2rem}
+.both #mic .key svg{width:.64rem;height:.64rem}
+.both .crew.has{grid-template-columns:1fr;grid-gap:.14rem}
+.both .singer>div{display:flex;align-items:baseline}
+.both .singer .t{flex:1;min-width:0;margin-right:.2rem;font-size:.38rem}
+.both .singer .d{flex:none;font-size:.28rem}
+.both .singer button{width:1rem}
+.singer.on.far{background:var(--air);color:var(--airT)}
+.singer.on.far .d,.singer.on.far button svg{color:var(--airT)}
 .songs{flex:none;width:8.6rem;background:var(--s1);display:flex;flex-direction:column}
 .songs header{flex:none;display:flex;padding:.4rem .4rem .2rem}
-.songs header .btn{flex:1}
-.songs header .btn+.btn{margin-left:.2rem}
+.songs header .seg{flex:1}
+.btn.ico{width:1.3rem;padding:0;margin-left:.16rem}
+.btn.ico svg{width:.56rem;height:.56rem;margin:0}
 .songs .scroll{padding:0 0 .3rem}
 .songs .perm{padding:.14rem .5rem .3rem}
 .songs .perm p{font-size:.3rem;color:var(--t2);margin-bottom:.18rem}
@@ -312,8 +345,73 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .item .d{font-size:.28rem;color:var(--t2)}
 .item .n{flex:none;font-size:.38rem;color:var(--t2);margin-left:.3rem}
 .item.cur{background:var(--s2)}
+/* 一首歌：点名字就唱，右边加号是点歌 */
+.songs .item,.hits .item{padding-right:.1rem}
+.songs .item:active,.hits .item:active{opacity:1}
+.songs .item>button:not(.ad),.hits .item>button:not(.ad){flex:1;min-width:0;height:100%;text-align:left}
+.songs .item>button:active,.hits .item>button:active{opacity:.6}
+.item .ad{flex:none;width:1.2rem;height:100%;display:flex;align-items:center;justify-content:center;color:var(--t2)}
+.item .ad svg{width:.44rem;height:.44rem}
+.item .ad b{min-width:.6rem;height:.6rem;margin:0;border-radius:.3rem;background:var(--on);color:var(--onT);font-size:.4rem;line-height:.6rem;text-align:center}
+.item .no{width:.6rem;margin:0 .2rem 0 0;font-size:.5rem}
+/* 点歌：左边字母，右边找到的 */
+.find{display:flex;height:6.9rem}
+.find>div:first-child{flex:none;width:8.6rem;margin-right:.5rem}
+.abc{display:grid;grid-template-columns:repeat(7,1fr);grid-gap:.12rem;margin-top:.2rem}
+.abc button{height:1.2rem;border-radius:.16rem;background:var(--s2);font:700 .46rem/1 H,sans-serif;display:flex;align-items:center;justify-content:center}
+.abc button:last-child{font:400 .34rem/1 sans-serif}
+.abc svg{width:.6rem;height:.6rem}
+.abc button:active{opacity:.6}
+.hits{flex:1;min-width:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;grid-gap:0 .3rem;align-content:start}
+.hits::-webkit-scrollbar{width:.08rem}
+.hits::-webkit-scrollbar-thumb{background:var(--s3)}
+.hits .item{min-width:0;height:1.24rem;padding-left:.1rem;border-bottom:1px solid var(--line)}
+.hits .ad{width:1.05rem}
+.hits .note{grid-column:1/3;padding:.3rem .1rem}
 .item.cur .t{font-family:H,sans-serif;font-weight:700}
 .note{padding:.3rem .5rem;font-size:.29rem;color:var(--t2);line-height:1.55}
+
+/* 大屏：左边是画面或者歌词，画面在网页下面，所以要透明；右边是唱歌时用的几个键 */
+#show{position:fixed;z-index:3;left:0;top:0;right:0;bottom:0;display:none}
+.show #show{display:flex}
+body.show{background:none}
+.show #rail,.show #view{visibility:hidden}
+.film{flex:1;min-width:0;position:relative;overflow:hidden;background:#000;color:#FFF}
+.film.see{background:none}
+.say1{position:absolute;left:1rem;right:1rem;top:50%;transform:translateY(-50%);text-align:center}
+.say1 h1{font-size:.9rem;line-height:1.3}
+.say1 p{margin-top:.2rem;font-size:.36rem;color:#A3A9B2}
+.words{position:absolute;left:.6rem;right:.6rem;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;text-align:center}
+.words p{min-height:.9rem;margin:.18rem 0;font-size:.64rem;line-height:1.4;color:#8A919B}
+.words .cur{font:700 1.16rem/1.3 H,sans-serif;color:#FFF}
+.words.low{top:auto;bottom:.3rem;text-shadow:0 0 .06rem #000,0 0 .16rem #000,0 .02rem .3rem #000}
+.words.low p{margin:.06rem 0;color:#D5D9DE}
+.words.low .cur{font-size:.9rem;color:#FFF}
+.words.all{display:block;overflow-y:auto;padding:.6rem 0}
+.words.all::-webkit-scrollbar{width:0}
+#show aside{flex:none;width:9.92rem;display:flex;flex-direction:column;padding:.26rem .4rem .36rem;background:var(--s1)}
+#show header{flex:none;display:flex;align-items:center;margin-right:-.2rem}
+#show header>div{flex:1;min-width:0}
+#show h2{font-size:.56rem;line-height:1.3}
+#show header .d{font-size:.3rem;color:var(--t2)}
+#show .x{flex:none;width:1.2rem;height:1.2rem;display:flex;align-items:center;justify-content:center;color:var(--t2)}
+#show .x svg{width:.6rem;height:.6rem}
+#show .bar{height:.9rem;margin:-.05rem 0}
+#show .bar:before,#show .bar i{top:.33rem}
+#show .times{min-height:.5rem;margin-top:-.1rem}
+#show .times .st{font-size:.28rem}
+#show .keys{flex:1.5;align-items:stretch;margin-top:.12rem}
+#show .keys>button{flex:1;width:auto;height:100%;background:var(--s2);font-size:.36rem}
+#show .keys>button svg{width:.6rem;height:.6rem;margin-right:.16rem}
+#show .keys>.main{background:var(--on)}
+#show .keys>.main svg{width:.84rem;height:.84rem;margin:0}
+#show .more{flex:1.3;margin-top:.2rem}
+#show .tones{height:100%;margin:0}
+#show .tones .seg,#show .pitch{height:100%}
+#show .lvls .lvl{height:1.12rem;margin-top:.2rem}
+#show .foot{flex:none;display:flex;margin-top:.2rem}
+#show .foot .btn{flex:1.5;height:1.3rem;font-size:.42rem}
+#show .foot .btn+.btn{margin-left:.2rem;flex:2}
 
 /* ---------------------------------------------------------------- 场景、设置：左列表右详情 */
 .list{flex:none;width:7.4rem;height:100%;overflow-y:auto;border-right:1px solid var(--line)}
@@ -498,13 +596,14 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .gifts h2{font-size:.46rem}
 .gifts p{margin-top:.08rem;font-size:.3rem;line-height:1.5;color:var(--t2)}
 /* 使用声明（credit.js） */
-.nt{display:grid;grid-template-columns:9.6rem minmax(0,1fr);grid-gap:.7rem}
-.nt .told{font-size:.38rem;line-height:1.5}
+.nt{display:grid;grid-template-columns:11rem minmax(0,1fr);grid-gap:.7rem}
+.nt .told{margin-bottom:.12rem;font-size:.36rem;line-height:1.45}
+#sheet .nt .foot{margin-top:.15rem}
 .who{display:flex;align-items:center;padding:.16rem .24rem;border-radius:.2rem;background:var(--s2)}
 .who img{flex:none;width:2.1rem;height:2.1rem;margin-right:.36rem;border-radius:.12rem;background:#FFF;image-rendering:pixelated}
 .who .b{font-size:.46rem}
 .who p{margin-top:.04rem;font-size:.33rem;line-height:1.45;color:var(--t2)}
-.works>div+div{display:flex;padding:.09rem 0;border-top:1px solid var(--line);font-size:.33rem;line-height:1.4}
+.works>div+div{display:flex;padding:.07rem 0;border-top:1px solid var(--line);font-size:.33rem;line-height:1.4}
 .works>div+div>div{flex:none;width:4.9rem}
 .works p{flex:1;min-width:0;padding-top:.03rem;font-size:.28rem;line-height:1.45;color:var(--t2)}
 .diag{font:400 .27rem/1.55 monospace;white-space:pre-wrap;word-break:break-all;-webkit-user-select:text;user-select:text}
@@ -557,7 +656,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 #mask.show{display:flex}
 /* 打开软件时弹的「有新版」：喊话键那一边让出来，照样能按。让多少由 home.js 算 */
 #mask.half #sheet{width:13.4rem}
-#mask.wide #sheet{width:24rem}
+#mask.wide #sheet{width:25.6rem;max-height:9.4rem}
 #mask.big #sheet{width:20rem}
 #mask.type{align-items:flex-start;padding-top:.3rem}
 #mask.type header{padding-top:.14rem}
@@ -597,6 +696,53 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .para.big{display:flex;align-items:center;color:var(--t1);font-size:.4rem}
 .para.big svg{flex:none;width:1.1rem;height:1.1rem;margin-right:.36rem;color:#FFC53D}
 
+/* ---------------------------------------------------------------- 声浪。左边踩，中间看，右边挑 */
+.rv{flex:1;min-width:0;display:flex}
+.pic .rl,.pic .rr{background:var(--bg)}
+.rl{flex:none;width:4.6rem;padding:.3rem;display:flex;flex-direction:column}
+.rl .key .btn{width:100%;height:1.5rem;font-size:.5rem}
+.rl .key .btn svg{width:.62rem;height:.62rem}
+.paddle{flex:none;display:flex}
+.paddle .btn{flex:1;height:1.2rem;margin-top:.2rem}
+.paddle .btn+.btn{margin-left:.2rem}
+.paddle .btn svg{width:.6rem;height:.6rem;margin:0}
+.pads{flex:1;min-height:0;display:flex;margin-top:.24rem}
+/* 踏板：一块铝，上面是防滑的胶粒。踩下去往里倒，右边那一条是踩了多深 */
+.pad{position:relative;flex:1;border-radius:.26rem;touch-action:none;color:#14171A;background:linear-gradient(100deg,#7d848b 0,#c3c8cd 18%,#9ea5ac 46%,#d6dadd 72%,#8c9399 100%);box-shadow:inset 0 .05rem .04rem rgba(255,255,255,.7),inset 0 -.08rem .1rem rgba(0,0,0,.45),0 .08rem .2rem rgba(0,0,0,.5);transform-origin:50% 100%;transition:transform .06s}
+.pad+.pad{flex:1.6;margin-left:.2rem}
+.pad:before{content:"";position:absolute;left:.2rem;right:.2rem;top:.24rem;bottom:1.34rem;border-radius:.16rem;pointer-events:none;background:radial-gradient(circle at 50% 38%,#4b5157 0,#23272b 38%,#0e1012 56%,rgba(14,16,18,0) 60%) 50% 0/.52rem .52rem}
+.pad i{position:absolute;right:.08rem;top:.3rem;bottom:1.4rem;width:.1rem;border-radius:.05rem;background:#FFF;box-shadow:0 0 .1rem rgba(0,0,0,.6);transform:scaleY(0);transform-origin:0 100%;pointer-events:none}
+.pad b{position:absolute;left:0;right:0;bottom:.4rem;text-align:center;font-size:.44rem;font-family:H,sans-serif;pointer-events:none}
+.pad.down{transform:perspective(9rem) rotateX(9deg) scaleX(.985);background:linear-gradient(100deg,#6a7177 0,#a9aeb3 18%,#878e95 46%,#b9bdc1 72%,#747b81 100%)}
+.pace p{margin:.14rem 0 .3rem;font-size:.34rem;line-height:1.6;color:var(--t2)}
+.pace .b{margin-top:.4rem;font-size:.5rem}
+.pace .btn{width:100%}
+.rm{flex:1;min-width:0;position:relative;background:#050607;overflow:hidden}
+.rm .tip{position:absolute;z-index:1;left:0;top:0;right:0;bottom:0;pointer-events:none}
+.rm .tip p{position:absolute;left:.3rem;bottom:.3rem;padding:.12rem .3rem;border-radius:.12rem;background:rgba(0,0,0,.72);color:#FFF;font-size:.32rem}
+.rm .tip .x{position:absolute;right:.24rem;top:.24rem;width:1.1rem;height:1.1rem;border-radius:.18rem;background:rgba(0,0,0,.6);color:#FFF;display:flex;align-items:center;justify-content:center;pointer-events:auto}
+.rm .tip .x svg{width:.54rem;height:.54rem}
+.rr{flex:none;width:5.2rem;padding:.3rem;display:flex;flex-direction:column;justify-content:space-between}
+.rr .big{flex:none;height:1.36rem;padding:0 .3rem;border-radius:.18rem;background:var(--s2);display:flex;align-items:center;text-align:left}
+.rr .big:active{opacity:.6}
+.rr .big>div{flex:1;min-width:0}
+.rr .big .b{font-size:.42rem;line-height:1.3}
+.rr .big .d{font-size:.29rem;line-height:1.35;color:var(--t2)}
+.rr .big svg{flex:none;width:.5rem;height:.5rem;margin-left:.2rem;color:var(--t2)}
+.rr .seg,.rr .lvl,.rr .btn{height:1.16rem}
+.rr .line{min-height:.96rem;padding:0 .06rem;border:0}
+.wide #rail,.wide .rr{display:none}
+/* 挑仪表 */
+.fit .line{min-height:1.32rem;padding:.08rem 0}
+.looks{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.24rem}
+.looks button{border-radius:.2rem;overflow:hidden;background:var(--s2);text-align:left}
+.looks img{display:block;width:100%;height:2.7rem;object-fit:cover;background:#111}
+.looks .b{padding:.12rem .24rem;font-size:.38rem}
+.looks .cur{background:var(--on);color:var(--onT)}
+.looks button:active{opacity:.6}
+#sheet .say.cur{background:var(--on);color:var(--onT)}
+#sheet .say.cur .d{color:inherit}
+
 /* 自动播放：两格一行，左边什么时候，右边放什么。内容长时按钮贴在底边 */
 .au{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-gap:.18rem .5rem;margin-top:.1rem}
 .au .all{grid-column:1/3}
@@ -631,3 +777,6 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 /* 默认靠右；喊话键搬到右边了，就靠左（ui.js 的 toast） */
 #toast.warn{display:flex;align-items:center;left:auto;right:.4rem;bottom:.4rem;transform:none;max-width:13.7rem;background:#FFC53D;color:#14100C;font-size:.42rem}
 #toast.warn svg{flex:none;width:.76rem;height:.76rem;margin-right:.3rem}
+/* 只有小叉能点，别处照样点得到下面的东西 */
+#toast button{flex:none;width:1rem;height:1rem;margin:-.14rem -.4rem -.14rem .2rem;padding:0;background:none;color:inherit;display:flex;align-items:center;justify-content:center;pointer-events:auto}
+#toast.warn button svg{width:.42rem;height:.42rem;margin:0}

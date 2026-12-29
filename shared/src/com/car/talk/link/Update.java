@@ -51,7 +51,7 @@ public final class Update {
     private static final String REPO = "shimmerjordan/car-megaphone";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String WEB = "https://github.com/" + REPO + "/releases/latest/download/";
-    /** 1.8.0 pre1 和更早的只认 CarTalk- 开头的，发布时照旧带一份给它们，见 tools/publish.sh。两份内容一样 */
+    /** 1.8.0 pre1 和更早的只认 CarTalk- 开头的，发布时给它们带一份到 2027-01-12，见 tools/publish.sh。两份内容一样 */
     private static final Pattern NAME = Pattern.compile("(?:car-megaphone|CarTalk)-(car|phone)-(\\d+(?:\\.\\d+)+)\\.apk");
 
     public interface Ear {
@@ -63,6 +63,9 @@ public final class Update {
 
     /** 能直接给人看的原因 */
     private static final class Bad extends IOException { Bad(String s) { super(s); } }
+
+    /** 桌面图标最近一次改，是在哪一版 */
+    private static final int ICON = 10900;
 
     /** 从「安装未知应用」那一页回来时的编号 */
     public static final int ASK = 71;
@@ -92,6 +95,8 @@ public final class Update {
     private volatile int fell;
     private String sysName = "";
     private boolean sys;
+    /** 桌面图标还是旧的：自己换上新版时，系统里装着的那份没有动，要重新安装一次图标才变 */
+    private final boolean old;
 
     /** @param who 管哪一个安装包：car 车机端 / phone 手机端。手机也能替车机下载 */
     public Update(Context c, String who, Ear ear) {
@@ -103,6 +108,9 @@ public final class Update {
         self = pkg.equals(app.getPackageName());
         int bad = self ? runs().bad() : 0;
         fell = bad > AppVersion.CODE ? bad : 0;             // 已经跑着更新的了，以前哪一版没起来就不用再提
+        int base = ICON;
+        try { base = app.getPackageManager().getPackageInfo(pkg, 0).versionCode; } catch (PackageManager.NameNotFoundException ignore) { }
+        old = self && runs().now() == AppVersion.CODE && base < ICON;
     }
 
     private Runs runs() { return runs(app); }
@@ -116,7 +124,7 @@ public final class Update {
     /**
      * @param now 对方现在是哪一版
      * @return ver 不为空 = 有新版，和 now 都是给人看的写法。ask = 该弹窗问了；skip = 点过「忽略此版本」；fell = 换过，没起来；
-     *         state 比上面多一个 ready = 下好了；sys = 下好的这个得走系统安装器
+     *         state 比上面多一个 ready = 下好了；sys = 下好的这个得走系统安装器；old = 桌面图标还是旧的
      */
     public JSONObject json(String now) {
         JSONObject o = new JSONObject(), r = release(), p = r.optJSONObject(who);
@@ -128,7 +136,7 @@ public final class Update {
             o.put("now", AppVersion.show(now)).put("ver", has ? AppVersion.show(v) : "").put("notes", has ? r.optString("notes") : "").put("at", sp.getLong("at", 0))
                     .put("state", s).put("why", why).put("size", has ? p.optLong("size") : 0).put("done", done)
                     .put("ask", has && !skip && !bad && later != opening && (got || asked == opening) && (s.length() == 0 || s.equals("ready")))
-                    .put("skip", skip).put("fell", bad).put("sys", s.equals("ready") && sys(file(p)));
+                    .put("skip", skip).put("fell", bad).put("sys", s.equals("ready") && sys(file(p))).put("old", old);
         } catch (JSONException ignore) { }
         return o;
     }

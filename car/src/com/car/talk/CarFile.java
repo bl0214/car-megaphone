@@ -244,6 +244,8 @@ final class CarFile {
         final Line line;
         /** 后备的：同一样有别的规则听到过，就不用它 */
         final boolean spare, often;
+        /** 一秒报好多次的车速，声浪跟着它走。旧版软件不认这一项，只当是拿来看的 */
+        final boolean live;
         final double scale;
         /** 同一样东西的规则共用一个号：一行里先对上的那条说了算 */
         final int slot;
@@ -260,6 +262,7 @@ final class CarFile {
             line = new Line(o.optString("line"));
             spare = o.optBoolean("spare");
             often = o.optBoolean("often");
+            live = o.optBoolean("live");
             scale = o.optDouble("scale", 1);
             if (!(scale > 0 && scale <= 1000)) throw new IOException("倍数要在 0 到 1000 之间");
             find = o.has("find") ? safe(o, "find", "[\\w= .:-]{0,40}", "", "要找的词") : what.length() == 0 ? "" : line.name();
@@ -304,6 +307,7 @@ final class CarFile {
             if (scale != 1) o.put("scale", scale);
             if (spare) o.put("spare", true);
             if (often) o.put("often", true);
+            if (live) o.put("live", true);
             if (!find.equals(what.length() == 0 ? "" : line.name())) o.put("find", find);
             if (note.length() > 0) o.put("note", note);
             return o;

@@ -70,12 +70,14 @@ final class MixTrack {
     }
 
     /** 取出 [fromByte, fromByte+len) 混好的声音；曲子范围以外是静音 */
-    synchronized byte[] render(int fromByte, int len) throws IOException {
+    byte[] render(int fromByte, int len) throws IOException { return render(fromByte, len, null, gain, gain); }
+
+    /** @param live 再加上这一段现场的声音，没有就是空 @param g0 曲子的音量，从 g0 平滑变到 g1 */
+    synchronized byte[] render(int fromByte, int len, byte[] live, double g0, double g1) throws IOException {
         byte[] out = new byte[len];
         int total = src.bytes();
         int a = Math.max(0, fromByte), b = Math.min(total, fromByte + len);
         if (b > a) src.read(a, out, a - fromByte, b - a);
-        double g = gain;
         int first = fromByte / 2, n = len / 2;
         int curPage = Integer.MIN_VALUE;
         short[] page = null;
@@ -93,8 +95,9 @@ final class MixTrack {
             }
             double t = (pos % PAGE) / (double) PAGE;
             double m = (short) ((out[i * 2] & 0xFF) | (out[i * 2 + 1] << 8));
-            double v = m * g * (d0 + (d1 - d0) * t);
+            double v = m * (g0 + (g1 - g0) * i / n) * (d0 + (d1 - d0) * t);
             if (page != null) v += page[pos % PAGE];
+            if (live != null) v += (short) ((live[i * 2] & 0xFF) | (live[i * 2 + 1] << 8));
             int s = limit(v);
             out[i * 2] = (byte) (s & 0xFF);
             out[i * 2 + 1] = (byte) ((s >> 8) & 0xFF);
@@ -124,6 +127,26 @@ final class MixTrack {
         if (v > knee) v = knee + span * Math.tanh((v - knee) / span);
         else if (v < -knee) v = -knee - span * Math.tanh((-v - knee) / span);
         return (int) Math.round(v);
+    }
+
+    /** 只有垫着喇叭的低音（见 {@link Outside}），说话的时候当底 */
+    static final class Hum implements Source {
+        private static final int LAP = 8000 / 50 * 2;
+        private final int bytes;
+        private final byte[] in, on;
+        Hum(int ms) {
+            bytes = ms * BYTES_PER_MS;
+            boolean hum = Outside.wakeMs > 0;
+            /* 开头慢慢响起来；后面是一圈正好 20 毫秒的，接着转 */
+            in = hum ? Outside.hum(3000, 8000) : new byte[0];
+            on = hum ? Outside.under(new byte[LAP], 8000) : new byte[LAP];
+        }
+        @Override public int bytes() { return bytes; }
+        @Override public int ready() { return bytes; }
+        @Override public void read(int off, byte[] dst, int dstOff, int len) {
+            int turn = in.length * 2 / 3 / LAP * LAP;              // 过了这里，低音正好转到一圈的开头
+            for (int i = 0; i < len; i++) { int k = off + i; dst[dstOff + i] = k < turn ? in[k] : on[k % LAP]; }
+        }
     }
 
     /** 内存里的一段 PCM */

@@ -57,6 +57,9 @@ final class RateStream {
 
     private static int gcd(int a, int b) { return b == 0 ? a : gcd(b, a % b); }
 
+    /** 响度接着另一段的来，换了位置不会忽大忽小 */
+    void like(RateStream was) { env = was.env; gain = was.gain; }
+
     /** 送入一段交错排列的 PCM16，返回这段转出来的 PCM16 */
     byte[] feed(byte[] in, int len) {
         int frames = len / 2 / ch;

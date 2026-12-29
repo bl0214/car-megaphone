@@ -62,6 +62,8 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 #stage .key,#stage .ink{position:absolute;left:50%;bottom:.36rem;width:1.76rem;height:1.76rem;margin-left:-.88rem;border-radius:50%}
 #stage .key{background:var(--air);color:var(--airT);display:flex;align-items:center;justify-content:center;transition:transform .14s,background-color .14s}
 #stage .key svg{width:.84rem;height:.84rem}
+/* 从车内出声的不用橙色：橙色只给车外 */
+#stage[data-to=in] .key{background:var(--on);color:var(--onT)}
 /* 真的响了，颜色从大键铺满整块 */
 #stage .ink{transform:scale(0);will-change:transform}
 #stage[data-s=air] .ink{background:var(--air);transform:scale(8);transition:transform .28s ease-in}
@@ -82,6 +84,9 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 #stage h1{font-size:.4rem;line-height:1.25}
 #stage p{font-size:.15rem;color:var(--t2);margin-top:.05rem;max-width:3.1rem}
 #stage .clock{position:absolute;right:.2rem;top:.66rem;font-size:.44rem;line-height:1}
+/* 唱着歌时是歌词：正在唱的一句，下一句 */
+#stage .ly{font-size:.34rem;line-height:1.35;max-height:2.7em;overflow:hidden}
+#stage .ly+p{font-size:.19rem;max-width:none;opacity:.75}
 #stage[data-s=air] p,#stage[data-s=ear] p,#stage[data-s=rec] p,#stage[data-s=code] p,#stage[data-s=air] .top>span,#stage[data-s=ear] .top>span,#stage[data-s=rec] .top>span,#stage[data-s=code] .top>span{color:inherit}
 /* 没连上：下半块放能做的事 */
 #stage .acts{position:absolute;left:.2rem;right:.2rem;bottom:.2rem;pointer-events:auto}
@@ -100,6 +105,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .tiny #stage .txt{top:.5rem}
 .tiny #stage .clock{top:.54rem}
 .tiny #stage h1{font-size:.34rem}
+.tiny #stage .ly{font-size:.26rem}
 .tiny #stage .code{font-size:1.1rem;margin:.16rem 0 .1rem}
 
 .home{flex:none;padding:.12rem .2rem .06rem}
@@ -149,7 +155,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 [data-jigging=home] .quick .add{display:flex}
 [data-jigging=home] #stage .key,[data-jigging=home] #stage .wv{display:none}
 [data-jigging=scene] .pick{grid-row-gap:.14rem}
-[data-jigging=home] .ctl .btn{width:100%}
+.home .ctl>.btn{width:100%}
 @keyframes jig{from{transform:rotate(-.8deg)}to{transform:rotate(.8deg)}}
 @keyframes gij{from{transform:rotate(.7deg)}to{transform:rotate(-.7deg)}}
 .tip{flex:1;min-width:0;align-self:center;padding-right:.1rem;font-size:.14rem;line-height:1.45;color:var(--t2)}
@@ -168,6 +174,11 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .lvl span{flex:1}
 .lvl b{font:600 .28rem/1 N}
 
+/* 一行放两组 */
+.duo{display:flex}
+.duo .seg{flex:1;min-width:0}
+.duo .seg+.seg{margin-left:.08rem}
+
 /* 超过 8：可能损伤喇叭 */
 .lvl em{display:none;font-style:normal;font-size:.12rem;line-height:1.2}
 .lvl.hot em{display:block}
@@ -180,6 +191,8 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .btn.go{background:var(--air);color:var(--airT);font-family:H,sans-serif;font-weight:700}
 .btn.hi{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
 .btn.small{height:.44rem;font-size:.15rem;padding:0 .16rem}
+.btn.ico{width:.52rem;padding:0;margin-left:.08rem}
+.btn.ico svg{margin:0}
 .btn:active,.seg button:active,.say:active,.row:active,.quick .chip:active,.quick .had:active,.quick .add:active{opacity:.6}
 .btn[disabled]{opacity:.35}
 
@@ -364,6 +377,55 @@ body.light .job.bad .d{color:#B8340F}
 .deck.air .keys .btn{background:var(--airT);color:var(--air)}
 .times{flex:none;font-size:.17rem;line-height:.28rem;color:var(--t2)}
 .deck.air .times{color:var(--airT)}
+/* 图标下面带两个字 */
+.keys .cap{flex-direction:column;font-size:.11rem;line-height:1.3}
+.keys .cap svg{width:.22rem;height:.22rem;margin-bottom:.03rem}
+.keys button:active,.pitch button:active{opacity:.6}
+.home .keys{justify-content:space-around}
+.home .keys>*{width:.9rem}
+
+/* 原唱、伴奏，升降调 */
+.tones{display:flex;margin-top:.1rem}
+.tones .seg{flex:1;height:.5rem}
+.tones .seg svg{display:inline-block;width:.14rem;height:.14rem;margin-left:.04rem;vertical-align:-.02rem}
+.pitch{flex:1.1;display:flex;height:.5rem;margin-left:.08rem;border-radius:.12rem;background:var(--s2)}
+.pitch button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center}
+.pitch button:nth-child(2){flex:1.2}
+.pitch svg{width:.2rem;height:.2rem}
+.pitch small{font-size:.11rem;line-height:1.3;color:var(--t2)}
+.pitch b{font:700 .16rem/1.25 H,sans-serif}
+.deck.air .tones .seg,.deck.air .pitch{background:var(--airS)}
+.deck.air .tones button,.deck.air .pitch small{color:var(--airT)}
+.deck.air .tones .cur{background:var(--airT);color:var(--air)}
+.ways button{display:block;width:100%;min-height:.62rem;margin-bottom:.08rem;padding:.09rem .14rem;border-radius:.12rem;background:var(--s2);text-align:left}
+.ways .b{font-size:.17rem}
+.ways .d{font-size:.13rem;color:var(--t2)}
+.ways .cur{background:var(--on);color:var(--onT)}
+.ways .cur .d{color:inherit}
+
+/* 歌单、已点、点歌 */
+.scroll>.seg+.lvl{margin-top:.08rem}
+.shelf{display:flex;margin:.14rem 0 .04rem}
+.shelf .seg{flex:1}
+.item{display:flex;align-items:center;height:.62rem;border-bottom:1px solid var(--line)}
+.item>div{flex:1;min-width:0}
+.item>button:not(.ad){flex:1;min-width:0;height:100%;text-align:left}
+.item .t{font-size:.17rem;line-height:1.4}
+.item .d{font-size:.13rem;line-height:1.45;color:var(--t2)}
+.item.cur .t{font-family:H,sans-serif;font-weight:700}
+.item>.n{flex:none;margin-left:.1rem;font-size:.17rem;color:var(--t2)}
+.item .no{width:.3rem;margin:0;font-size:.24rem}
+.item .ad{flex:none;width:.52rem;height:100%;display:flex;align-items:center;justify-content:center;color:var(--t2)}
+.item .ad:last-child{margin-right:-.1rem}
+.item .ad svg{width:.2rem;height:.2rem}
+.item .ad b{min-width:.26rem;height:.26rem;border-radius:.13rem;background:var(--on);color:var(--onT);font-size:.17rem;line-height:.26rem;text-align:center}
+.item>button:active{opacity:.6}
+.mv{display:inline-block;margin-right:.06rem;padding:0 .05rem;border-radius:.03rem;background:var(--s3);color:var(--t1);font:700 .11rem/.16rem H,sans-serif;vertical-align:.01rem}
+.deck.air .mv{background:var(--airT);color:var(--air)}
+.perm .btn{width:100%}
+/* 找歌：框留在上面，找到多少都是这么高，字打到一半不会上下跳 */
+#songQ{position:sticky;top:0;z-index:1}
+.hits{min-height:56vh}
 
 /* 要当心的事，放在一页的最上面 */
 .tell{display:flex;align-items:center;margin:.04rem 0 .06rem;padding:.12rem .14rem;border-radius:.12rem;background:var(--s2)}
@@ -458,3 +520,7 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 #toast.show{opacity:1;transform:none}
 #toast.warn{display:flex;align-items:center;top:1.5rem;bottom:auto;background:#FFC53D;color:#14100C}
 #toast.warn svg{flex:none;width:.32rem;height:.32rem;margin-right:.14rem}
+/* 只有小叉能点，别处照样点得到下面的东西 */
+#toast button{flex:none;width:.5rem;height:.5rem;margin:-.08rem -.14rem -.08rem auto;padding:0;background:none;color:inherit;display:flex;align-items:center;justify-content:center;pointer-events:none}
+#toast.show button{pointer-events:auto}
+#toast.warn button svg{width:.2rem;height:.2rem;margin:0}

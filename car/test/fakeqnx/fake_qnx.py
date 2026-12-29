@@ -7,7 +7,7 @@
 终端按最不讲情面的情况来：命令回显；一行最多 255 字节，多的丢掉；
 接收程序没说「可以发了」之前到的音频数据全部丢掉。
 
-用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2] [--jam-up 1]
+用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2] [--jam-up 1] [--flow-jam 2] [--stdio 4096]
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -30,6 +30,8 @@ ap.add_argument("--no-ftp", action="store_true", help="没有 ftp 这个命令")
 ap.add_argument("--ftp-hang", type=int, default=0, help="第几次用 ftp 取文件时卡死")
 ap.add_argument("--jam-up", default="", help="第几次整段上传时，收到一半就不收了，连接也不断")
 ap.add_argument("--lose-up", default="", help="第几次整段上传时丢一个字节")
+ap.add_argument("--flow-jam", default="", help="第几次一块一块接着写时，写到一半就不收了，连接也不断")
+ap.add_argument("--stdio", type=int, default=1024, help="wave 一次从文件里读多少字节")
 ap.add_argument("--login-ms", type=int, default=1200, help="登录耗时")
 a = ap.parse_args()
 
@@ -70,8 +72,10 @@ slog2info() {
   # 一直听着，直到这条连接上来了 Ctrl+C。slog_live.txt 里一个 + 是开始、一个 - 是真的停了
   rm -f "$FAKE_SHARE/.int_$FAKE_ID"; echo + >> "$FAKE_SHARE/slog_live.txt"
   tail -n 0 -s 0.1 -f --pid=$$ "$FAKE_SHARE/slog.txt" > >(slogpick "$s") & t=$!
+  local n=0
   while kill -0 $t 2>/dev/null; do
     [ -e "$FAKE_SHARE/.int_$FAKE_ID" ] && kill $t
+    n=$((n+1)); [ $((n%100)) = 0 ] && [ -n "$(find "$FAKE_SHARE/.beat" -mmin +0.5)" ] && kill $t      # 假车机被直接结束了，这里也跟着停
     sleep 0.1
   done 2>/dev/null
   echo - >> "$FAKE_SHARE/slog_live.txt"
@@ -83,7 +87,7 @@ fakewave() { if [ "$BASHPID" = "$$" ]; then (runwave "$@"); else runwave "$@"; f
 """.strip()
 
 
-writes, ups, users, count = [0], [0], [0, 0], threading.Lock()
+writes, ups, flows, users, count = [0], [0], [0], [0, 0], threading.Lock()
 
 
 def serve(c, peer):
@@ -115,7 +119,7 @@ def serve(c, peer):
         env = dict(os.environ, FAKE_SHARE=posix(SHARE), FAKE_SHARE_WIN=SHARE, FAKE_PY=posix(sys.executable),
                    FAKE_WAVE=os.path.join(HERE, "wave_stub.py"), FAKE_NO_N="1" if a.no_n else "", FAKE_FULL="1" if a.full else "",
                    FAKE_NO_CKSUM="1" if a.no_cksum else "", FAKE_NO_FTP="1" if a.no_ftp else "",
-                   FAKE_FTP=os.path.join(HERE, "ftp_stub.py"), FAKE_FTP_HANG=str(a.ftp_hang), FAKE_ID=str(peer[1]),
+                   FAKE_FTP=os.path.join(HERE, "ftp_stub.py"), FAKE_FTP_HANG=str(a.ftp_hang), FAKE_ID=str(peer[1]), FAKE_STDIO=str(a.stdio),
                    MSYS2_ARG_CONV_EXCL="*", MSYS_NO_PATHCONV="1")
         p = subprocess.Popen([a.bash, "--noprofile", "--norc", "-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, env=env, bufsize=0)
@@ -145,7 +149,7 @@ def serve(c, peer):
                 line, buf = buf.split(b"\n", 1)
                 if rows:
                     rows += 1
-                    if jam and rows == 40:
+                    if jam and rows == (40 if jam is True else 280):
                         print("jam", peer, flush=True)
                         time.sleep(60)
                     if line == b"CTEND":
@@ -160,7 +164,8 @@ def serve(c, peer):
                         print("line too long", len(line), peer, flush=True)
                         line = line[:254]
                     c.sendall(line + b"\r\n")
-                    asks = b'"$CTA"' in line
+                    flow = b'"$CTF"' in line
+                    asks = b'"$CTA"' in line or flow
                     if asks or b"; awk '/^CTEND" in line:
                         rows, lose, jam = 1, False, False
                         go.clear()
@@ -170,7 +175,12 @@ def serve(c, peer):
                     if a.slow_go and asks:
                         a.slow_go = False
                         line = line.replace(b"; awk ", b"; sleep 3.4; awk ", 1)
-                    if b"; awk " in line:
+                    if flow:
+                        with count:
+                            flows[0] += 1
+                            if str(flows[0]) in a.flow_jam.split(","):
+                                jam = "flow"
+                    elif b"; awk " in line:
                         with count:
                             part = b"conv=notrunc" in line
                             n = writes if part else ups
@@ -202,6 +212,16 @@ def serve(c, peer):
                 users[0] -= 1
 
 
+def beat():
+    while True:
+        try:
+            open(os.path.join(SHARE, ".beat"), "w").close()
+        except OSError:
+            pass
+        time.sleep(3)
+
+
+threading.Thread(target=beat, daemon=True).start()
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 if a.jam_up:

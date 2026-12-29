@@ -4,6 +4,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.media.MediaMetadataRetriever;
 import android.os.Environment;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 
 import com.car.talk.link.Log;
@@ -11,10 +12,13 @@ import com.car.talk.link.Log;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -25,20 +29,30 @@ import java.util.Set;
 /**
  * 伴奏曲库：把车机里能直接打开的歌找出来。
  *
- * 来源依次是：手机传来的（CarTalk/music）、系统媒体库、U 盘、常见下载目录。
+ * 来源依次是：手机传来的（CarTalk/music）、系统媒体库、U 盘、常见下载目录。MV 也算歌，电影和行车记录仪的录像不算。
  * QQ 音乐等软件的加密缓存（.mflac/.qmc 等）打不开，不会列出来。
  */
 final class MusicLib {
     private static final String TAG = "MusicLib";
-    private static final int MAX = 600;
+    private static final int MAX = 2000;
     static final String CAMP = "bgm_camp", POP = "bgm_pop";
+    /** 自己特意传来的，不管叫什么、多长都列出来 */
+    private static final String MINE = "手机传来";
 
     static final class Track {
         String id, path, title, artist = "", from;
-        int durMs;
+        /** 0 = 还没读过，-1 = 读不出来 */
+        volatile int durMs;
+        /** 有画面 */
+        boolean film;
+        /** 歌名、歌手的拼音首字母 */
+        private String py;
+        private void name(String t, String a) { title = t; artist = a; py = null; }
         JSONObject json() throws Exception {
-            return new JSONObject().put("id", id).put("title", title).put("artist", artist)
-                    .put("dur", durMs).put("from", from);
+            String p = py;
+            if (p == null) py = p = Initials.of(title) + " " + Initials.of(artist);
+            return new JSONObject().put("id", id).put("title", title).put("artist", artist).put("py", p)
+                    .put("dur", Math.max(0, durMs)).put("from", from).put("film", film);
         }
     }
 
@@ -63,7 +77,8 @@ final class MusicLib {
     /** 手机传来的歌按原文件边收边存，车内听到的是原音质。车机放不了的当场说，不留着 */
     static File receive(Context c, String name, InputStream in, long len) throws IOException {
         String n = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").replaceAll("^[. ]+", "").trim();
-        String no = Formats.no(n);
+        boolean words = words(n);
+        String no = words ? len > Lyrics.MOST ? "歌词文件太大" : "" : Formats.no(n);
         if (no.length() > 0) throw new IOException(no);
         int dot = n.lastIndexOf('.');
         String base = n.substring(0, Math.min(dot, 80)), ext = n.substring(dot);
@@ -82,6 +97,11 @@ final class MusicLib {
                     left -= r;
                 }
             } finally { o.close(); }
+            if (words) {                                        // 歌词跟歌同名才找得到，有旧的就换掉
+                f.delete();
+                if (!part.renameTo(f)) throw new IOException("保存失败");
+                return f;
+            }
             /* AIFF 之类播放器不认、我们读得了的，换成 WAV 存 */
             File wav = new File(dir, part.getName() + ".wav");
             try {
@@ -101,6 +121,14 @@ final class MusicLib {
             part.delete();
         }
         return f;
+    }
+
+    static boolean words(String name) { return name.toLowerCase(java.util.Locale.US).endsWith(".lrc"); }
+    /** 删歌，旁边的歌词一起删 */
+    static boolean delete(File f) {
+        File w = Lyrics.beside(f);
+        if (w != null && w.getParentFile().equals(f.getParentFile())) w.delete();
+        return f.delete();
     }
 
     boolean scanning() { return scanning; }
@@ -133,6 +161,28 @@ final class MusicLib {
         return a;
     }
 
+    /** 插着哪些盘 */
+    private volatile String disks = "";
+    private volatile long looked;
+    private static String disks() {
+        StringBuilder b = new StringBuilder();
+        for (File d : UploadServer.disks()) { String[] in = d.list(); b.append(d.getPath()).append(':').append(in == null ? -1 : in.length).append(' '); }
+        return b.toString();
+    }
+    /** 看着歌单时常来问：还没找过、U 盘插上或拔掉了，就找一遍 */
+    void look() {
+        long now = SystemClock.elapsedRealtime();
+        if (scanning || everScanned() && now - looked < 3000) return;
+        looked = now;
+        if (!everScanned() || !disks().equals(disks)) scanAsync();
+    }
+
+    /** 正在拔的盘：读到一半也别再开上面的文件，见 {@link MusicEngine} */
+    private volatile String leaving = "";
+    void leave(String disk) { leaving = disk; looked = 0; }
+    /** 这个文件在不在这个盘上。同一个盘可能挂在别的地方，认名字 */
+    static boolean on(String disk, String path) { return path.startsWith(disk + "/") || path.contains("/" + new File(disk).getName() + "/"); }
+
     void scanAsync() {
         synchronized (this) {
             if (scanning) return;
@@ -147,13 +197,18 @@ final class MusicLib {
         }, "music-scan").start();
     }
 
+    /** 先把名字都列出来，歌名、歌手、多长慢慢读：一盘几百个 MV，读完要一两分钟 */
     private List<Track> scan() throws Exception {
+        disks = disks();
+        leaving = "";
         Map<String, Track> known = fromMediaStore();
         List<Track> out = new ArrayList<Track>();
         Set<String> seen = new HashSet<String>();
         File sd = Environment.getExternalStorageDirectory();
-        addDir(out, seen, known, uploadDir(app), 1, "手机传来");
-        addJson(out, seen, known, UploadServer.scanUsb(4), "U 盘");
+        addDir(out, seen, known, uploadDir(app), 1, MINE);
+        JSONArray usb = new JSONArray();
+        UploadServer.scanUsb(4, usb, TUNE);
+        addJson(out, seen, known, usb, "U 盘");
         String[] dirs = {"Music", "Download", "netease/cloudmusic/Music", "qqmusic/song", "kgmusic/download", "kuwo/music", "Movies"};
         for (String d : dirs) addDir(out, seen, known, new File(sd, d), 3, "车机本地");
         for (Track t : known.values()) {
@@ -161,12 +216,44 @@ final class MusicLib {
             if (t.path.contains("/CarTalk/sounds/")) continue;
             if (seen.add(canon(t.path))) out.add(t);
         }
-        /* 音效、提示音这类很短的不算歌 */
-        List<Track> songs = new ArrayList<Track>();
-        for (Track t : out) if (t.durMs == 0 || t.durMs >= 30000) songs.add(t);
+        recall(out);
+        tracks = songs(out);
+        for (Track t : out) if (t.durMs == 0 && (leaving.isEmpty() || !on(leaving, t.path))) readTags(t);
+        remember(out);
+        List<Track> songs = songs(out);
         Log.w(TAG, "找到 " + songs.size() + " 首歌");
         return songs;
     }
+
+    /** 音效、提示音这类很短的不算歌，电影太长也不算 */
+    private static List<Track> songs(List<Track> all) {
+        List<Track> a = new ArrayList<Track>();
+        for (Track t : all) if ((t.durMs <= 0 || t.durMs >= 30000) && (MINE.equals(t.from) || !Formats.movie(t.path, Math.max(0, t.durMs), new File(t.path).length()))) a.add(t);
+        return a;
+    }
+
+    /* 读过的歌名、歌手、多长记在文件里，下次不用再读。一行一首：路径、大小和时间、多长、歌名、歌手 */
+    private File book() { return new File(app.getCacheDir(), "songs.txt"); }
+    private static String stamp(File f) { return f.length() + "." + f.lastModified(); }
+
+    private void recall(List<Track> all) {
+        Map<String, String[]> m = new HashMap<String, String[]>();
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(book()), "UTF-8"))) {
+            for (String s; (s = r.readLine()) != null; ) { String[] a = s.split("\t", -1); if (a.length == 5) m.put(a[0], a); }
+        } catch (IOException ignore) { }
+        for (Track t : all) {
+            String[] a = t.durMs == 0 ? m.get(t.path) : null;
+            if (a == null || !a[1].equals(stamp(new File(t.path)))) continue;
+            try { t.durMs = Integer.parseInt(a[2]); t.name(a[3], a[4]); } catch (NumberFormatException ignore) { }
+        }
+    }
+    private void remember(List<Track> all) {
+        StringBuilder b = new StringBuilder();
+        for (Track t : all) if (t.path.indexOf('\t') < 0) b.append(t.path).append('\t').append(stamp(new File(t.path))).append('\t').append(t.durMs).append('\t').append(t.title.replaceAll("\\s", " ")).append('\t').append(t.artist.replaceAll("\\s", " ")).append('\n');
+        try (FileOutputStream o = new FileOutputStream(book())) { o.write(b.toString().getBytes("UTF-8")); } catch (IOException ignore) { }
+    }
+
+    private static final UploadServer.Want TUNE = new UploadServer.Want() { @Override public boolean ok(String n) { return Formats.tune(n); } };
 
     private Map<String, Track> fromMediaStore() {
         Map<String, Track> m = new HashMap<String, Track>();
@@ -180,9 +267,8 @@ final class MusicLib {
                 String p = c.getString(0);
                 if (p == null || !new File(p).isFile()) continue;
                 Track t = make(p, "车机本地");
-                if (c.getString(1) != null) t.title = c.getString(1);
                 String ar = c.getString(2);
-                if (ar != null && !"<unknown>".equals(ar)) t.artist = ar;
+                t.name(c.getString(1) != null ? c.getString(1) : t.title, ar != null && !"<unknown>".equals(ar) ? ar : "");
                 t.durMs = c.getInt(3);
                 m.put(canon(p), t);
             }
@@ -196,7 +282,7 @@ final class MusicLib {
 
     private void addDir(List<Track> out, Set<String> seen, Map<String, Track> known, File dir, int depth, String from) {
         JSONArray a = new JSONArray();
-        if (dir != null && dir.isDirectory()) UploadServer.walk(dir, 0, depth, a);
+        if (dir != null && dir.isDirectory()) UploadServer.walk(dir, 0, depth, a, TUNE);
         addJson(out, seen, known, a, from);
     }
 
@@ -204,9 +290,9 @@ final class MusicLib {
         for (int i = 0; i < a.length() && out.size() < MAX; i++) {
             String p = a.optJSONObject(i) == null ? "" : a.optJSONObject(i).optString("path", "");
             /* 不到 60 KB 的装不下一首歌：没下完的、改了后缀的都在这里滤掉 */
-            if (p.length() == 0 || a.optJSONObject(i).optLong("size") < 60000 || p.contains("/CarTalk/sounds/") || !seen.add(canon(p))) continue;
+            if (p.length() == 0 || a.optJSONObject(i).optLong("size") < 60000 || p.contains("/CarTalk/sounds/") || !MINE.equals(from) && Formats.dashcam(p) || !seen.add(canon(p))) continue;
             Track t = known.get(canon(p));
-            if (t == null) { t = make(p, from); readTags(t); }
+            if (t == null) t = make(p, from);
             t.from = from;
             out.add(t);
         }
@@ -215,6 +301,7 @@ final class MusicLib {
     private static Track make(String path, String from) {
         Track t = new Track();
         t.path = path;
+        t.film = Formats.film(path);
         t.id = "m" + Integer.toHexString(path.hashCode());
         String n = new File(path).getName();
         int dot = n.lastIndexOf('.');
@@ -223,18 +310,20 @@ final class MusicLib {
         return t;
     }
 
+    /** 读不出多长的记成 -1，免得每次都再读 */
     private static void readTags(Track t) {
         MediaMetadataRetriever r = new MediaMetadataRetriever();
+        int ms = -1;
         try {
             r.setDataSource(t.path);
-            String s = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE);
-            if (s != null && s.trim().length() > 0) t.title = s.trim();
-            s = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST);
-            if (s != null) t.artist = s.trim();
-            s = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            if (s != null) t.durMs = Integer.parseInt(s);
+            String n = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE), a = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                    s = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+            /* 视频里写的名字多半是软件自己加的，还是文件名准 */
+            t.name(n != null && n.trim().length() > 0 && !t.film ? n.trim() : t.title, a == null ? t.artist : a.trim());
+            if (s != null && Integer.parseInt(s) > 0) ms = Integer.parseInt(s);
         } catch (Throwable ignore) {
         } finally {
+            t.durMs = ms;
             try { r.release(); } catch (Throwable ignore) { }
         }
     }

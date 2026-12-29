@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
  *   · 车外正在响的时候，传回车里的声音也会进话筒。它比贴着手机说的话小得多，所以这时还要求
  *     不比刚才说话的声音低太多——不然车外的声音会被当成有人在说，一遍一遍放下去；
  *   · 说完停一小会儿才算一句结束，中间换气不会断开；开头往前补 0.3 秒，第一个字不会丢。
+ *     边说边播的只补 0.2 秒：补多少，这一句在车外就晚多少。
  */
 final class Gate {
     /** 20 毫秒，16 kHz */
@@ -28,7 +29,7 @@ final class Gate {
     /** 上次的底噪，下次一打开就能用 */
     private static double lastNoise = -48;
 
-    private final int kind, sense, hang, delay;
+    private final int kind, sense, hang, delay, pre;
     private final double down;
 
     /** 最近 0.3 秒的声音，按先后转圈存 */
@@ -60,7 +61,8 @@ final class Gate {
         this.kind = kind;
         this.sense = sense;
         hang = hangMs / 20;
-        delay = !soft ? 0 : kind == SING ? 2 : 5;
+        delay = !soft ? 0 : kind == SING ? 2 : 3;
+        pre = soft ? 10 : PRE;
         down = !soft ? 1 : kind == SING ? 0.25 : 0.08;
         lazy = !soft && kind == AUTO;
         /* 按下去多半马上就说，先当成有人在说 */
@@ -113,7 +115,7 @@ final class Gate {
         if (r == BEGIN) {
             /* 往前补：从圈里最老的开始，头上 20 毫秒慢慢放出来，免得「啪」一声 */
             gain = 0;
-            for (int i = PRE; i >= delay; i--) emit(i, 1);
+            for (int i = pre; i >= delay; i--) emit(i, 1);
         } else if (r == TALK) {
             emit(delay, keep > 0 ? 1 : down);
         } else if (r == END) {

@@ -95,7 +95,7 @@ function learnView(L, topic, o) {
       + foot(btn('learnOp:again', '重新识别', u || o.ai ? '' : 'hi') + (o.ai && !asking ? btn('learnOp:ai', '让 AI 选', u ? '' : 'hi') : '') + (u ? btn('close', '完成', 'hi') : ''));
   }
   return care + (T.number ? para(T.go) + '<input class="field" id="lowNow" inputmode="numeric" maxlength="3" placeholder="仪表电量，如 76">'
-      : para(T.go + '只读取信号，不改车辆设置。') + '<ol class="steps">' + T.steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>')
+      : para(T.go + '提示的音量和场景音量一样。只读取信号，不改车辆设置。') + '<ol class="steps">' + T.steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>')
     + foot((o.known ? btn('learnOp:clear', '清除识别结果') : '') + btn('learnOp:start', '开始', 'hi'));
 }
 

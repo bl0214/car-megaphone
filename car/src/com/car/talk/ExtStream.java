@@ -3,6 +3,8 @@ package com.car.talk;
 import com.car.talk.link.Log;
 
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +22,10 @@ import java.util.concurrent.TimeUnit;
  *
  * wave 自己会先读满声卡缓冲再出声，默认约 2.7 秒；用 -n 把它限制到约 0.5 秒，
  * 人声才赶得上。车机上的 wave 不认 -n 时自动退回默认值，并把提前量放大。
+ *
+ * 低延迟（{@link #flow}）：缓冲再限制得小一些，先试出 wave 提前多久读文件；有人说话、唱歌的时候，
+ * 一条写入命令一直开着，每 48 毫秒赶在被读到之前改掉一块，声音晚不到半秒，中间也没有接缝。
+ * 没有歌也能用：放一段空的（{@link #blank}），说的话现写进去。
  */
 final class ExtStream implements MusicOut {
     private static final String TAG = "ExtStream";
@@ -32,17 +38,18 @@ final class ExtStream implements MusicOut {
     private static final int VOICE_BLOCKS = 20;             // 人声一次最多写 0.96 秒，长音效分几次写
     private static final int VOICE_WAIT_MS = 1800;          // 人声等到这么久，写进去也赶不上了
     private static final int FRAGS = 12;                    // -n 12：约 0.53 秒声卡缓冲
+    private static final int FLOW_FRAGS = 4;                // -n 4：约 0.15 秒
     static final int READ_AHEAD_SHORT = 700;                // 声卡缓冲 + 标准库预读 + 余量
     static final int READ_AHEAD_LONG = 2900;
 
-    private static int fileSeq = 0;
+    private static int fileSeq = 0, blankSeq = 0;
     /** 这台车的 wave 认不认 -n：null 还不知道 */
     static volatile Boolean shortBuffer = null;
 
     private final MixTrack track;
     private final int startByte;
     private final int blocks;
-    private final String file;
+    private volatile String file = "";
 
     private final LinkedBlockingDeque<QnxClient> links = new LinkedBlockingDeque<QnxClient>();
     private volatile boolean returned;                      // 连接已经还回去了
@@ -51,7 +58,32 @@ final class ExtStream implements MusicOut {
     private volatile long launchAt = 0;
     private volatile int readAheadMs = READ_AHEAD_SHORT;
     private volatile boolean stopped, dead, full;
-    private Thread fillThread, voiceThread;
+    private Thread fillThread, voiceThread, liveThread;
+
+    /** 现场的声音：每 48 毫秒来要一块 */
+    interface Voice {
+        /** 有没有人开着话筒 */
+        boolean on();
+        /** 接下来 48 毫秒，8 kHz；没有就是空。@param heard 这一块什么时候从车外出来，毫秒 */
+        byte[] next(long heard);
+        /** 说话的时候把歌压低，唱歌不压 */
+        boolean duck();
+    }
+    private volatile Voice voice;
+    /** 没有歌，只放说的话 */
+    private final boolean blank;
+    /** 现写的那条命令写到第几块了，-1 = 没在写 */
+    private volatile int livePos = -1;
+    private volatile boolean liveBad;
+    /** 比 wave 读到之前再早这么多毫秒送出去，看车外写得多快自己调；下一段接着用 */
+    private static final int GUARD = 40;
+    private static volatile int lastGuard = 70;
+    private volatile int guard = Math.max(GUARD, Math.min(200, lastGuard));
+    /** 空的一段：开始放之前就开好的那条写入命令，从哪一块接上 */
+    private QnxClient open;
+    private int openAt;
+    private int liveWrites, liveLate;
+    private double wrote = 45, press = 1, was = -1;
 
     private final Object mix = new Object();
     private int composed = 0;      // 填充线程已经取走去写的块
@@ -61,13 +93,19 @@ final class ExtStream implements MusicOut {
     private volatile int lateMs = 0, voiceWrites = 0;
     private final LinkedBlockingQueue<int[]> voiceQ = new LinkedBlockingQueue<int[]>();
 
-    ExtStream(MixTrack track, int startByte) {
+    ExtStream(MixTrack track, int startByte) { this(track, startByte, false); }
+
+    /** 空的一段，最多放 ms 毫秒，声音全靠 {@link #live} 现写 */
+    static ExtStream blank(int ms) { return new ExtStream(new MixTrack(new MixTrack.Hum(ms), 1), 0, true); }
+
+    private ExtStream(MixTrack track, int startByte, boolean blank) {
+        this.blank = blank;
         this.track = track;
         this.startByte = Math.max(0, startByte) & ~1;
-        int bytes = Math.max(2, track.bytes() - this.startByte);
-        this.blocks = Math.max(1, (HEAD + bytes + BLK - 1) / BLK);
-        synchronized (ExtStream.class) { fileSeq = (fileSeq + 1) % 4; this.file = remoteFile(fileSeq); }
+        this.blocks = blocksOf(track.bytes() - this.startByte);
+        if (!blank) synchronized (SPARE) { file = remoteFile(fileSeq = (fileSeq + 1) % SONGS); }          // 空的等到要写了再挑，见 pick
     }
+    private static int blocksOf(int bytes) { return Math.max(1, (HEAD + Math.max(2, bytes) + BLK - 1) / BLK); }
 
     private static String remoteFile(int i) { return ChannelConfig.shareDir() + "ctsong_" + i + ".wav"; }
 
@@ -80,11 +118,16 @@ final class ExtStream implements MusicOut {
     /** wave 在时刻 t 已经读到哪一块（保守估计，宁可多算） */
     private int readerBlock(long t) {
         if (launchAt == 0) return 0;
-        long ms = t - launchAt + readAheadMs;
+        long ms = t - launchAt + ahead(t);
         return (int) Math.min(blocks, ms * MixTrack.BYTES_PER_MS / BLK + 1);
     }
 
+    /** wave 比喇叭早读多少毫秒。两边的钟快慢不会一样，放得越久多留一点 */
+    private int ahead(long t) { return readAheadMs + (int) Math.max(0, (t - launchAt) / 10000); }
+
     private int writableBlock() {
+        int live = livePos;
+        if (live >= 0) return live + 1;
         return launchAt == 0 ? 0 : readerBlock(System.currentTimeMillis() + writeEst) + 1;
     }
 
@@ -98,6 +141,9 @@ final class ExtStream implements MusicOut {
 
     int readAheadMs() { return readAheadMs; }
     int lateMs() { return lateMs; }
+    long launchAt() { return launchAt; }
+    /** 还能放多久，毫秒 */
+    int leftMs() { return launchAt == 0 ? Integer.MAX_VALUE : (int) (blocks * (long) BLK_MS - (System.currentTimeMillis() - launchAt)); }
 
     // ---------------------------------------------------------------- 生命周期
 
@@ -105,9 +151,11 @@ final class ExtStream implements MusicOut {
         LiveTalk.warmup();
         links.offer(LiveTalk.take(0));
         ctl = LiveTalk.take(2);
+        if (blank) { openBlank(); return; }
         try { links.offer(LiveTalk.take(1)); }
         catch (IOException e) { Log.w(TAG, "只开得出一条写入连接，伴奏和人声共用: " + e.getMessage()); }
-        clearLeftover(ctl);
+        clearLeftover(ctl, true);
+        synchronized (SPARE) { USED.add(file); }
 
         int first = Math.min(blocks, FIRST_MS / BLK_MS);
         waitReady(first, 8000);
@@ -125,10 +173,109 @@ final class ExtStream implements MusicOut {
             @Override public void run() { voiceLoop(); }
         }, "ext-voice");
         voiceThread.start();
+        liveThread();
+    }
+
+    private void openBlank() throws IOException {
+        QnxClient w = links.peek();
+        int lead = lead();
+        boolean ready;
+        synchronized (SPARE) {
+            ready = key(blocks).equals(spareKey);
+            file = ready ? spare : pick();
+            if (ready) USED.add(file);
+            spareKey = null;
+        }
+        if (!ready) {
+            for (int left = 1; ; left--) {
+                try { writeBlank(w); break; }
+                catch (IOException e) { if (left == 0 || !w.isOpen()) throw e; }
+            }
+        }
+        synchronized (mix) { composed = filled = blocks; }
+        /* 写入的先开好，一开始放就接得上 */
+        openAt = (lead + guard + 40) / BLK_MS + 1;
+        w.flowOpen(file, openAt, 1500);
+        open = links.poll();
+        liveThread();
+    }
+
+    /** 空的一段提前备好一份，按下去马上能放。记着是哪个文件、什么样的 */
+    private static final Object SPARE = new Object();
+    private static String spare, spareKey;
+    private static boolean preparing;
+    /** 歌轮着用前四个文件名，空的一段用后六个 */
+    private static final int SONGS = 4, BLANKS = 6;
+    /** 正放着的、正在写的，名字先占着 */
+    private static final HashSet<String> USED = new HashSet<String>();
+    /** 挑一个没人用的文件名，占上。持着 SPARE 叫 */
+    private static String pick() {
+        String f = "";
+        for (int i = 0; i < BLANKS && (i == 0 || USED.contains(f) || f.equals(spare)); i++) f = remoteFile(SONGS + (blankSeq = (blankSeq + 1) % BLANKS));
+        USED.add(f);
+        return f;
+    }
+    /** 车外正放着我们的一段歌，或者一段空的 */
+    static boolean using() { synchronized (SPARE) { return !USED.isEmpty(); } }
+
+    private static String key(int blocks) { return ChannelConfig.host() + ChannelConfig.shareDir() + blocks + " " + blankFirst() + (Outside.wakeMs > 0) + Outside.hiss; }
+    /** 现写的接上之前，先有这么多块 */
+    private static int blankFirst() { Integer f = flow; return ((f == null ? 0 : f) + 200 + 300) / BLK_MS; }
+    /** 放到一半换了车外通道，低延迟的结果就清空了 */
+    private static int lead() throws IOException {
+        Integer f = flow;
+        if (f == null || f <= 0) throw new IOException("车外通道换了");
+        return f;
+    }
+    private void writeBlank(QnxClient w) throws IOException {
+        w.writeBlocks(compose(0, Math.min(blocks, blankFirst())), file, -1, 4000);
+        w.writeBlocks(new byte[BLK], file, blocks - 1, 4000);
+    }
+
+    /** 趁空着备一段空的。@param w 写入的连接 */
+    static void prepare(QnxClient w, int ms) {
+        ExtStream x = blank(ms);
+        String k = key(x.blocks);
+        synchronized (SPARE) {
+            if (preparing || k.equals(spareKey)) return;
+            preparing = true;
+            x.file = pick();
+        }
+        boolean ok = false;
+        try { x.writeBlank(w); ok = true; }
+        catch (IOException e) { Log.w(TAG, "没备成: " + e.getMessage()); }
+        synchronized (SPARE) {
+            preparing = false;
+            USED.remove(x.file);
+            if (ok) { spare = x.file; spareKey = k; }
+        }
+    }
+
+    /** 已经备好一份了 */
+    static boolean prepared(int ms) {
+        String k = key(blocksOf(ms * MixTrack.BYTES_PER_MS));
+        synchronized (SPARE) { return k.equals(spareKey); }
+    }
+
+    private void liveThread() {
+        if (!quick()) return;
+        liveThread = new Thread(new Runnable() {
+            @Override public void run() { liveLoop(); }
+        }, "ext-live");
+        liveThread.setPriority(Thread.MAX_PRIORITY);
+        liveThread.start();
     }
 
     @Override public void launch() throws IOException {
         String base = ChannelConfig.waveArgs();
+        Integer lead = blank ? Integer.valueOf(lead()) : flow;
+        if (lead != null && lead > 0) {
+            readAheadMs = lead;
+            if (start(base + " -n " + FLOW_FRAGS)) { shortBuffer = Boolean.TRUE; return; }
+            if (stopped) return;
+            liveBad = true;
+            if (blank) { dead = true; throw new IOException("车外喇叭被占用，请稍后再试"); }
+        }
         if (shortBuffer == null || shortBuffer) {
             readAheadMs = READ_AHEAD_SHORT;
             if (start(base + " -n " + FRAGS)) { shortBuffer = Boolean.TRUE; return; }
@@ -146,6 +293,7 @@ final class ExtStream implements MusicOut {
             long at = System.currentTimeMillis();
             if (p <= 0) return false;
             pid = p;
+            if (blank) launchAt = at;                       // 现写的要马上接上，不等确认
             sleep(220);
             if (ctl.run(QnxClient.buildAlive(p), 2000).contains("CTUP_")) {
                 launchAt = at;
@@ -153,6 +301,8 @@ final class ExtStream implements MusicOut {
                 return true;
             }
             pid = -1;
+            launchAt = 0;
+            if (blank) return false;
             if (i < 2) sleep(300);
         }
         return false;
@@ -190,6 +340,7 @@ final class ExtStream implements MusicOut {
         /* 先等写入线程退出再删文件，否则正在写的那一块会把文件又建回来 */
         join(fillThread, 2500);
         join(voiceThread, 2500);
+        join(liveThread, 2500);
         try {
             if (c != null && clean) {
                 String left = p > 0 ? c.run(QnxClient.buildAlive(p), 2000) : "";
@@ -204,8 +355,19 @@ final class ExtStream implements MusicOut {
             ctl = null;
             killOnFreshLink(p);
         }
-        giveBack();
-        Log.w(TAG, "连续播放结束 人声写入=" + voiceWrites + "次 来不及=" + lateMs + "ms");
+        synchronized (SPARE) { USED.remove(file); }
+        if (blank && clean && !dead && quick()) {
+            /* 喇叭已经停了，不耽误调用的：备好下一段再还 */
+            LiveTalk.giveBack(ctl, 2);
+            ctl = null;
+            Thread t = new Thread(new Runnable() {
+                @Override public void run() { QnxClient w = links.peek(); if (w != null) Flow.prepare(w); giveBack(); }
+            }, "ext-spare");
+            t.setDaemon(true);
+            t.start();
+        } else giveBack();
+        lastGuard = guard;
+        Log.w(TAG, "连续播放结束 人声写入=" + voiceWrites + "次 来不及=" + lateMs + "ms" + (liveWrites == 0 ? "" : " 现写=" + liveWrites + "块 晚了=" + liveLate + "块 提前=" + readAheadMs + "+" + guard + "ms"));
     }
 
     private void killOnFreshLink(int p) {
@@ -231,13 +393,15 @@ final class ExtStream implements MusicOut {
     }
 
     /**
-     * 上次异常退出时可能留下一个还在放的进程。只认「命令行里写着我们自己文件名」的
-     * wave，其它进程一律不碰。
+     * 上次异常退出时可能留下一个还在放的进程：空的一段听不见，却占着喇叭一百秒。只认「命令行里写着
+     * 我们自己文件名」的 wave，其它进程一律不碰。
+     * @param all 现在正放着的也停掉：要放歌了，喇叭得马上空出来
      */
-    static void clearLeftover(QnxClient q) throws IOException {
+    static void clearLeftover(QnxClient q, boolean all) throws IOException {
         String out = q.run("pidin -p wave arg 2>/dev/null | grep ctsong_", 3000);
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^\\s*(\\d+)\\s+.*wave.*ctsong_\\d\\.wav").matcher(out);
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?m)^\\s*(\\d+)\\s+.*wave.*(ctsong_\\d\\.wav)").matcher(out);
         while (m.find()) {
+            if (!all) synchronized (SPARE) { if (USED.contains(ChannelConfig.shareDir() + m.group(2))) continue; }
             Log.w(TAG, "清理上次残留的播放进程 " + m.group(1));
             q.run(QnxClient.buildKill(Integer.parseInt(m.group(1))), 2000);
         }
@@ -311,14 +475,17 @@ final class ExtStream implements MusicOut {
 
     @Override public void setGain(double gain) {
         track.setGain(gain);
-        synchronized (mix) { rewriteFrom(Math.max(1, writableBlock())); }
+        synchronized (mix) { rewriteFrom(Math.max(1, writableBlock() + (livePos >= 0 ? 20 : 0))); }     // 现写着的，近处的它会带上
     }
+
+    @Override public void redo(int atByte) { synchronized (mix) { rewriteFrom(Math.max(1, blockOfByte(atByte))); } }
 
     @Override public void clearOverlay() {
         synchronized (mix) {
             int from = Math.max(1, writableBlock()), was = composed;
             voiceQ.clear();
             track.clearFrom(byteOfBlock(from));
+            if (livePos >= 0) { rewriteFrom(from + 20); return; }
             rewriteFrom(from);
             /* 人声线程手里可能还有一次没写完的旧内容，让它写完后把同一段再写一遍干净的 */
             for (int k = from; k < Math.min(was, from + 2 * VOICE_BLOCKS); k += VOICE_BLOCKS) {
@@ -344,6 +511,7 @@ final class ExtStream implements MusicOut {
         int margin = duck ? MixTrack.PAGE * 2 : 0;
         synchronized (mix) {
             track.add(pcm, atByte, duck);
+            if (livePos >= 0) { lateMs += late / MixTrack.BYTES_PER_MS; return late / MixTrack.BYTES_PER_MS; }       // 现写的那条会带上
             int first = blockOfByte(Math.max(startByte, atByte));
             int end = Math.min(blocks, blockOfByte(atByte + pcm.length + margin) + 1);
             /* 填充线程还没取走的块，它写的时候自然会带上这段人声 */
@@ -354,6 +522,94 @@ final class ExtStream implements MusicOut {
         }
         if (late > 0) lateMs += late / MixTrack.BYTES_PER_MS;
         return late / MixTrack.BYTES_PER_MS;
+    }
+
+    // ---------------------------------------------------------------- 低延迟：现写
+
+    /** 从现在起，v 有声音就写进去 */
+    void live(Voice v) { voice = v; }
+
+    /** 低延迟用得了 */
+    boolean quick() { return Flow.ok() && !liveBad; }
+    /** 从交出去到车外响，大约多少毫秒 */
+    int lateness() { return readAheadMs + guard + BLK_MS / 2; }
+
+    private boolean wanted() { Voice v = voice; return v != null && v.on(); }
+    /** 第 k 块最晚什么时候要写好 */
+    private long needAt(int k) { long t = launchAt + (long) k * BLK_MS; return t - ahead(t); }
+
+    private void liveLoop() {
+        int fails = 0;
+        while (!stopped && !liveBad) {
+            if (launchAt == 0 || !blank && !wanted()) { sleep(launchAt == 0 ? 2 : 5); continue; }
+            QnxClient q = null;
+            long t0 = System.currentTimeMillis();
+            try {
+                int first;
+                if (open != null) { q = open; first = openAt; open = null; }
+                else {
+                    q = links.poll(1000, TimeUnit.MILLISECONDS);
+                    if (q == null) continue;
+                    first = Math.max(1, (int) ((System.currentTimeMillis() + 100 + guard + readAheadMs - launchAt) / BLK_MS) + 1);
+                    if (first >= blocks) { keep(q); return; }
+                    q.flowOpen(file, first, 1500);
+                }
+                livePos = first;
+                flowing(q, first);
+                q.flowEnd(1500);
+                keep(q);
+            } catch (IOException e) {
+                if (q != null) renew(q);
+                if (stopped) return;
+                Log.w(TAG, "现写断了: " + e.getMessage());
+                if (System.currentTimeMillis() - t0 > 20000) fails = 0;
+                if (++fails >= 3) { liveBad = true; if (blank) dead = true; }
+            } catch (InterruptedException e) {
+                return;
+            } finally {
+                /* 后面那些提前写好的，不一定带着刚叠上去的音效，重写一遍 */
+                synchronized (mix) { int at = livePos; livePos = -1; was = -1; if (at >= 0 && !blank) rewriteFrom(Math.max(1, Math.max(at, writableBlock()))); }
+            }
+        }
+        /* 开好了却没放起来 */
+        QnxClient q = open;
+        open = null;
+        if (q != null) try { q.flowEnd(1500); keep(q); } catch (IOException e) { q.close(); }
+    }
+
+    private void flowing(QnxClient q, int first) throws IOException {
+        int seen = 0, idle = 0;
+        for (int k = first; !stopped && k < blocks; k++) {
+            int n = q.flowRead(needAt(k) - guard);
+            if (n > seen) {                                 // 送出去多久才写好
+                seen = n;
+                double took = q.flowAt() - (needAt(first + n - 1) - guard);
+                wrote = Math.max(took, wrote * 0.99);
+                if (took > guard) liveLate++;
+                guard = Math.max((int) Math.min(400, Math.max(GUARD, wrote + 25)), guard - 1);
+            }
+            if (k - first - seen > 900 / BLK_MS) throw new IOException("车外不收了");
+            long now = System.currentTimeMillis();
+            /* 赶不上的那几块不取声音，不然开头几个字就丢了 */
+            q.flowPut(now > launchAt + (long) k * BLK_MS ? null : liveBlock(k, now <= needAt(k)), k - first + 1);
+            liveWrites++;
+            livePos = k + 1;
+            if (blank || wanted()) idle = 0;
+            else if (++idle > 2000 / BLK_MS) return;
+        }
+    }
+
+    private byte[] liveBlock(int k, boolean inTime) throws IOException {
+        Voice v = voice;
+        byte[] b = inTime && v != null && v.on() ? v.next(launchAt + (long) k * BLK_MS) : null;
+        double to = b != null && v.duck() ? MixTrack.DUCK : 1;
+        press = to < press ? to : Math.min(to, press + 0.08);              // 一块之内压下去，半秒放开
+        double g = track.gain() * press;
+        byte[] out = track.render(byteOfBlock(k), BLK, b, was < 0 ? g : was, g);
+        was = g;
+        if (blank) Outside.sounds(launchAt + (long) k * BLK_MS);
+        else track.dropBefore(byteOfBlock(readerBlock(System.currentTimeMillis())) - 32000);
+        return out;
     }
 
     private void voiceLoop() {
@@ -509,8 +765,75 @@ final class ExtStream implements MusicOut {
         return shortBuffer == null || shortBuffer;
     }
 
-    /** 车内要比车外早多少，人声才来得及叠上 */
-    static int leadMs() { return shortBuffer == null || shortBuffer ? 2400 : 4600; }
+    /** 低延迟行不行：null 还没试过，-1 不行，不然就是 wave 比喇叭早读多少毫秒 */
+    static volatile Integer flow = null;
+    /** 有人等着用喇叭，别试了 */
+    static volatile boolean hurry;
+
+    /**
+     * 试一试低延迟。放几小段静音，车外听不见，一共六七秒：
+     *   一、放到一半把后面截掉。它已经读走的还会放完，放多久就是它读得有多早。
+     *       它可能一次读好几块，早多少一直在变，所以在不同的时候截五次，取最早的；
+     *   二、照真的来一遍：开始放以后把后面截掉，再一块一块赶在它读到之前接上，接得上才能一直放到底。
+     * @param c 管播放的连接 @param w 写入的连接
+     */
+    static int tryFlow(QnxClient c, QnxClient w) throws IOException {
+        String f = ChannelConfig.shareDir() + "ctflow.wav", launch = QnxClient.buildLaunch(ChannelConfig.waveArgs() + " -n " + FLOW_FRAGS, f);
+        int pid = -1, most = 0, least = 9999;
+        try {
+            for (int i = 0; i < 5; i++) {
+                silent(c, f, 40);
+                pid = QnxClient.parsePid(c.run(launch, 3000));
+                long at = System.currentTimeMillis();
+                if (pid <= 0) return -1;
+                sleep(250 + i * 103);
+                c.run(cut(f, 1), 2000);
+                long t = System.currentTimeMillis();
+                c.run("wait " + pid + " 2>/dev/null", 4000);
+                pid = -1;
+                int early = (int) (System.currentTimeMillis() - t) + 10;
+                if (t - at > 1200 || early < 40 || early > 900) { Log.w(TAG, "低延迟用不了：截掉后面以后过了 " + early + "ms 才停"); return -1; }
+                most = Math.max(most, early);
+                least = Math.min(least, early);
+                if (hurry) throw new IOException("有人要用喇叭");
+            }
+            int lead = most + (most - least) / 4 + 10;
+            for (int tries = 0; tries < 3 && lead < 900; tries++, lead += 100) {
+                int first = (lead + 700) / BLK_MS + 1, all = first + 25, seen = 0;
+                silent(c, f, all);
+                pid = QnxClient.parsePid(c.run(launch, 3000));
+                long at = System.currentTimeMillis() - lead - 45;
+                if (pid <= 0) return -1;
+                sleep(300);                                     // 等它打开文件、核对过长度再截
+                c.run(cut(f, first), 2000);
+                w.flowOpen(f, first, 2000);
+                byte[] b = new byte[BLK];
+                long slow = 0;
+                for (int k = first; k < all && !hurry; k++) {
+                    int n = w.flowRead(at + (long) k * BLK_MS);
+                    if (n > seen) slow = Math.max(slow, w.flowAt() - at - (long) (first + (seen = n) - 1) * BLK_MS);
+                    w.flowPut(b, k - first + 1);
+                }
+                w.flowEnd(2000);
+                if (hurry) throw new IOException("有人要用喇叭");
+                c.run("wait " + pid + " 2>/dev/null", 4000);
+                pid = -1;
+                long early = at + lead + 45 + (long) all * BLK_MS - System.currentTimeMillis();
+                Log.w(TAG, "低延迟自检：wave 提前 " + least + "~" + most + "ms 读，写一块最慢 " + slow + "ms，" + (early < 40 ? "接得上" : "早停了 " + early + "ms"));
+                if (early < 40) return lead;
+                if (hurry) throw new IOException("有人要用喇叭");
+            }
+            return -1;
+        } finally {
+            c.run((pid > 0 ? QnxClient.buildKill(pid) + "; " : "") + "rm -f " + f, 2000);
+        }
+    }
+    /** 从第 k 块起截掉 */
+    private static String cut(String f, int k) { return "dd if=/dev/null of=" + f + " bs=" + BLK + " seek=" + k + " 2>/dev/null"; }
+    private static void silent(QnxClient c, String f, int n) throws IOException {
+        c.writeBlocks(Arrays.copyOf(WavUtil.wavHeader(n * BLK - HEAD, LiveTalk.SAMPLE_RATE), BLK), f, -1, 3000);
+        c.writeBlocks(new byte[BLK], f, n - 1, 3000);
+    }
 
     private static void join(Thread t, long ms) {
         if (t == null) return;

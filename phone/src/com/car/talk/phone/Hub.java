@@ -149,16 +149,20 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
         link.close();
     }
 
-    /** 麦克风一次只能给一边用。@return 没开成的原因 */
-    String sing(boolean on) {
-        if (on && !talker.allowed()) return "没有麦克风权限";
-        if (on) {
-            talker.always(false);
-            talker.hold(false, true);
-            talker.phraseStop();
-        }
-        singer.on(on);
+    /** 麦克风一次只能给一边用。@param to 声音从哪里出来，见 {@link Singer} @return 没开成的原因 */
+    String sing(boolean on, String to) {
+        if (!on) { singer.on(false); return null; }
+        if (!talker.allowed()) return "没有麦克风权限";
+        hush();
+        talker.phraseStop();
+        singer.open(to);
         return null;
+    }
+
+    /** 往车外说的都停下 */
+    void hush() {
+        talker.always(false);
+        talker.hold(false, true);
     }
 
     // ---------------------------------------------------------------- 有变化告诉界面

@@ -10,17 +10,20 @@ function fit(){document.documentElement.style.fontSize=Math.min(innerWidth/27.36
 fit();
 </script>
 <link rel="stylesheet" href="ui.css">
+<link rel="stylesheet" href="dash.css">
 </head>
 <body>
 <nav id="rail">
   <button data-tab="talk"></button>
   <button data-tab="sound"></button>
   <button data-tab="song"></button>
+  <button data-tab="rev"></button>
   <button data-tab="scene"></button>
   <button data-tab="setup"></button>
   <button id="stop"></button>
 </nav>
 <main id="view"></main>
+<div id="show"></div>
 <div id="guide"></div>
 <div id="mask"><section id="sheet"></section></div>
 <div id="toast"></div>
@@ -28,6 +31,9 @@ fit();
 <script src="mind.js"></script>
 <script src="auto.js"></script>
 <script src="home.js"></script>
+<script src="song.js"></script>
+<script src="dash.js"></script>
+<script src="rev.js"></script>
 <script src="guide.js"></script>
 <script src="credit.js"></script>
 <script src="back.js"></script>
