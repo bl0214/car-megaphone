@@ -1287,7 +1287,7 @@ const STEPS = {
     await js('__mock.d.set.hd=0;__mock.d.now=null');
     for (const p of ['voice', 'phone', 'look', 'gen', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
     check(await js(`[].every.call(document.querySelectorAll('.gifts img'),function(i){return i.naturalWidth>200&&i.offsetWidth>300})&&document.querySelectorAll('.gifts img').length`) === 2 && /自愿打赏/.test(await text('.gifts')) && /提意见/.test(await text('.gifts')) && !/不收费|没有打赏|没有捐赠/.test(await text('.detail')), '致谢：自愿的收款码、提意见的入口都在，看得清');
-    await tap(doing('notice')); await sleep(200); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200);
+    await tap(doing('notice')); await sleep(700); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200); check(!await js('sheetPaint'), '看完关得掉');
     await tap(doing('page:key'));
     const link = async w => { await js(`__mock.d.set.vrkey=true;__mock.d.key='${w}';pullSetup()`); await sleep(150); return text('.detail .scroll'); };
     check(/已接通，松手结束，不会弹出 Carlink/.test(await link('direct')) && !/也会弹出/.test(await text('.detail .scroll')) && /正在接通/.test(await link('wait')) && !/Carlink/.test(await text('.detail .scroll')), '方向盘按键：接通了就说不会弹出 Carlink');

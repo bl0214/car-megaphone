@@ -267,7 +267,7 @@ const STEPS = {
     await tap('.back'); await sleep(200); await tap(doing('scene:ajar')); await sleep(200); await shot('set-ajar'); check(await js(`document.querySelectorAll('.now>button').length`) === 11 && await text('.now .cur') === '后备箱开着', '没关好：十一处现在开着还是关着，一处一格');
     await tap('.back'); await sleep(200); await tap(doing('scene:off')); await sleep(200); await shot('set-off'); check(await text(doing('sceneTest')) === '车里试一下' && /关好车窗/.test(await text('.tell')), '熄火默认在车里响');
     await tap('.back'); await sleep(200); await tap(doing('scene:reverse')); await sleep(200);
-    const cut = async () => { await js(`__phone.d.phase='find';__me()`); await sleep(200); const gone = await js('page') === ''; await js(`__phone.d.phase='on';__me()`); await sleep(400); return gone; };
+    const cut = async () => { const was = await js('page'); await js(`__phone.d.phase='find';__me()`); const gone = await till(`page===''`); await js(`__phone.d.phase='on';__me()`); return gone && till(`page==='${was}'`); };
     check(await cut() && await js('page') === 'one' && (await js(`document.querySelector('h1').textContent`)) === '倒车', '断一下再连上，还在刚才那一页');
     check(await js('goBack()') && await js('page') === 'scene' && await js('goBack()') && await js('page') === '', '返回键一层一层回');
     await tap(doing('page:ball')); await shot('set-ball'); check(await cut() && await js('page') === 'ball', '车机设置页也一样'); await tap(doing('car.ball_form:card')); await sleep(150); check(await js('__mock.d.set.ball_form') === 'card', '悬浮球形状');
@@ -282,7 +282,7 @@ const STEPS = {
     check(await js(`document.querySelector('.gift img').naturalWidth`) > 300 && /自愿打赏/.test(await text('.gift')) && !/不收费|没有打赏|没有捐赠/.test(await text('.scroll')), '致谢：自愿的收款码看得清');
     await tap(doing('thanks')); await sleep(100); check(await js('__phone.thanks') && /已存到相册/.test(await text('#toast')), '自己的屏幕自己扫不了，能存到相册再扫');
     await tap(doing('issues')); check(await js('__phone.web') === 'https://github.com/shimmerjordan/car-megaphone/issues', '提意见：直接打开网页');
-    await tap(doing('notice')); await sleep(300); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200);
+    await tap(doing('notice')); await sleep(700); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200); check(!await js('sheetPaint'), '看完关得掉');
   },
   /* 最近说过的 10 句 */
   async takes() {
