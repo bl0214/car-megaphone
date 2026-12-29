@@ -6,7 +6,9 @@
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
   var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.8.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', guided: !q.get('guide'), wrong: q.get('wrong') === '1', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', noticed: !q.get('notice'), guided: !q.get('guide'), wrong: q.get('wrong') === '1', dark: q.get('theme') !== 'light'};
+  /** 地址里写了 ?oldcar=，而且比 1.n 还早。没写的，不管版本号写着几，功能都是全的 */
+  function old(n) { return !!q.get('oldcar') && +d.version.split('.')[1] < n; }
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
@@ -32,19 +34,22 @@
     me();
   }
   var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '车外喊话诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
+  /* 当 K 歌话筒：半秒接通。?guest=1 另一部手机占着车机 */
+  d.sing = {on: false, ready: false, ms: 0, hot: false, vol: 7};
+  if (q.get('guest')) { d.phase = 'guest'; d.why = '「小米 14」已连接，请先断开那台手机'; }
   var hold = false, gone = false, speaking = false, rec = false, wave = [], seq = 0, no = 0, sent = [];
   function me() { if (window.__me) window.__me(); }
-  function talking() { return hold || rec || d.always && Math.sin((now() - t0) / 900) > -0.2; }
+  function talking() { return hold || rec || (d.always || d.sing.on) && Math.sin((now() - t0) / 900) > -0.2; }
 
   setInterval(function () {
-    if (!(hold || rec || d.always)) return;
+    if (!(hold || rec || d.always || d.sing.on)) return;
     var t = seq / 50, on = talking() && !d.busy ? 1 : 0.05;
     wave.push(Math.round(Math.max(3, Math.min(100, on * (30 + 60 * Math.pow(Math.abs(Math.sin(t * 9.3 + Math.sin(t * 2.1))), 1.6) + Math.random() * 12)))));
     if (wave.length > 512) wave.shift();
     seq++;
     var s = !!on && on === 1;
     if (s !== speaking) { speaking = s; if (d.always && d.defer && !s) take(); me(); }
-    var air = !d.defer && speaking && !rec && now() - t0 > 900;
+    var air = !d.defer && speaking && !rec && !d.sing.on && now() - t0 > 900;
     if (air !== d.air) { d.air = air; me(); }
   }, 20);
 
@@ -80,7 +85,7 @@
    */
   var gave = '', mind = car.fakeMind(function (m) {
     if (d.phase !== 'on') return {};
-    if (d.version[2] < 8) return {car: {old: true}};
+    if (old(8)) return {car: {old: true}};
     return {car: {has: car.mind.m.on, same: car.mind.m.on && gave === m.url + m.model + m.tail}};
   });
   if (q.get('ai')) mind.on();
@@ -89,7 +94,7 @@
   function busyNow() { d.song = car.d.music.playing; if (!d.busy) return; }
 
   var api = {
-    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always ? now() - t0 : 0, bg: brief(), ai: mind.m.on}, d); },
+    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always || d.sing.on ? now() - t0 : 0, bg: brief(), ai: mind.m.on}, d); },
     'me/mind': function (b) { if (b.op === 'give') { car.mind.on({url: mind.m.url, model: mind.m.model, tail: mind.m.tail}); gave = mind.m.url + mind.m.model + mind.m.tail; b = {}; } return mind.op(b); },
     'me/at': function (b) { (window.__phone.did = window.__phone.did || []).push(b.at); },
     'me/cars': function (b) {
@@ -98,11 +103,19 @@
       if (b.op === 'fetch') return {text: car.api.cars(b).text};
       if (b.op === 'open') return {text: window.__phone.badFile ? 'bad' : car.api.cars({op: 'fetch'}).text};
     },
-    'me/key': function (b) { window.__phone.key = b.url; },
+    'me/web': function (b) { window.__phone.web = b.url; },
     'me/find': function () { d.phase = 'find'; d.why = ''; setTimeout(function () { d.phase = 'pick'; d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}]; me(); }, 700); },
     'me/join': function (b) { if (!/^\d+(\.\d+){3}/.test(b.host)) return {ok: false, error: '地址格式不对，例如 192.168.43.1'}; d.phase = 'pair'; setTimeout(function () { d.phase = 'on'; me(); }, 1500); },
     'me/cancel': function () { d.phase = 'none'; me(); }, 'me/leave': function () { d.phase = 'off'; d.always = false; }, 'me/forget': function (b) { d.cars = d.cars.filter(function (c) { return c.id !== b.id; }); },
     'me/hold': function (b) { if (b.on) { hold = true; gone = false; t0 = now(); } else { hold = false; if (d.defer && !b.drop) take(); d.air = false; } sent.push(b); setTimeout(me, 20); },
+    'me/sing': function (b) {
+      if ('vol' in b) { d.sing.vol = b.vol; return; }
+      if (b.on === d.sing.on) return;
+      d.sing.on = b.on; d.sing.ready = d.sing.hot = false; d.sing.ms = 0; t0 = now();
+      if (!b.on) { car.d.sing.mics = car.d.sing.mics.filter(function (m) { return m.id !== 'm这部手机'; }); return; }
+      d.always = false;
+      setTimeout(function () { if (!d.sing.on) return; car.join('这部手机', 118); d.sing.ready = true; d.sing.ms = 118; me(); }, 500);
+    },
     'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
     'me/set': function (b) { Object.assign(d, b); }, 'me/mic': function () { d.mic = true; setTimeout(me, 50); }, 'me/wifi': function () { }, 'me/buzz': function () { window.__phone.buzzed = (window.__phone.buzzed || 0) + 1; }, 'me/bar': function (b) { d.bar = b; },
     'me/bg': function () { return {bg: back}; },
@@ -110,7 +123,7 @@
     'me/bg/set': function (b) { back = Object.assign({}, b.fresh ? fresh.me : back, b); delete back.fresh; seqB++; under(); return {bg: back}; },
     'me/bg/clear': function (b) { back = b.own ? own() : NOBACK; seqB++; under(); return {bg: back}; },
     'me/bg/send': function (b) { window.__phone.gave = b; run({id: ++no, up: true, kind: 'bg', name: b.name, size: 2400000, done: 0, state: 'run', why: '', tap: true, open: false}, function () { car.api['bg/pick']({path: '/storage/U/' + last + '/' + b.name}); car.api['bg/set'](Object.assign({}, b)); }); },
-    'me/thanks': function () { window.__phone.thanks = true; }, 'me/issues': function () { window.__phone.issues = true; },
+    'me/thanks': function () { window.__phone.thanks = true; },
     'me/pick': function (b) { window.__phone.asked = b.type; setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
     'me/send': function (b) { run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', tap: true, open: false}); },
     'me/get': function (b) { run({id: ++no, up: false, kind: b.kind, name: b.name, size: 482133, done: 0, state: 'run', why: '', tap: true, open: true}); },
@@ -135,7 +148,7 @@
       if (b.op === 'now') swap(true);
       if (b.op === 'shown') window.__phone.shown = true;
       if (b.op === 'install') window.__phone.installed = true;
-      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + NEXT + '.apk', size: d.up.car.size, done: 0, state: 'run', why: '', tap: d.version[2] < 6, open: false});
+      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + NEXT + '.apk', size: d.up.car.size, done: 0, state: 'run', why: '', tap: old(6), open: false});
     },
     'me/logs': function (b) {
       function tell(j) { j.state = 'run'; j.fail = ''; me(); setTimeout(function () { j.state = 'ok'; if (q.get('net') === '0' && !b.again) j.fail = '连接失败，请检查日期时间或换个网络'; else j.no = 'R1228-7KQM'; me(); }, 1500); }
@@ -167,16 +180,25 @@
       if (!f) throw new Error('没有这个接口 ' + r.path);
       var out = Object.assign({ok: true}, f(r.body) || {});
       /* 老的车机端：1.6 以前没有放歌的开关，歌一直能放；1.7 以前没有最近说过的、换背景、车辆信号；1.8 以前只能识别三种，没有 AI 和记忆库 */
-      if (r.path === 'car/state' && d.version[2] < 6) delete out.music;
-      if (r.path === 'car/state' && d.version[2] < 7) { delete out.takes; delete out.bg; }
-      if (/^car\/scene/.test(r.path) && d.version[2] < 7 && out.scene) {
+      /* 1.10 以前歌只能车里车外一起放，没有 K 歌话筒 */
+      if (r.path === 'car/state' && old(10)) { delete out.sing; delete out.mics; }
+      if (r.path === 'car/music' && old(10)) { delete out.sing; if (out.play.out === 'in') out.play = Object.assign({}, out.play, {out: 'off'}); }
+      if (r.path === 'car/state' && old(6)) delete out.music;
+      if (r.path === 'car/state' && old(7)) { delete out.takes; delete out.bg; }
+      if (/^car\/scene/.test(r.path) && old(7) && out.scene) {
         out.scene = JSON.parse(JSON.stringify(out.scene));
         ['now', 'past', 'trial', 'learn', 'learned'].forEach(function (k) { delete out.scene[k]; });
         out.scene.list.forEach(function (x) { delete x.teach; });
       }
-      if (q.get('oldcar') && r.path === 'car/setup') delete out.model;                 // 1.9.1 以前没有车型配置
-      if (r.path === 'car/state' && d.version[2] < 8) delete out.ai;
-      if (/^car\/scene/.test(r.path) && d.version[2] < 8 && out.scene) {
+      /* 1.10 以前没有「没关好」，在车里还是车外响也只有两个能选 */
+      if (/^car\/scene/.test(r.path) && old(10) && out.scene) {
+        out.scene = JSON.parse(JSON.stringify(out.scene));
+        out.scene.list = out.scene.list.filter(function (x) { delete x.parts; if (!/^(belt|low)$/.test(x.key)) x.out = null; return x.key !== 'ajar'; });
+      }
+      if (q.get('oldcar') && r.path === 'car/setup') { delete out.model; delete out.vol_one; delete out.auto; out.loud = car.d.set.loud === undefined ? 2 : car.d.set.loud; }      // 1.9.1 以前没有车型配置，1.10.0 以前音量之外还有响度，没有自动播放
+      if (q.get('oldcar') && r.path === 'car/state') out.vol = {talk: out.vol.talk, sfx: out.vol.sfx};
+      if (r.path === 'car/state' && old(8)) delete out.ai;
+      if (/^car\/scene/.test(r.path) && old(8) && out.scene) {
         out.scene = JSON.parse(JSON.stringify(out.scene));
         out.scene.list.forEach(function (x) { delete x.learn; });
         ['n', 'ai', 'say'].forEach(function (k) { if (out.scene.learn) delete out.scene.learn[k]; });

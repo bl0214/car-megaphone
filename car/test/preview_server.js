@@ -13,7 +13,7 @@ function phone(f, q, r) {
   q.on('data', b => { n += b.length; }).on('end', () => setTimeout(() => {
     if (f === '/api/list') return say(Object.assign({ok: true}, box, /nomusic/.test(q.headers.referer) ? {music: false} : {}));
     if (f === '/up') box.sounds.push({id: 'n' + box.sounds.length, name: name.replace(/\.\w+$/, ''), sec: 3});
-    else if (f === '/up_song') { if (!/\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4)$/i.test(name)) return say({ok: false, error: '不支持这种格式，请用 MP3、M4A、FLAC 或 WAV'}); box.songs.push({name, mb: Math.round(n / 104857.6) / 10}); }
+    else if (f === '/up_song') { if (/\.ncm$/i.test(name)) return say({ok: false, error: '这是加密的歌曲，只能在原来的音乐软件里播放。请换成 MP3、M4A 等格式'}); box.songs.push({name, mb: Math.round(n / 104857.6) / 10}); }
     else if (f === '/del') box.sounds = box.sounds.filter(x => x.id !== arg.get('id'));
     else if (f === '/del_song') box.songs = box.songs.filter(x => x.name !== name);
     say({ok: true, name});
@@ -28,7 +28,7 @@ http.createServer((q, r) => {
   const own = {'/mock_host.js': path.join(__dirname, 'mock_host.js'), '/sys.otf': process.env.FONT || ''}[f], p = own || path.join(UI, f);
   if (!own && !p.startsWith(UI) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; }
   let b = fs.readFileSync(p);
-  if (f === '/index.html') b = Buffer.from(String(b).replace('<script src="ui.js">', '<script>window.__SAY=' + fs.readFileSync(path.join(UI, '../say/index.json')) + '</script><script src="mock_host.js"></script><script src="ui.js">'));
+  if (f === '/index.html') b = Buffer.from(String(b).replace('<script src="ui.js">', '<script>window.__SAY=' + fs.readFileSync(path.join(UI, '../say/index.json')) + ';window.__RADIO=' + fs.readFileSync(path.join(UI, '../radio.json')) + '</script><script src="mock_host.js"></script><script src="ui.js">'));
   if (f === '/ui.css' && process.env.FONT) b = Buffer.from('@font-face{font-family:SYS;src:url(/sys.otf)}' + String(b).replace(/sans-serif/g, 'SYS,sans-serif'));
   r.writeHead(200, {'Content-Type': MIME[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store'});
   r.end(b);

@@ -64,6 +64,7 @@ final class Sig {
         if (part.length == 1) {
             if (bright) is = true;
             else if (v.equals(off)) is = false;
+            else if (Topic.glass(topic)) is = true;            // 报的是开到哪里，不是全关就算开着
             return true;
         }
         boolean all = true;

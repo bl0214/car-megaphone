@@ -26,6 +26,8 @@ check() {   # 安装包 包名
   info=$("$TOOLS/aapt2" dump badging "$1")
   [ "$certs" = "certificate SHA-256 digest: $CERT" ] || die "$1 不是用正式密钥签的。看看 Secrets 里放的是不是 tank400-sign.jks"
   [[ $info == "package: name='$2' versionCode='$CODE' versionName='$V' "* ]] || die "$1 的包名或版本不对"
+  # 少了它，用户那边就不能直接上报
+  [ ! -f shared/tell.txt ] || unzip -l "$1" assets/tell > /dev/null || die "$1 里没有上报的地址，看看 shared/tell.txt"
 }
 check "$DIR/$CAR" com.car.talk
 check "$DIR/$PHONE" com.car.talk.phone

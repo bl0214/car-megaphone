@@ -42,14 +42,14 @@ well() {   # 截图名 car|phone。没有闪退，还在运行
   [ -n "$(adb shell pidof "${PKG[$2]}")" ]; say $? "$1：还在运行"
 }
 
-# 点画面上的一个按钮，按钮上的字要整个对上。一直没有就返回 1。第一次打开的引导挡在前面的话，先点「跳过」
+# 点画面上的一个按钮，按钮上的字要整个对上。一直没有就返回 1。使用声明、第一次打开的引导挡在前面的话，先点掉
 press() {   # 字（正则） [最多看几次]
   local i at
   for ((i = 0; i < ${2:-15}; i++)); do
     at=$(screen | python3 -I -c "
 import html, re, sys
 nodes = [dict(re.findall(r'(\S+?)=\"([^\"]*)\"', n)) for n in re.findall(r'<node [^>]*>', sys.stdin.buffer.read().decode('utf-8', 'replace'))]
-for want in ('跳过', sys.argv[1]):
+for want in ('知道了', '跳过', sys.argv[1]):
     for a in nodes:
         if any(re.fullmatch(want, html.unescape(a.get(k, '')).strip()) for k in ('text', 'content-desc')):
             b = list(map(int, re.findall(r'\d+', a['bounds'])))
@@ -62,13 +62,14 @@ for want in ('跳过', sys.argv[1]):
   return 1
 }
 
-# 第一次打开有引导，跳过以后再打开就没有了
+# 第一次打开先是使用声明，再是引导，看过以后再打开就没有了
 guide() {   # car|phone
   local p=${PKG[$1]} i
+  press '知道了' 6; say $? "$1：第一次打开有使用声明"
   press '跳过' 6; say $? "$1：第一次打开有使用引导"
   sleep 2; adb shell am force-stop "$p"; adb shell am start -W -n "$p/${UI[$1]}" > /dev/null
   for i in 1 2 3 4 5 6; do sleep 3; screen > "$OUT/$1.xml"; grep -q "${SEE[$1]}" "$OUT/$1.xml" && break; done
-  grep -q "${SEE[$1]}" "$OUT/$1.xml" && ! grep -q '"跳过"' "$OUT/$1.xml"; say $? "$1：看过以后不再出来"
+  grep -q "${SEE[$1]}" "$OUT/$1.xml" && ! grep -qE '"(跳过|知道了)"' "$OUT/$1.xml"; say $? "$1：看过以后不再出来"
   adb exec-out screencap -p > "$OUT/$1-home.png"
 }
 
@@ -113,6 +114,7 @@ renew() {   # 截图名 car|phone 新包 新包的代号 新包的版本 self|sy
     for ((i = 0; i < 10; i++)); do adb shell am start -W -n "$p/${UI[$w]}" > /dev/null; sleep 2; screen | grep -q "${SEE[$w]}" && break; done
     [ $i -lt 10 ]; say $? "$n：装完能打开"
   fi
+  press '知道了' 8; say $? "$n：更新以后第一次打开，有使用声明"
   adb exec-out screencap -p > "$OUT/$n.png"
   well "$n" "$w"
   net enable

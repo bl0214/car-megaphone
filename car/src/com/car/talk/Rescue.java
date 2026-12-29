@@ -84,7 +84,7 @@ final class Rescue {
             Set<String> keep = TalkHost.kept();
             for (String k : sp.getAll().keySet()) if (!keep.contains(k)) e.remove(k);
             for (String k : Scenes.KEYS) e.putBoolean("scene_on_" + k, false);
-            e.putBoolean("scene_v2", true).putBoolean("scene_v3", true).putBoolean("scene_v4", true).putBoolean("ball", false);
+            e.putBoolean("scene_v2", true).putBoolean("scene_v3", true).putBoolean("scene_v4", true).putBoolean("scene_v5", true).putBoolean("ball", false);
         }
         e.putString(KEY, never ? ALWAYS : ONCE).commit();
     }

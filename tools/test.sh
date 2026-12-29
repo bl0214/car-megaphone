@@ -22,7 +22,8 @@ gather() {
 go 手机计算 bash phone/test.sh logic
 go 车机计算 bash car/test.sh logic
 go 版本号 bash tools/version_test.sh
-go 收件箱 python tools/report/test.py
+go 打包 python tools/pack_test.py
+go 个人信息 python tools/leak.py
 gather 0
 t=$SECONDS; export MOST="${MOST:-4}"
 go 车机界面 bash car/test.sh ui

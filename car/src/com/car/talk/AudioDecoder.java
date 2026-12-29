@@ -17,8 +17,8 @@ import java.nio.ByteOrder;
 /**
  * 把音频文件解成单声道，采样率由调用的人定：音效存 24 kHz，歌曲直接 8 kHz。
  *
- * 边解边转换，几分钟的文件也不会把内存撑爆。WAV 自己解（各种位深都认），
- * 其余格式（MP3 / M4A / AAC / OGG / FLAC / AMR）交给系统解码器。
+ * 边解边转换，几分钟的文件也不会把内存撑爆。没压缩的自己读（WAV、AIFF 等，见 {@link PcmFile}），
+ * 其余的交给系统解码器：有哪些格式见 {@link Formats}，视频只取里面的声音。
  * 抛出的说明都是能直接给用户看的话。
  */
 final class AudioDecoder {
@@ -32,7 +32,8 @@ final class AudioDecoder {
 
     /** 整段解出来，给音效用。本来就只有 8 kHz 的不往上转，白占地方 */
     static Clip decode(Context ctx, String name, byte[] raw, boolean voice) throws IOException {
-        final int rate = isWav(raw) && raw.length > 28 && i32(raw, 24) == 8000 ? 8000 : Clip.MASTER;
+        PcmFile pcm = PcmFile.open(raw, raw.length);
+        final int rate = pcm != null && pcm.rate == 8000 ? 8000 : Clip.MASTER;
         final ByteArrayOutputStream o = new ByteArrayOutputStream(1 << 17);
         Sink sink = new Sink() {
             @Override public boolean put(byte[] p) throws IOException {
@@ -41,8 +42,8 @@ final class AudioDecoder {
                 return true;
             }
         };
-        if (isWav(raw)) {
-            wav(raw, rate, sink);
+        if (pcm != null && pcm.ok()) {
+            read(pcm, raw, rate, sink);
         } else {
             /* 有的解码器靠扩展名认格式 */
             String ext = name == null ? "" : name.replaceFirst("^.*(\\.[A-Za-z0-9]{1,5})$", "$1");
@@ -64,16 +65,8 @@ final class AudioDecoder {
         MediaExtractor ex = new MediaExtractor();
         MediaCodec codec = null;
         try {
-            try { ex.setDataSource(path); }
-            catch (IOException e) { throw new IOException("文件打不开，可能不是音频或不完整"); }
-            MediaFormat fmt = null;
-            for (int i = 0; i < ex.getTrackCount() && fmt == null; i++) {
-                MediaFormat f = ex.getTrackFormat(i);
-                String m = f.getString(MediaFormat.KEY_MIME);
-                if (m != null && m.startsWith("audio/")) { ex.selectTrack(i); fmt = f; }
-            }
-            if (fmt == null) throw new IOException("文件里没有声音");
-            codec = MediaCodec.createDecoderByType(fmt.getString(MediaFormat.KEY_MIME));
+            MediaFormat fmt = open(ex, path);
+            codec = codec(fmt, path);
             codec.configure(fmt, null, null, 0);
             codec.start();
             MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
@@ -119,7 +112,7 @@ final class AudioDecoder {
             if (conv != null) out.put(conv.flush());
         } catch (RuntimeException e) {
             Log.w(TAG, "解码失败 " + path + ": " + e);
-            throw new IOException("不支持这种格式，请转成 MP3");
+            throw new IOException(Formats.bad(path));
         } finally {
             if (codec != null) {
                 try { codec.stop(); } catch (RuntimeException ignore) { }
@@ -129,67 +122,64 @@ final class AudioDecoder {
         }
     }
 
+    /** 打开，选中里面的声音 */
+    private static MediaFormat open(MediaExtractor ex, String path) throws IOException {
+        try { ex.setDataSource(path); }
+        catch (IOException e) { throw new IOException(Formats.bad(path)); }
+        for (int i = 0; i < ex.getTrackCount(); i++) {
+            MediaFormat f = ex.getTrackFormat(i);
+            String m = f.getString(MediaFormat.KEY_MIME);
+            if (m != null && m.startsWith("audio/")) { ex.selectTrack(i); return f; }
+        }
+        throw new IOException(Formats.mute(path));
+    }
+    private static MediaCodec codec(MediaFormat f, String path) throws IOException {
+        String m = f.getString(MediaFormat.KEY_MIME);
+        try { return MediaCodec.createDecoderByType(m); }
+        catch (Exception e) {
+            Log.w(TAG, "没有 " + m + " 的解码器: " + e);
+            throw new IOException(Formats.bad(path));
+        }
+    }
+
+    /** 这台车机放得了这个文件吗。放不了就抛出说明 */
+    static void check(String path) throws IOException {
+        MediaExtractor ex = new MediaExtractor();
+        try { codec(open(ex, path), path).release(); }
+        catch (RuntimeException e) { throw new IOException(Formats.bad(path)); }
+        finally { ex.release(); }
+    }
+
+    /** 这台车机的系统解码器都认哪些声音，导出日志时写一行 */
+    static String knows() {
+        java.util.Set<String> s = new java.util.TreeSet<String>();
+        try {
+            for (android.media.MediaCodecInfo c : new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).getCodecInfos()) {
+                if (!c.isEncoder()) for (String t : c.getSupportedTypes()) if (t.startsWith("audio/")) s.add(t.substring(6));
+            }
+        } catch (RuntimeException e) { return "查不到：" + e; }
+        return s.toString().replaceAll("[\\[\\]]", "");
+    }
+
     private static int floatTo16(byte[] b, int n) {
         ByteBuffer in = ByteBuffer.wrap(b.clone()).order(ByteOrder.LITTLE_ENDIAN), o = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN);
         for (int i = 0; i + 3 < n; i += 4) o.putShort((short) (Math.max(-1f, Math.min(1f, in.getFloat())) * 32767));
         return n / 2;
     }
 
-    // ---------------------------------------------------------------- WAV
+    // ---------------------------------------------------------------- 没压缩的
 
-    static boolean isWav(byte[] b) {
-        return b.length >= 12 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'A' && b[10] == 'V' && b[11] == 'E';
-    }
-
-    /** 8 / 16 / 24 / 32 位整数和 32 位浮点 */
+    /** 读不了就抛出说明 */
     static void wav(byte[] w, int outRate, Sink out) throws IOException {
-        int kind = 1, ch = 1, rate = 0, bits = 16, off = -1, len = 0;
-        for (int p = 12; p + 8 <= w.length; ) {
-            int size = i32(w, p + 4);
-            if (w[p] == 'f' && w[p + 1] == 'm' && w[p + 2] == 't' && p + 24 <= w.length) {
-                kind = i16(w, p + 8);
-                ch = i16(w, p + 10);
-                rate = i32(w, p + 12);
-                bits = i16(w, p + 22);
-                if (kind == 0xFFFE && p + 34 <= w.length) kind = i16(w, p + 32);     // 扩展格式，真正的类型在后面
-            } else if (w[p] == 'd' && w[p + 1] == 'a' && w[p + 2] == 't' && w[p + 3] == 'a') {
-                off = p + 8;
-                len = size <= 0 ? w.length - off : Math.min(size, w.length - off);   // 边录边写的文件长度可能没填
-                break;
-            }
-            if (size < 0 || size > w.length) break;
-            p += 8 + size + (size & 1);
-        }
-        int bytes = bits / 8;
-        boolean ok = (kind == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)) || (kind == 3 && bits == 32);
-        if (!ok || off < 0 || ch < 1 || ch > 8 || rate < 4000 || rate > 192000) throw new IOException("不支持这种 WAV，请转成 MP3");
-        int frames = len / (bytes * ch), chunk = 4096;
-        RateStream conv = rate == outRate ? null : new RateStream(rate, 1, outRate, false);
-        for (int f = 0; f < frames; f += chunk) {
-            int n = Math.min(chunk, frames - f);
-            byte[] mono = new byte[n * 2];
-            for (int i = 0; i < n; i++) {
-                double v = 0;
-                for (int c = 0; c < ch; c++) v += sample(w, off + ((f + i) * ch + c) * bytes, bits, kind == 3);
-                int s = (int) Math.max(-32768, Math.min(32767, Math.round(v / ch)));
-                mono[i * 2] = (byte) s;
-                mono[i * 2 + 1] = (byte) (s >> 8);
-            }
-            if (!out.put(conv == null ? mono : conv.feed(mono, mono.length))) return;
-        }
-        if (conv != null) out.put(conv.flush());
+        PcmFile f = PcmFile.open(w, w.length);
+        if (f == null || !f.ok()) throw new IOException("不支持这种 WAV，请转成 MP3");
+        read(f, w, outRate, out);
     }
-
-    private static double sample(byte[] w, int p, int bits, boolean isFloat) {
-        switch (bits) {
-            case 8: return ((w[p] & 0xFF) - 128) * 256;
-            case 16: return (short) i16(w, p);
-            case 24: return (i16(w, p) | w[p + 2] << 16) / 256.0;
-            default:
-                if (!isFloat) return i32(w, p) / 65536.0;
-                float f = Float.intBitsToFloat(i32(w, p));
-                return Float.isNaN(f) ? 0 : Math.max(-1f, Math.min(1f, f)) * 32767.0;
-        }
+    private static void read(PcmFile f, byte[] w, int outRate, final Sink out) throws IOException {
+        if (f.rate == outRate) { f.read(w, true, out); return; }
+        final RateStream conv = new RateStream(f.rate, 1, outRate, false);
+        f.read(w, true, new Sink() { @Override public boolean put(byte[] p) throws IOException { return out.put(conv.feed(p, p.length)); } });
+        out.put(conv.flush());
     }
 
     // ---------------------------------------------------------------- 小工具
@@ -216,5 +206,4 @@ final class AudioDecoder {
     }
 
     private static int i16(byte[] b, int p) { return (b[p] & 0xFF) | (b[p + 1] & 0xFF) << 8; }
-    private static int i32(byte[] b, int p) { return i16(b, p) | i16(b, p + 2) << 16; }
 }

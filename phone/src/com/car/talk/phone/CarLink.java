@@ -9,6 +9,7 @@ import android.net.NetworkRequest;
 import android.os.Build;
 import android.provider.Settings;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Log;
 import com.car.talk.link.Pair;
 import com.car.talk.link.Wire;
@@ -52,8 +53,8 @@ final class CarLink {
     }
     interface Reply { void on(JSONObject data); }
 
-    /** 没在连 / 正在找 / 没找到 / 找到了等用户选 / 正在连 / 等车机上点允许 / 连上了 */
-    static final String OFF = "off", FIND = "find", NONE = "none", PICK = "pick", JOIN = "join", PAIR = "pair", ON = "on";
+    /** 没在连 / 正在找 / 没找到 / 找到了等用户选 / 正在连 / 等车机上点允许 / 连上了 / 别的手机占着，只能当 K 歌话筒 */
+    static final String OFF = "off", FIND = "find", NONE = "none", PICK = "pick", JOIN = "join", PAIR = "pair", ON = "on", GUEST = "guest";
 
     private final Context app;
     private final SharedPreferences sp;
@@ -185,7 +186,7 @@ final class CarLink {
             try {
                 run(c, my, picked);
                 fails = 0;
-                why = "";
+                if (live(my)) why = "";
             } catch (Pair.Refused e) {
                 chosen = null;
                 if (!live(my)) return;
@@ -248,10 +249,10 @@ final class CarLink {
         } finally { code = ""; }
     }
 
-    /** 传文件用的另一条连接 */
+    /** 另开一条连接：file 传文件，mic 当 K 歌话筒 */
     Wire second(String what) throws IOException {
         Finder.Car c = car;
-        if (c == null || !ON.equals(phase)) throw new IOException("没连上车机");
+        if (c == null || !ON.equals(phase) && !(GUEST.equals(phase) && "mic".equals(what))) throw new IOException("没连上车机");
         Wire w = greet(c, false);
         w.send(Wire.JSON, "{\"open\":\"" + what + "\"}");
         return w;
@@ -263,7 +264,7 @@ final class CarLink {
         chosen = null;
         Line l = new Line(w);
         try {
-            w.send(Wire.JSON, "{\"open\":\"main\"}");
+            w.send(Wire.JSON, "{\"open\":\"main\",\"v\":" + AppVersion.CODE + "}");
             w.timeout(9000);
             car = c;
             carName = c.name;
@@ -425,7 +426,7 @@ final class CarLink {
                     if (o.optBoolean("warn")) ear.warn(o.optString("text")); else ear.toast(o.optString("text"));
                 } else if ("bye".equals(t)) {
                     synchronized (CarLink.this) { want = false; gen++; }        // 车机不要这条连接了，别再自己连回去
-                    phase(NONE, o.optString("why"));
+                    phase(o.optBoolean("full") ? GUEST : NONE, o.optString("why"));
                     return;
                 }
             }

@@ -1,13 +1,36 @@
 'use strict';
 /*
- * 识别信号、信号记忆库里要说的话和要画的内容，车机和手机各放一份，自检会比一个字都不差。
- * 能识别哪十二种、每一步留多久由车机端的 Topic.java 定，这里跟着它写；画按钮、画一行用的是各自 ui.js 里的。
+ * 场景、识别信号、信号记忆库里要说的话和要画的内容，车机和手机各放一份，自检会比一个字都不差。
+ * 能识别哪些、每一步留多久由车机端的 Topic.java 定，这里跟着它写；画按钮、画一行用的是各自 ui.js 里的。
  */
 
-/** 十五个场景叫什么，和车机端的 Scenes.java 一样 */
-var SCENE = {lock: '锁车', unlock: '解锁', reverse: '倒车', belt: '安全带', low: '低电量', left: '左转', right: '右转', drive: '起步', park: '停车', start: '启动', off: '熄火', neutral: '空挡', hazard: '双闪', door: '开门', charge: '充电'};
+/** 每个场景叫什么，和车机端的 Scenes.java 一样 */
+var SCENE = {lock: '锁车', unlock: '解锁', ajar: '没关好', reverse: '倒车', belt: '安全带', low: '低电量', left: '左转', right: '右转', drive: '起步', park: '停车', start: '启动', off: '熄火', neutral: '空挡', hazard: '双闪', door: '开门', charge: '充电'};
+/** 每个场景最配的行车语，排在最前面 */
+var SUIT = {reverse: 'reverse', left: 'left', right: 'right', drive: 'go', lock: 'locked', unlock: 'welcome', door: 'step', belt: 'belt', start: 'belt', off: 'off', park: 'rest'};
+/** 解锁音有时候不响，不是坏了 */
+var ASLEEP = '锁车较久后，车机会断电进入深度睡眠。这时解锁，车机还没启动，软件没有运行，解锁音不会响；车机启动后，第一次开门会补响。原车没有解锁音效，也就没有文件可以替换。';
+/** 场景页最上面要说明的 */
+var TIP = {
+  unlock: ASLEEP, charge: '锁车较久后，车机会断电进入深度睡眠，这时插枪不会响。',
+  ajar: '「默认提示音」会说出哪里没关好，换成别的声音就不会说。显示「未识别」的，点一下识别后才会提醒。',
+  start: '「默认提示音」后面有一句问候，每天不一样。原车的「开机语录」「开机关怀」也会响，建议只留一个。',
+  off: '「默认提示音」后面会说「下车请带好手机，关好车窗」。原车也有类似提醒，建议只留一个。熄火后车里听不到的，改成在车外响。'
+};
+/** 循环响多久 */
+function rounds(x) {
+  var most = x.key === 'reverse' ? 90 : 20;
+  return x.out === false ? /^(reverse|left|right)$/.test(x.key) ? '最多 ' + most + ' 秒' : '隔 3 秒一次，最多 10 次' : (most > 20 ? '20 秒后放慢，' : '') + '最多 ' + most + ' 秒';
+}
+/** 「没关好」要看的几处，一处一格，点一下识别 */
+var PLACE = {open: '开着', shut: '关着', wait: '暂无数据', '': '未识别'};
+function placesView(list) {
+  return '<div class="now">' + list.map(function (p) {
+    return '<button class="' + (p.is === 'open' ? 'cur' : p.is ? '' : 'dim') + '" data-do="learn:' + p.id + '"><div class="d">' + p.name + '</div><div class="t cut">' + PLACE[p.is] + '</div></button>';
+  }).join('') + '</div>';
+}
 /** 试车时做了没念的，回来点一下 */
-var MARKS = ['刚锁了车', '刚解了锁', '刚挂了倒挡', '刚开了门', '刚打了转向灯', '刚打了双闪'];
+var MARKS = ['刚锁了车', '刚解了锁', '刚挂了倒挡', '刚开了车门', '刚开了车窗', '刚开了后备箱', '刚打了转向灯', '刚打了双闪', '刚插了充电枪'];
 
 /**
  * ready 第一句提示之前要准备好的    go 开始之前的说明    steps 播报的四步
@@ -31,6 +54,18 @@ var LEARN = {
   charge: {name: '充电枪', ready: '下车，拿好充电枪', go: '车停在充电桩旁。点「开始」后下车拿好充电枪，按提示操作。约 90 秒，车外也有语音提示。', steps: ['插上充电枪', '拔下来', '再插上', '再拔下来'], again: '再插一次充电枪试试'},
   low: {name: '电量', number: true, go: '保持通电，输入仪表显示的电量，点「开始」。约 15 秒，不用操作。', again: '看「低电量」页显示的电量对不对'}
 };
+/** 「没关好」的十一处，步骤都一样 */
+function learnPart(id, name, ready, go, care) {
+  LEARN[id] = {name: name, ready: ready, go: '停车，' + go, steps: ['打开' + name, '关上', '再打开', '再关上'], again: '打开再关上，看「没关好」页显示得对不对', care: care};
+}
+[['doorfl', '主驾车门', '坐在主驾'], ['doorfr', '副驾车门', '坐在副驾'], ['doorrl', '左后车门', '坐在左后座'], ['doorrr', '右后车门', '坐在右后座']].forEach(function (d) {
+  learnPart(d[0], d[1], d[2] + '，关好车门', d[2] + '，关好所有车门。点「开始」后按提示操作，约 45 秒。', '开门前先看后方有没有人和车');
+});
+[['winfl', '主驾车窗'], ['winfr', '副驾车窗'], ['winrl', '左后车窗'], ['winrr', '右后车窗'], ['roof', '天窗']].forEach(function (w) {
+  learnPart(w[0], w[1], '保持通电，关好' + w[1], '保持通电，关好' + w[1] + '。点「开始」后按提示操作，约 50 秒。打开就开到底，关就关到顶。', '关窗前先看窗边有没有手和头');
+});
+learnPart('trunk', '后备箱', '下车，关好后备箱', '关好后备箱。点「开始」后下车站到车尾，按提示操作，约 60 秒，车外也有语音提示。');
+learnPart('hood', '引擎盖', '关好引擎盖', '关好引擎盖。点「开始」后按提示操作，约 60 秒，车外也有语音提示。拉一下车里的拉手就算打开，关的时候到车头按紧。', '发动机刚用过会很烫，不要伸手进去');
 
 /**
  * 识别信号那张弹层里的内容。

@@ -24,7 +24,7 @@ final class Brief {
     private Brief() { }
 
     /** 只要这几种记录：别的里面可能有名字。实时喊话每一片都记一行，看不过来，只留出错的 */
-    private static final String LIKE = "(?:Scenes|CarState|LogTail|SignalLearn|ExtPlayer|ExtStream|LiveTalk|BallTalk|QnxClient|RecShout|Tune|Update|HardKeyBinder|VrKeyTalk|VrKeyUp|FloatBall|VehicleMonitor|TalkHost|CarTalkDsp|Ai|Mind|Book|闪退): "
+    private static final String LIKE = "(?:Scenes|CarState|LogTail|SignalLearn|ExtPlayer|ExtStream|LiveTalk|BallTalk|QnxClient|RecShout|Tune|Update|HardKeyBinder|VrKeyTalk|VrKeyUp|FloatBall|VehicleMonitor|TalkHost|CarTalkDsp|Ai|Mind|Book|Sing|闪退): "
             + "(?!(?:push|play)\\[\\d+\\] (?!失败)|片\\d|人声写入#|transact|scene action)";
 
     static String text(Context c) {
@@ -39,14 +39,15 @@ final class Brief {
                 .append("。").append(Outside.wakeMs == 0 ? "喇叭没有预热" : "喇叭提前 " + Outside.wakeMs + " 毫秒预热").append(sp.contains("wake_said") ? "，测量过" : "，没有测量").append('\n');
         String way = h.shoutMode();
         s.append("喊话方式：").append(way.equals("live") ? "实时喊话" : way.equals("rec") ? "录音试听" : "松手播出").append("。喊话音量 ").append(WavUtil.volumeLevel).append("，音效音量 ").append(WavUtil.sfxVolumeLevel).append("，都是满分 10\n");
-        s.append("响度").append(new String[]{"自然", "响亮", "最响"}[Math.max(0, Math.min(2, Loud.strength))]).append("，高清音质").append(on(ExtPlayer.hdWay > 0)).append("，喊话时降噪").append(on(sp.getBoolean("nr", false)))
+        s.append("高清音质").append(on(ExtPlayer.hdWay > 0)).append("，喊话时降噪").append(on(sp.getBoolean("nr", false)))
                 .append("，声音加厚").append(on(sp.getBoolean("vb", false))).append("，声音效果是").append(new String[]{"原声", "大喇叭", "对讲机", "低沉", "混响"}[Math.max(0, Math.min(4, WavUtil.voiceMode))]).append('\n');
         s.append("权限：麦克风").append(has(c, Manifest.permission.RECORD_AUDIO)).append("，存储").append(has(c, Manifest.permission.READ_EXTERNAL_STORAGE)).append("，悬浮窗").append(FloatBallService.canDraw(c) ? "有" : "没有").append('\n');
         s.append("悬浮球").append(on(sp.getBoolean("ball", true))).append(FloatBallService.running ? "" : "，现在没显示").append("。开机自动显示").append(on(sp.getBoolean("autostart", false))).append("。方向盘语音键喊话").append(key(c, sp)).append('\n');
         PhoneLink p = PhoneLink.get(c);
         try { s.append("允许手机连接").append(on(PhoneLink.wanted(c))).append("，配对过 ").append(p.list().length()).append(" 台，").append(p.peer().length() > 0 ? "现在有一台连着" : "现在没有连着的").append('\n'); }
         catch (Exception ignore) { }
-        s.append("放歌和唱歌").append(on(h.musicOn())).append("。更新：").append(update(h.update().json(AppVersion.NAME))).append('\n');
+        s.append("车外放歌和唱歌").append(on(h.musicOn())).append("。K 歌话筒连着 ").append(Sing.get(c).count()).append(" 部。更新：").append(update(h.update().json(AppVersion.NAME))).append('\n');
+        s.append("自动播放：").append(AutoPlay.get(c).brief()).append('\n');
         scenes(Scenes.get(c), s);
         String log = Log.tail(25, LIKE);
         s.append("最近的提醒和错误：").append(log.length() == 0 ? "没有\n" : "\n" + log);
@@ -95,8 +96,8 @@ final class Brief {
     private static String key(Context c, SharedPreferences sp) {
         if (Cars.now(c).wheel == 0) return "这款车没有接";
         if (!sp.getBoolean(VrKeyReceiver.PREF_KEY, false)) return "关着";
-        String w = HardKeyBinderMonitor.isReady() ? "direct" : VrKeyUpMonitor.status();
-        return "开着，" + (w.equals("direct") || w.equals("online") ? "已接上" : w.equals("auth") ? "车机屏幕上有一个允许 USB 调试要点一下" : "收不到松手信号，说完停一会儿自动结束") + (Iccoa.isEnabled(c) && !w.equals("direct") ? "，Carlink 也占着这个键" : "");
+        String w = HardKeyBinderMonitor.status();
+        return "开着，" + (w.equals("direct") || w.equals("online") ? "已接上" : w.equals("wait") ? "正在接" : w.equals("auth") ? "车机屏幕上有一个允许 USB 调试要点一下" : "收不到松手信号，说完停一会儿自动结束") + (Iccoa.isEnabled(c) && !w.matches("direct|wait") ? "，长按时 Carlink 也会弹出" : "");
     }
 
     private static String update(JSONObject u) {

@@ -238,7 +238,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .set{padding:.12rem 0;border-bottom:1px solid var(--line)}
 .set .t{font-size:.17rem}
 .set .d{font-size:.13rem;color:var(--t2);margin-bottom:.1rem}
-.set .seg,.set .lvl{margin-top:.08rem}
+.set .seg,.set .lvl,.lvl+.lvl{margin-top:.08rem}
 .big{width:100%;margin:.04rem 0 .1rem}
 .row+.big,.set+.big{margin-top:.14rem}
 
@@ -268,7 +268,10 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 
 /* 车辆信号 */
 .now{display:grid;grid-template-columns:1fr 1fr 1fr;grid-gap:.08rem}
-.now>div{min-width:0;padding:.09rem .12rem;border-radius:.12rem;background:var(--s1)}
+.now>*{min-width:0;padding:.09rem .12rem;border-radius:.12rem;background:var(--s1);text-align:left}
+.now>.cur{background:var(--on);color:var(--onT)}
+.now>.cur .d{color:inherit}
+.now>.dim .t{color:var(--t3)}
 .now .d{font-size:.12rem;color:var(--t2)}
 .now .t{font-size:.16rem}
 .steps{counter-reset:s;list-style:none;display:grid;grid-template-columns:1fr 1fr}
@@ -357,6 +360,7 @@ body.light .job.bad .d{color:#B8340F}
 .keys svg{width:.24rem;height:.24rem}
 .keys .main svg{width:.32rem;height:.32rem}
 .keys .btn{flex:1;width:auto;margin-left:.1rem;background:var(--s2)}
+.keys .btn.hi{background:var(--on)}
 .deck.air .keys .btn{background:var(--airT);color:var(--air)}
 .times{flex:none;font-size:.17rem;line-height:.28rem;color:var(--t2)}
 .deck.air .times{color:var(--airT)}
@@ -428,6 +432,27 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 .recbox .wv{position:absolute;left:0;top:.14rem;width:100%;height:1rem}
 .recbox.on{background:var(--on);color:var(--onT)}
 .recbox p{position:absolute;left:0;right:0;bottom:.1rem;text-align:center;font-size:.14rem;pointer-events:none}
+
+/* 自动播放：什么时候在上，放什么在下。按钮贴在底边 */
+.au{display:flex;flex-direction:column}
+.au>div{margin-bottom:.1rem}
+.au>div:empty{display:none}
+.au .what{order:1}
+.au .para{margin:0}
+.au .row{border:0;min-height:.52rem;padding:0}
+#sheet .au+.foot,#sheet .nt+.foot{position:sticky;bottom:0;margin:0;padding-top:.1rem;background:var(--s1)}
+#sheet .nt .told{margin:0 0 .04rem;font-size:.16rem;line-height:1.65}
+.seek{display:flex}
+.seek .field{flex:1;width:auto;min-width:0;height:.52rem;font-size:.16rem}
+.seek .btn{height:.52rem;margin-left:.08rem;padding:0 .14rem}
+#sheet .seg+.seek{margin:.12rem 0 .06rem}
+.span{display:flex;align-items:center}
+.span>span{flex:none;width:.36rem;text-align:center;color:var(--t2)}
+.step{flex:1;height:.52rem;display:flex;align-items:center;background:var(--s2);border-radius:.12rem}
+.step button{flex:none;width:.46rem;height:100%;display:flex;align-items:center;justify-content:center}
+.step svg{width:.18rem;height:.18rem}
+.step .n{flex:1;text-align:center;font-size:.24rem}
+.row .btn+.btn{margin-left:.08rem}
 
 #toast{position:fixed;z-index:6;left:.2rem;right:.2rem;bottom:1.5rem;padding:.14rem .18rem;border-radius:.14rem;background:var(--on);color:var(--onT);font-size:.16rem;opacity:0;transform:translateY(.1rem);transition:opacity .16s,transform .16s;pointer-events:none}
 #toast.show{opacity:1;transform:none}

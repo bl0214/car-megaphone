@@ -399,11 +399,18 @@ public class AiCheck {
     static void hide() {
         System.out.println("== 发出去之前抹掉的");
         String s = Mind.hide("连 192.168.143.12:18288，网卡 02:11:22:33:44:55，邮箱 some.one@example.com，文件 /storage/emulated/0/Download/我的歌.mp3，手机「小明的手机」，车架号 LTEST4A50NF123456，电话 13800138000，在 39.904212 116.407394，车外 193.18.1.200，12-27 14:17:45 锁车：响过了，电量 63%，1.8.0");
-        check(!s.matches("(?s).*(192\\.168|a4:5e|example|我的歌|小明|LGWEF|13800|39\\.90|116\\.40).*"), "地址、邮箱、文件、名字、车架号、电话、位置都没了：" + s);
+        check(!s.matches("(?s).*(192\\.168|02:11|example|我的歌|小明|LTEST|13800|39\\.90|116\\.40).*"), "地址、邮箱、文件、名字、车架号、电话、位置都没了：" + s);
         check(s.contains("193.18.1.200") && s.contains("12-27 14:17:45 锁车：响过了，电量 63%，1.8.0"), "查问题要用的还在");
-        String keep = "\n12-28 17:33:44.704 [HMI] lock cur=0,pre=1 0x15200b82 192.168.143.12 fe80::a65e:60ff:fec2:110f id:17ad00000000";
+        String keep = "\n12-28 17:33:44.704 [HMI] lock cur=0,pre=1 0x15200b82 192.168.143.12 fe80::11:22ff:fe33:4455 id:17ad00000000";
         s = Mind.noId("secure/android.car.BLUETOOTH_AUTOCONNECT_DEVICES = 02:AA:BB:11:22:46,02:11:96:aa:bb:E6\nvin=LTEST4A50NF123456" + keep);
         check(s.equals("secure/android.car.BLUETOOTH_AUTOCONNECT_DEVICES = （网卡地址）,（网卡地址）\nvin=（车架号）" + keep), "日志里不留手机的蓝牙地址、车架号，别的一个字不动：" + s);
+        StringBuilder kept = new StringBuilder(), lost = new StringBuilder();
+        for (String x : new String[]{"gwm_login_id=Abcdef_x1", "gwm_license_plate_number=京A00000", "gwm_device_name=小明的车", "Abcdef_x1y2z3x1y2z3x1y2z3x1y2z3driver_seat_location_memory_mode_status=1", "OnlineVideo.USER_PROTOCOL_123456789012345=1", "gwm_car_owner=x1y2z3x1y2z3x1y2z3x1y2z3", "gwm_last_seat=x1y2z3x1y2z3x1y2z3x1y2z3"})
+            if (!Mind.whose(x.split("=")[0], x.split("=")[1])) kept.append(x).append(' ');
+        for (String x : new String[]{"car_wireless_charge_setting_voice_prompt=1", "driver_seat_location_memory_mode_status1=1", "android.car.VOLUME_GROUP/0=22", "car.light_setting.ambient_light.multicolor_color_config=3", "gwm_settings_sentinel_mode_disabled_region_status=[0, 0, 0]", "unlock_sound=/product/media/audio/ui/Unlock.ogg", "gwm_first_boot_privacy=1", "vendor.gwm.cfg.audio.headrest.speaker.support=0"})
+            if (Mind.whose(x.split("=")[0], x.split("=")[1])) lost.append(x).append(' ');
+        check(kept.length() == 0, "系统设置里，账号、车牌、设备名不进日志 " + kept);
+        check(lost.length() == 0, "和车有关的照样收 " + lost);
     }
 
     static void tail(File dir) throws Exception {

@@ -10,8 +10,8 @@
 # 要看得到全部标签和历史，浅克隆下来的不行
 set -euo pipefail
 cd "${ROOT:-$(dirname "$0")/..}"
-# 会进安装包的，和决定怎么打包的
-APP=(car/AndroidManifest.xml car/src car/res car/assets phone/AndroidManifest.xml phone/src phone/res phone/assets shared/src tools/build-car.sh tools/build-phone.sh tools/pack.py)
+# 会进安装包的，和决定怎么打包的。电台的单子不算：车机自己会来取新的，不用为它发一版
+APP=(car/AndroidManifest.xml car/src car/res car/assets phone/AndroidManifest.xml phone/src phone/res phone/assets shared/src shared/tell.txt LICENSE LICENSE-MIT tools/build-car.sh tools/build-phone.sh tools/pack.py ':(exclude)car/assets/radio.json')
 show() { sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$/\1 pre\2/' <<< "$1"; }
 
 # 代号给系统比大小，每发布一次都要变大。后两段不超过 9 时照着版本号写：1.9.0 是 10900，1.9.0.1 是 10901。

@@ -60,15 +60,11 @@ final class MusicLib {
         return d;
     }
 
-    /** 能放的歌曲格式。和 UploadServer.walk 认的是同一份 */
-    static boolean playable(String name) {
-        return name.toLowerCase().matches(".+\\.(mp3|m4a|aac|flac|wav|ogg|opus|mp4)");
-    }
-
-    /** 手机传来的歌按原文件边收边存，车内听到的是原音质 */
+    /** 手机传来的歌按原文件边收边存，车内听到的是原音质。车机放不了的当场说，不留着 */
     static File receive(Context c, String name, InputStream in, long len) throws IOException {
         String n = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_").replaceAll("^[. ]+", "").trim();
-        if (!playable(n)) throw new IOException("不支持这种格式，请用 MP3、M4A、FLAC 或 WAV");
+        String no = Formats.no(n);
+        if (no.length() > 0) throw new IOException(no);
         int dot = n.lastIndexOf('.');
         String base = n.substring(0, Math.min(dot, 80)), ext = n.substring(dot);
         File dir = uploadDir(c);
@@ -86,10 +82,21 @@ final class MusicLib {
                     left -= r;
                 }
             } finally { o.close(); }
+            /* AIFF 之类播放器不认、我们读得了的，换成 WAV 存 */
+            File wav = new File(dir, part.getName() + ".wav");
+            try {
+                if (PcmFile.toWav(part, wav)) {
+                    ext = ".wav";
+                    len = wav.length();
+                    f = new File(dir, base + ext);
+                    if (!wav.renameTo(part)) throw new IOException("保存失败");
+                }
+            } finally { wav.delete(); }
             /* 同名但不是同一个文件时另起一个名字，不覆盖 */
             for (int i = 2; f.isFile() && f.length() != len; i++) f = new File(dir, base + " " + i + ext);
             f.delete();
             if (!part.renameTo(f)) throw new IOException("保存失败");
+            try { AudioDecoder.check(f.getPath()); } catch (IOException e) { f.delete(); throw e; }
         } finally {
             part.delete();
         }

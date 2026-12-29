@@ -11,7 +11,7 @@ const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
 fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
 java.Update = link.Update;
 java.Backdrop = link.Backdrop;
-const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), home = read('assets/ui/home.js'), guide = read('assets/ui/guide.js'), every = learn + mind + home + guide + jig + ui, css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), home = read('assets/ui/home.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), every = learn + mind + auto + home + guide + credit + jig + ui, css = read('assets/ui/ui.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -22,7 +22,7 @@ const all = (re, s) => { const a = new Set(); s.replace(re, (m, x) => { a.add(x)
 const lack = (a, b) => a.filter(x => !b.includes(x));
 
 console.log('== 接口');
-const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.json')), URLSearchParams, setInterval() { }, setTimeout() { }, Date, Math, JSON, Object, console};
+const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.json')), __RADIO: JSON.parse(read('assets/radio.json')), URLSearchParams, setInterval() { }, setTimeout() { }, Date, Math, JSON, Object, console};
 win.window = win;
 vm.runInNewContext(read('test/mock_host.js'), win);
 const mock = win.__mock.api;
@@ -46,7 +46,7 @@ const [sceneKeys, sceneNames, sceneWhen] = ['KEYS', 'NAMES', 'WHEN'].map(n => al
 check(mock.scene().scene.list.length === sceneKeys.length && mock.scene().scene.list.every(x => { const i = sceneKeys.indexOf(x.key); return x.name === sceneNames[i] && x.when === sceneWhen[i]; }), '假数据里场景的名字和说明，跟软件里一字不差');
 /* 假接口故意不给的：只有出过问题的车上才有 */
 const RARE = {U: ['factory'], S: ['at']};      // S.at 是页面自己记的收到时间
-const topics = all(/new Topic\((?:"(\w+)"|SignalMatch)/g, java.Topic).filter(Boolean).concat(all(/String (?:LOCK|BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\b(?:BELT|REVERSE) = "(\w+)"/g, java.SignalMatch));
+const topics = all(/new Topic\((?:"(\w+)"|SignalMatch)/g, java.Topic).filter(Boolean).concat(all(/String (?:LOCK|BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\b(?:BELT|REVERSE) = "(\w+)"/g, java.SignalMatch), all(/\bpart\("(\w+)"/g, java.Topic));
 Object.keys(data).forEach(k => {
   const [o, files] = data[k], src = files.map(f => java[f] || '').join('\n'), put = all(/put\("(\w+)"/g, src);
   const names = [];
@@ -72,18 +72,19 @@ const keys = all(/\b(?:seg|sw)\('set\.(\w+)'/g, ui);
 check(keys.length > 5 && keys.every(k => setBody.includes('"' + k + '"')), '每个设置项原生都会存', keys.join(' '));
 
 console.log('== 识别信号、记忆库、AI 助手');
-check(['learn.js', 'mind.js', 'jig.js', 'guide.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
+check(['learn.js', 'mind.js', 'auto.js', 'jig.js', 'guide.js', 'credit.js'].every(f => read('assets/ui/' + f) === fs.readFileSync(path.join(ROOT, '../phone/assets/ui', f), 'utf8')), '车机端和手机端用的是同一份');
 const own = vm.runInNewContext('var MD=null,document={addEventListener(){}};function setInterval(){}' + every.slice(0, (learn + mind).length) + ';({SCENE,MARKS,LEARN,ACTS,SITES,QUICK,FROM,mindSite,mindOf})', {}), S2 = java.Scenes, list = n => (S2.match(new RegExp('String\\[\\] ' + n + ' = \\{([^}]*)\\}')) || [])[1].match(/"[^"]+"/g).map(s => s.slice(1, -1));
-check(String(Object.keys(own.SCENE)) === String(list('KEYS')) && String(Object.values(own.SCENE)) === String(list('NAMES')), '十五个场景的名字和原生一样');
-check(topics.length === 12 && String(Object.keys(own.LEARN).sort()) === String(topics.slice().sort()), '每种信号都写了怎么识别', topics.join(' '));
+check(String(Object.keys(own.SCENE)) === String(list('KEYS')) && String(Object.values(own.SCENE)) === String(list('NAMES')), '十六个场景的名字和原生一样');
+check(topics.length === 23 && String(Object.keys(own.LEARN).sort()) === String(topics.slice().sort()), '每种信号都写了怎么识别', topics.join(' '));
 /* 写的「大约多少秒」和真正要多久差不到一成 */
+const PART = java.Topic.match(/out \? (\d+) : (\d+), glass\(id\) \|\| out \? (\d+) : (\d+)/), partOf = t => /^(trunk|hood)$/.test(t) ? [0, PART[1], PART[3]] : /^(win|roof)/.test(t) ? [0, PART[2], PART[3]] : /^door./.test(t) ? [0, PART[2], PART[4]] : null;
 const slow = topics.filter(t => {
-  const m = java.Topic.match(new RegExp('new Topic\\((?:"' + t + '"|SignalMatch\\.' + t.toUpperCase() + '),(?: "[^"]*",){5} (\\d+), (\\d+)')), say = +(own.LEARN[t].go.match(/约 (\d+) 秒/) || [])[1];
+  const m = partOf(t) || java.Topic.match(new RegExp('new Topic\\((?:"' + t + '"|SignalMatch\\.' + t.toUpperCase() + '),(?: "[^"]*",){5} (\\d+), (\\d+)')), say = +(own.LEARN[t].go.match(/约 (\d+) 秒/) || [])[1];
   const ms = t === 'low' ? +(java.SignalLearn.match(/SCAN_MS = (\d+)/) || [])[1] : m && +m[1] + 4 * (+m[2] + +(java.SignalLearn.match(/SAY_MS = (\d+)/) || [])[1]);
   return !ms || !say || Math.abs(say - ms / 1000) > say * 0.1;
 });
 check(!slow.length, '写的时间和真的差不多', slow.join(' '));
-const cues = [].concat(...topics.filter(t => t !== 'low').map(t => java.Topic.match(new RegExp('new Topic\\((?:"' + t + '"|SignalMatch\\.' + t.toUpperCase() + '),(?: "[^"]*",){3} "(\\w+)", "(\\w+)"')).slice(1))).map(c => [c, c + '2']).reduce((a, b) => a.concat(b), []);
+const cues = [].concat(...topics.filter(t => t !== 'low').map(t => partOf(t) ? ['open', 'shut'] : java.Topic.match(new RegExp('new Topic\\((?:"' + t + '"|SignalMatch\\.' + t.toUpperCase() + '),(?: "[^"]*",){3} "(\\w+)", "(\\w+)"')).slice(1))).map(c => [c, c + '2']).reduce((a, b) => a.concat(b), []);
 check(!cues.filter(c => !fs.existsSync(path.join(ROOT, 'assets/say/cue', c + '.ogg'))).length, '每一步的提示都录了', cues.filter(c => !fs.existsSync(path.join(ROOT, 'assets/say/cue', c + '.ogg'))).join(' ') || new Set(cues).size + ' 句');
 const dish = mock.book({}), bookPut = all(/put\("(\w+)"/g, java.Scenes + java.TalkHost + link.Book), fields = Object.keys(dish).concat(...dish.list.map(o => Object.keys(o))), bookRead = all(/\bo\.(\w+)/g, learn.slice(learn.indexOf('/* ---- 信号记忆库')));
 check(!lack(Object.keys(dish), bookPut).length && !lack(bookRead, fields).length, '记忆库的字段对得上', bookRead.join(' '));
@@ -95,7 +96,7 @@ const helps = src => all(/^  (\w+): /gm, src.slice(src.indexOf('var HELP = {'), 
 check(hc.length > 10 && hp.length > 10 && !lack(hc.concat(hp), Object.keys(own.ACTS)).length && !lack(Object.keys(own.ACTS), hc.concat(hp)).length, 'AI 能给的按钮，点了都有反应', '车机 ' + hc.length + ' 种，手机 ' + hp.length + ' 种');
 check(own.SITES.every((s, i) => s.name && (i === own.SITES.length - 1 ? !s.url : /^https:/.test(s.url) && /^https:/.test(s.key) && s.model && own.mindSite(s.url) === i)), '每一家的地址都认得回来', own.SITES.map(s => s.name).join(' '));
 /* 写给 AI 的说明书里提到的页面、按钮，界面上得真有，不然它会指一条走不通的路 */
-const where = {车机: every, 手机: ph + learn + mind + guide}, isPage = (who, x) => ["'", '>'].some(q => where[who].includes(q + x));
+const where = {车机: every, 手机: ph + learn + mind + auto + guide + credit}, isPage = (who, x) => ["'", '>'].some(q => where[who].includes(q + x));
 /** 一段文字里提到的页面，哪些是没有的。每一处都写成 车机「设置 → 手机」 这样；没写哪一端的按 own 算，own 是空的就两端都算 */
 const lostIn = (s, own, all) => {
   const lost = [];
@@ -105,11 +106,35 @@ const lostIn = (s, own, all) => {
 const lost = lostIn(link.Manual, '车机', true);
 check(!lost.length, '写给 AI 的说明书里，页面都真的有', [...new Set(lost)].join('，') || (link.Manual.match(/(车机|手机)「/g) || []).length + ' 处');
 /* 界面、提示、文档里让人去的页面也一样 */
-const bareJava = o => Object.keys(o).filter(k => k !== 'Manual').map(k => o[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('\n'), top = path.join(ROOT, '..'), md = ['README.md'].concat(['development.md', 'report.md', 'cars.md'].map(f => 'docs/' + f));
+const bareJava = o => Object.keys(o).filter(k => k !== 'Manual').map(k => o[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')).join('\n'), top = path.join(ROOT, '..'), md = ['README.md'].concat(['development.md', 'cars.md'].map(f => 'docs/' + f));
 const pj0 = path.join(ROOT, '../phone/src/com/car/talk/phone'), pjava = {};
 fs.readdirSync(pj0).forEach(f => { pjava[f.replace('.java', '')] = fs.readFileSync(path.join(pj0, f), 'utf8'); });
-const lost2 = lostIn(every + bareJava(java), '车机').concat(lostIn(ph + bareJava(pjava), '手机'), lostIn(learn + mind + guide + bareJava(link), ''), ...md.map(f => lostIn(fs.readFileSync(path.join(top, f), 'utf8'), '').map(x => f + ' ' + x)));
+const lost2 = lostIn(every + bareJava(java), '车机').concat(lostIn(ph + bareJava(pjava), '手机'), lostIn(learn + mind + auto + guide + credit + bareJava(link), ''), ...md.map(f => lostIn(fs.readFileSync(path.join(top, f), 'utf8'), '').map(x => f + ' ' + x)));
 check(!lost2.length, '界面、提示、文档里提到的页面都真的有', [...new Set(lost2)].join('，'));
+
+console.log('== 使用声明');
+const about = vm.runInNewContext(credit + ';({NOTICE,AUTHOR,WORKS,PEOPLE})', {}), log = require('child_process').spawnSync('git', ['-C', top, 'log', '--format=%aN'], {encoding: 'utf8'});
+const people = log.status === 0 ? [...new Set(log.stdout.split('\n').filter(x => x && !/\[bot\]$/.test(x)))] : [];
+check(!lack(people, about.PEOPLE).length, '提交过代码的人都在贡献者里，少了就加进 credit.js（两端各一份）', lack(people, about.PEOPLE).join(' ') || about.PEOPLE.join(' '));
+check(/^此为免费分享的开源软件，严禁一切商业盈利行为。/.test(about.NOTICE) && /^github\.com\/[\w-]+$/.test(about.AUTHOR.web) && about.AUTHOR.repo.startsWith(about.AUTHOR.web + '/') && /^[\w.-]+@[\w.-]+$/.test(about.AUTHOR.mail) && link.Update.includes('"' + about.AUTHOR.repo.slice(11) + '"'), '作者的主页、项目、邮箱都写了');
+check(/putInt\("noticed", AppVersion\.CODE\)/.test(java.TalkHost) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(java.TalkHost) && /putInt\("noticed", AppVersion\.CODE\)/.test(pjava.Host) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(pjava.Host) && /"guided", "noticed"\)/.test(java.TalkHost), '两端都记着看过的是哪一版，更新以后再弹一次；恢复默认设置不会再弹');
+
+console.log('== 自动播放');
+mock.auto({op: 'save', item: {when: 'place', lat: 1, lng: 2, src: 'id:zgzs', name: 'x', place: 'y', r: 300, days: 127, from: 0, to: 0, what: 'radio', min: 30, out: false, on: true}});
+mock.auto({op: 'test', item: {what: 'radio', src: 'id:zgzs', name: 'x'}});
+const show = mock.auto({}), put2 = all(/put\("(\w+)"/g, java.AutoPlay + java.AutoRule + java.Radio), take2 = all(/\bo\.opt\w*\("(\w+)"/g, java.AutoRule);
+check(!lack(Object.keys(show).concat(Object.keys(show.list[0]), Object.keys(show.now), Object.keys(mock.auto({op: 'here'})), Object.keys(mock.auto({op: 'find', kind: 'pod', q: ''}).list[0])), put2.concat('ok')).length
+  && !lack(all(/\bAU\.(\w+)/g, auto + ui), Object.keys(show)).length && !lack(all(/\bAU\.now\.(\w+)|\bn\.(state|title|id)\b/g, auto).filter(Boolean), Object.keys(show.now)).length, '自动播放的字段原生都给', put2.join(' '));
+const at2 = vm.runInNewContext('var document={addEventListener(){}};' + auto + ';({STARTS,HOURS,DAYS,KINDS,AUTO_IS})', {}), stock = win.__RADIO.radio.concat(win.__RADIO.pod), said = win.__SAY;
+check(at2.STARTS.every(s => { const x = s[1], o = x.src.startsWith('id:') ? stock.find(r => 'id:' + r.id === x.src) : said.find(r => 'say:' + r.id === x.src); return o && o.name === x.name && !lack(Object.keys(x), take2).length && (x.when !== 'place' || x.place); }), '现成的几条，要放的都真的有', at2.STARTS.map(s => s[0]).join(' '));
+check(['ask', 'old', 'off', 'ok'].every(s => java.AutoPlay.includes('"' + s + '"')) && all(/AU\.can [!=]== '(\w+)'/g, auto).every(s => ['ask', 'old', 'off', 'ok'].includes(s)) && Object.keys(at2.AUTO_IS).every(s => java.AutoPlay.includes('state = "' + s + '"')), '定位能不能用、放到哪一步，两边说法一样');
+check(all(/op: '(\w+)'/g, auto).concat(all(/'autoOp:(\w+)'/g, auto)).every(o => new RegExp('case "' + o + '"|equals\\("' + o + '"\\)|"grant\\|again"').test(java.AutoPlay + java.TalkHost)), '页面发的操作车机都认得');
+check(!/Log\.\w+\([^;]*(?:Latitude|Longitude|\b(?:lat|lng)\b)/.test(java.AutoPlay + java.AutoRule) && !/Latitude|Longitude|\blat\b/.test(java.Diag + java.Brief + java.BlackBox), '位置不写进日志、不发给别人');
+check(manifest.includes('android.permission.ACCESS_FINE_LOCATION') && !/BACKGROUND_LOCATION/.test(manifest) && read('../tools/pack.py').includes("LATER = ['ACCESS_FINE_LOCATION']"), '定位权限算后加的：没有它也能自己换上新版');
+
+console.log('== 音频格式');
+const fm = n => java.Formats.match(new RegExp(' ' + n + ' = "([^"]+)"'))[1].replace(/\\\\/g, '\\'), exts = (fm('AUDIO') + '|' + fm('VIDEO')).split('|'), accept = all(/accept="([^"]+)"/g, read('assets/ui/upload.html'));
+check(accept.length === 1 && accept.every(a => a === 'audio/*,video/*,' + exts.map(x => '.' + x).join(',')) && ph.includes('/\\.(' + fm('AUDIO') + ')$/i, LOCKED = /\\.(' + fm('LOCKED') + ')$/i'), '网页、手机端、车机端认的是同一份格式', exts.length + ' 种');
 
 console.log('== 背景取景');
 check(back === fs.readFileSync(path.join(ROOT, '../phone/assets/ui/back.js'), 'utf8'), '车机端和手机端用的是同一份');
@@ -120,13 +145,13 @@ const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fi
 check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back, learn, mind, home, guide, jig, ui});
+const twin = require('../../tools/dups.js')({back, learn, mind, auto, home, guide, credit, jig, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
 const what = s => (s.match(/var WHAT = (\[[^\]]+\])/) || [])[1];
 check(what(ui) && what(ui) === what(ph), '上报问题，两边列的是同样几种', what(ui));
-check(/Mind\.noId\(s\.toString\(\)\)/.test(java.Diag) && /private void put\(String s\) \{[^}]*Mind\.noId\(s\)/.test(java.BlackBox) && /Mind\.noId\(s\.toString\(\)\)/.test(fs.readFileSync(path.join(ROOT, '../phone/src/com/car/talk/phone/Report.java'), 'utf8')), '进日志包的检查结果、黑匣子，都先抹掉蓝牙地址和车架号');
+check(/Mind\.noId\(s\.toString\(\)\)/.test(java.Diag) && java.Diag.includes('!Mind.whose(n, v)') && /private void put\(String s\) \{[^}]*Mind\.noId\(s\)/.test(java.BlackBox) && /Mind\.noId\(s\.toString\(\)\)/.test(fs.readFileSync(path.join(ROOT, '../phone/src/com/car/talk/phone/Report.java'), 'utf8')), '进日志包的检查结果、黑匣子，都先抹掉蓝牙地址和车架号，账号和车牌不收');
 check(jig.includes("'scene/set', {deck: d}") && java.Scenes.includes('optJSONObject("deck")') && !java.TalkHost.slice(java.TalkHost.indexOf('Set<String> kept()')).slice(0, 900).includes('scene_deck'), '场景里的声音怎么排，车机会存；恢复默认设置时还原');
-const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui));
+const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)[':]/g, every));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*:").test(DoBody));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
 const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every);
@@ -180,6 +205,9 @@ const src = Object.keys(java).map(k => java[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$
 check(!/com\.gwm\.android\.adapter|gwm_adapter|IGwmAdapter/.test(src), '不碰车厂的车辆服务');
 check(!/"[^"\n]*(?:\bslay\b|\bshutdown\b|\breboot\b|slog2info [^"]*-c\b)/.test(src), '不结束别人的进程、不重启、不清日志');
 const etc = Object.keys(java).filter(k => /\/etc\/nobo_audio/.test(java[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')));
+/* 安卓 9 的网络缓冲会被系统播放器弄坏，没套 Net 的联网会闪退 */
+const naked = Object.keys(java).filter(k => /\.openConnection\(/.test(java[k]) && !/Net\.run\(/.test(java[k]));
+check(Object.keys(java).some(k => /\.openConnection\(/.test(java[k])) && !naked.length, '联网都套着 Net', naked.join(' '));
 check(etc.join() === 'FactorySound', '只有“换回原厂锁车音文件”会写车外系统的 /etc', etc.join(' '));
 
 console.log(bad ? bad + ' 项失败' : '全部通过');

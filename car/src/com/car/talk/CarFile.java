@@ -24,8 +24,9 @@ import java.util.regex.Pattern;
  * 里面不能带命令、正则、服务名，地址只能是车里的，免得有人拿它让车去连外面。
  */
 final class CarFile {
-    static final int FORMAT = 1, MOST = 64 << 10;
-    private static final int RULES = 48, SIGNALS = 60;
+    /** 用到了四个门、后备箱、车窗这些的写成 2，1.9 以前的不认得它们，会提示先更新软件；别的还写 1 */
+    static final int FORMAT = 2, MOST = 64 << 10;
+    private static final int RULES = 64, SIGNALS = 80;
     /** 车外一条命令写得下多少：听哪几个程序；刚接上时去旧日志里找的词，很少打的、一直在打的 */
     private static final int SOURCES = 150, SELDOM = 180, OFTEN = 130;
 
@@ -51,8 +52,8 @@ final class CarFile {
     /** 日志里刷屏的词，识别和记录时跳过 */
     final List<String> noise;
 
-    /** 转向灯灭多久算关了；两边一起闪多久算双闪；车门锁变了，等防盗多久；灯最多比车门锁早亮多久 */
-    final long dark, hazard, ask, flash;
+    /** 转向灯灭多久算关了；两边一起闪多久算双闪；车门锁变了，等防盗多久；灯最多比车门锁早亮多久；锁车时没关好的，等多久再提醒 */
+    final long dark, hazard, ask, flash, ajar;
 
     /** 听哪几个程序，逗号隔开；also 里的只拿来看、记日志，刚接上时不去旧日志里找 */
     final String sources, also;
@@ -61,7 +62,7 @@ final class CarFile {
 
     private CarFile(JSONObject o) throws IOException {
         if (o.optInt("format") > FORMAT) throw new IOException("配置来自更高版本，请先更新软件");
-        if (o.optInt("format") != FORMAT) throw new IOException("这不是车型配置文件");
+        if (o.optInt("format") < 1) throw new IOException("这不是车型配置文件");
         id = safe(o, "id", "[a-z0-9][a-z0-9-]{2,47}", null, "编号");
         name = text(o, "name", 40);
         if (name.length() == 0) throw new IOException("配置缺少车型名称");
@@ -99,6 +100,7 @@ final class CarFile {
         hazard = number(k, "hazard", 1000, 10000, 2500);
         ask = number(k, "ask", 300, 5000, (int) LockRule.ASK);
         flash = number(k, "flash", 500, 6000, (int) LockRule.FLASH);
+        ajar = number(k, "ajar", 500, 20000, (int) SceneLogic.AJAR);
 
         List<Rule> l = new ArrayList<Rule>();
         JSONArray a = o.optJSONArray("lines");
@@ -136,7 +138,7 @@ final class CarFile {
     /** 只写认得的项，不认得的不会跟着传下去 */
     JSONObject json() {
         try {
-            JSONObject o = new JSONObject().put("format", FORMAT).put("id", id).put("name", name).put("short", brief).put("rev", rev);
+            JSONObject o = new JSONObject().put("format", format()).put("id", id).put("name", name).put("short", brief).put("rev", rev);
             if (author.length() > 0) o.put("author", author);
             if (note.length() > 0) o.put("note", note);
             o.put("models", new JSONArray(models));
@@ -146,11 +148,17 @@ final class CarFile {
             if (locked) k.put("locked", true);
             o.put("speaker", k);
             if (wheel > 0) o.put("wheel", new JSONObject().put("type", "gwm").put("key", wheel));
-            o.put("timing", new JSONObject().put("dark", dark).put("hazard", hazard).put("ask", ask).put("flash", flash));
+            o.put("timing", new JSONObject().put("dark", dark).put("hazard", hazard).put("ask", ask).put("flash", flash).put("ajar", ajar));
             JSONArray a = new JSONArray();
             for (Rule r : rules) a.put(r.json());
             return o.put("lines", a).put("signals", signals).put("noise", new JSONArray(noise));
         } catch (JSONException e) { throw new IllegalStateException(e); }
+    }
+
+    private int format() {
+        for (Rule r : rules) if (Topic.part(r.what)) return 2;
+        for (int i = 0; i < signals.length(); i++) if (Topic.part(signals.optJSONObject(i).optString("topic"))) return 2;
+        return 1;
     }
 
     /** 不用识别就认得的，给人看的名字 */
@@ -159,7 +167,7 @@ final class CarFile {
         for (Rule r : rules) for (int i = 0; i < WHAT.length; i++) if (WHAT[i].equals(r.what)) l.add(CALL[i]);
         for (int i = 0; i < signals.length(); i++) {
             Topic t = Topic.of(signals.optJSONObject(i).optString("topic"));
-            if (t != null) l.add(t.name.endsWith("转灯") ? "转向灯" : t.name.endsWith("挡") ? "挡位" : t.name);
+            if (t != null) l.add(t.name.endsWith("转灯") ? "转向灯" : t.name.endsWith("挡") ? "挡位" : t.name.endsWith("车门") ? "车门" : t.name.endsWith("车窗") ? "车窗" : t.name);
         }
         return new ArrayList<String>(l);
     }
@@ -169,6 +177,12 @@ final class CarFile {
         String w = Topic.gear(topic) ? "gear" : "low".equals(topic) ? "battery" : topic;
         for (Rule r : rules) if (r.what.equals(w) && !(w.equals("gear") && r.bare()) || w.equals("hazard") && r.what.equals("left")) return true;
         return false;
+    }
+
+    /** 写到了这一种信号：规则认得，或者带着识别出来的 */
+    boolean has(String topic) {
+        for (int i = 0; i < signals.length(); i++) if (signals.optJSONObject(i).optString("topic").equals(topic)) return true;
+        return covers(topic);
     }
 
     // ---------------------------------------------------------------- 配置里带的信号，和记忆库
@@ -209,9 +223,14 @@ final class CarFile {
 
     // ---------------------------------------------------------------- 一条规则
 
-    static final String[] WHAT = {"lock", "guard", "power", "gear", "speed", "left", "right", "belt", "door", "charge", "battery"};
-    private static final String[] CALL = {"车门锁", "防盗", "电源", "挡位", "车速", "转向灯", "转向灯", "安全带", "车门", "充电枪", "电量"};
+    /** 后面的和 {@link Topic#PARTS} 一样 */
+    static final String[] WHAT = {"lock", "guard", "power", "gear", "speed", "left", "right", "belt", "door", "charge", "battery",
+            "doorfl", "doorfr", "doorrl", "doorrr", "trunk", "hood", "winfl", "winfr", "winrl", "winrr", "roof"};
+    private static final String[] CALL = {"车门锁", "防盗", "电源", "挡位", "车速", "转向灯", "转向灯", "安全带", "车门", "充电枪", "电量",
+            "车门", "车门", "车门", "车门", "后备箱", "引擎盖", "车窗", "车窗", "车窗", "车窗", "天窗"};
     private static final List<String> BOTH = Arrays.asList("lock", "guard", "left", "right", "belt", "door", "charge");
+    /** 只有开、关两种样子 */
+    private static boolean both(String what) { return BOTH.contains(what) || Topic.part(what); }
     private static final String[] GEARS = {"P", "R", "N", "D"};
 
     /** 哪个程序打的哪一行、里面哪个数，说的是什么 */
@@ -240,8 +259,8 @@ final class CarFile {
             scale = o.optDouble("scale", 1);
             if (!(scale > 0 && scale <= 1000)) throw new IOException("倍数要在 0 到 1000 之间");
             find = o.has("find") ? safe(o, "find", "[\\w= .:-]{0,40}", "", "要找的词") : what.length() == 0 ? "" : line.name();
-            for (String k : what.equals("power") ? new String[]{"off", "acc", "on"} : what.equals("gear") ? GEARS : BOTH.contains(what) ? new String[]{"on", "off"} : new String[0]) if (o.has(k)) is.put(k, new Some(o.optString(k)));
-            if ((BOTH.contains(what) || what.equals("power")) && !(is.containsKey("on") && is.containsKey("off"))) throw new IOException("on 和 off 都要写");
+            for (String k : what.equals("power") ? new String[]{"off", "acc", "on"} : what.equals("gear") ? GEARS : both(what) ? new String[]{"on", "off"} : new String[0]) if (o.has(k)) is.put(k, new Some(o.optString(k)));
+            if ((both(what) || what.equals("power")) && !(is.containsKey("on") && is.containsKey("off"))) throw new IOException("on 和 off 都要写");
             if (what.equals("gear") && !is.isEmpty() && !is.containsKey("R")) throw new IOException("挡位至少要写 R");
             JSONObject f = o.optJSONObject("if");
             for (Iterator<String> i = f == null ? Collections.<String>emptyList().iterator() : f.keys(); i.hasNext(); ) {

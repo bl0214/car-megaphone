@@ -17,22 +17,22 @@ import java.util.Arrays;
  * 只给不会啸叫的场合用：车内麦克风的实时喊话仍走 StreamDsp，那里的放大倍数受回声限制。
  */
 final class Loud {
-    /** 响度档位：0 自然 1 响亮 2 最响。用户在设置里选 */
-    static volatile int strength = 2;
     /**
-     * 压缩之后再推多少倍。用真人语速的句子加路噪、再用语音识别听写量出来的（同样的峰值、同样的噪声）：
+     * 音量 0~10 档，压缩之后各推多少倍。用真人语速的句子加路噪、再用语音识别听写量出来的（同样的峰值、同样的噪声）：
      * 3 倍错 2 成多，6 倍错不到 1 成，9 倍几乎不错，再往上推反而开始变糊。
+     * 7 档以下都推 6 倍，靠 {@link Render#gain} 分大小；峰值快到顶了，再往上只能靠推，10 档推到 9 倍。
      */
-    private static final double[] PUSH = {3.0, 6.0, 9.0};
-    private static final double[] SOUND_PUSH = {1.0, 1.78, 2.5};
-    /** 音效往限幅器里多推多少倍（0 / 5 / 8 dB）。场景音不推：深夜锁车不该更吵，想响就调场景音量 */
-    static double soundPush() { return SOUND_PUSH[strength]; }
-    static double push() { return PUSH[strength]; }
+    private static final double[] PUSH = {6, 6, 6, 6, 6, 6, 6, 6, 7, 8, 9};
+    /** 音效往限幅器里多推多少倍（5 到 8 dB） */
+    private static final double[] SOUND_PUSH = {1.78, 1.78, 1.78, 1.78, 1.78, 1.78, 1.78, 1.78, 2, 2.25, 2.5};
+    static double push(int level) { return PUSH[Math.max(0, Math.min(10, level))]; }
+    static double soundPush(int level) { return SOUND_PUSH[Math.max(0, Math.min(10, level))]; }
 
     private static final double NOMINAL = 0.16;         // 拉齐后说话的平均幅度，约 -16 dBFS
 
     private final int frame;
-    private final double maxUp, drive, slow;
+    private final double maxUp, slow;
+    private double drive;
     private final double[][] pre, z;
     private final Cross c1, c2;
     private final Band low, mid, high;
@@ -42,9 +42,7 @@ final class Loud {
     private int n = 0, quiet = 0;
     private boolean known;
 
-    /** @param maxUp 最多放大多少倍。整段处理没有啸叫问题可以放开，实时的要留余地 */
-    Loud(int rate, double maxUp) { this(rate, maxUp, PUSH[strength]); }
-
+    /** @param maxUp 最多放大多少倍。整段处理没有啸叫问题可以放开，实时的要留余地 @param drive 压缩之后再推多少倍 */
     Loud(int rate, double maxUp, double drive) {
         this.maxUp = maxUp;
         this.drive = drive;
@@ -60,6 +58,9 @@ final class Loud {
         high = new Band(rate, 0.016, 3.6);
         out = new Limiter(rate);
     }
+
+    /** 说着话调了音量 */
+    void drive(double k) { drive = k; }
 
     /** 就地处理。喂进多少还多少，整体晚 {@link Limiter#delay} 个采样 */
     void feed(double[] x, int len) {
@@ -102,8 +103,8 @@ final class Loud {
 
     // ---------------------------------------------------------------- 整段
 
-    /** 整段处理：先按整段的平均音量定好放大倍数，第一个字就是满的 */
-    static double[] whole(double[] x, int rate) { return new Loud(rate, 120).run(x, rate); }
+    /** 整段处理：先按整段的平均音量定好放大倍数，第一个字就是满的。@param level 音量档位 */
+    static double[] whole(double[] x, int rate, int level) { return new Loud(rate, 120, push(level)).run(x, rate); }
 
     double[] run(double[] x, int rate) {
         known = true;

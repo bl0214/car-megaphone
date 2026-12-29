@@ -84,6 +84,8 @@ final class Host {
 
     private void back(int id, JSONObject d) { ui.js("__res(" + id + "," + (d == null ? CarLink.err("车机没有响应") : d) + ")"); }
 
+    private static final String SINGING = "正在当 K 歌话筒，请先关闭";
+
     private static JSONObject ok() throws JSONException { return new JSONObject().put("ok", true); }
     private static JSONObject done(String why) throws JSONException { return why == null ? ok() : CarLink.err(why); }
 
@@ -105,16 +107,24 @@ final class Host {
                 return ok();
             }
             case "me/cancel": hub.link.cancelPair(); return ok();
-            case "me/leave": hub.talker.always(false); hub.link.close(); return ok();
+            case "me/leave": hub.singer.on(false); hub.talker.always(false); hub.link.close(); return ok();
             case "me/forget": hub.link.forget(b.optString("id")); return ok();
-            case "me/hold": return done(hub.talker.hold(b.optBoolean("on"), b.optBoolean("drop")));
+            /* K 歌话筒：on 开关，vol 话筒音量 */
+            case "me/sing": {
+                if (b.has("vol")) { hub.singer.vol(b.optInt("vol")); return ok(); }
+                if (b.optBoolean("on")) ui.askNotice();
+                return done(hub.sing(b.optBoolean("on")));
+            }
+            case "me/hold": return b.optBoolean("on") && hub.singer.on() ? CarLink.err(SINGING) : done(hub.talker.hold(b.optBoolean("on"), b.optBoolean("drop")));
             case "me/always": {
+                if (b.optBoolean("on") && hub.singer.on()) return CarLink.err(SINGING);
                 if (b.optBoolean("on")) ui.askNotice();
                 return done(hub.talker.always(b.optBoolean("on")));
             }
             case "me/set": {
                 SharedPreferences.Editor e = sp.edit();
                 for (String k : new String[]{"defer", "nr", "awake", "opened", "guided"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
+                if (b.optBoolean("noticed")) e.putInt("noticed", AppVersion.CODE);
                 if (b.has("sense")) e.putInt("sense", Math.max(0, Math.min(2, b.optInt("sense"))));
                 if (b.has("mode")) e.putString("mode", "open".equals(b.optString("mode")) ? "open" : "hold");
                 e.apply();
@@ -134,7 +144,7 @@ final class Host {
             case "me/open": return done(ui.view(hub.files.view(b.optInt("id"))));
             case "me/rec": {
                 String op = b.optString("op");
-                if ("start".equals(op)) return done(hub.talker.phraseStart());
+                if ("start".equals(op)) return hub.singer.on() ? CarLink.err(SINGING) : done(hub.talker.phraseStart());
                 if ("stop".equals(op)) {
                     hub.voice.keep(hub.talker.phraseStop());
                     JSONArray o = new JSONArray();
@@ -153,12 +163,11 @@ final class Host {
             }
             case "me/share": return done(ui.view(hub.files.share(hub.files.pack(), "application/zip")));
             case "me/quit": hub.leave(); return ok();
-            case "me/issues": return done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/shimmerjordan/car-megaphone/issues"))));
             case "me/bg": return ok().put("bg", hub.back.json());
             /* AI 助手，op 见 Mind.handle；look 看看会发什么、give 也给车机用，要等一会儿 */
             case "me/mind": return b.optString("op").matches("look|give") ? null : hub.mind.handle(b).put("car", hub.twin.json());
-            /* 到哪里申请密钥 */
-            case "me/key": {
+            /* 打开网页：申请密钥、作者主页、参考的项目、提意见 */
+            case "me/web": {
                 String url = b.optString("url");
                 return url.startsWith("https://") ? done(ui.view(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))) : CarLink.err("网页打不开");
             }
@@ -231,6 +240,7 @@ final class Host {
             case "later": u.later(); break;
             case "skip": u.skip(); break;
             case "now":
+                hub.singer.on(false);
                 hub.talker.always(false);
                 hub.talker.hold(false, true);
                 Again.now(hub.swap);
@@ -270,9 +280,10 @@ final class Host {
         return ok().put("phase", l.phase).put("why", l.why).put("code", l.code).put("car", l.carName).put("host", c == null ? "" : c.host).put("version", AppVersion.show(l.version))
                 .put("found", found).put("cars", cars).put("lan", CarLink.ON.equals(l.phase) || Finder.anyLan(ui))
                 .put("busy", l.busy).put("own", l.own).put("air", l.air).put("song", l.song)
-                .put("mode", sp.getString("mode", "hold")).put("opened", sp.getBoolean("opened", false)).put("always", hub.talker.always()).put("ms", hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
+                .put("mode", sp.getString("mode", "hold")).put("opened", sp.getBoolean("opened", false)).put("always", hub.talker.always()).put("sing", hub.singer.json())
+                .put("ms", hub.singer.on() ? System.currentTimeMillis() - hub.singer.since() : hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
-                .put("guided", sp.getBoolean("guided", false)).put("wrong", onCar())
+                .put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onCar())
                 .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on()).put("tell", Tell.on())
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);

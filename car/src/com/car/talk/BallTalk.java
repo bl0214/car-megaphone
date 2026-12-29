@@ -196,9 +196,8 @@ final class BallTalk {
             }
         }
         RecShout.interrupt();
-        /* 只有用户真的按住 PTT 才起松手监视：进主界面/切开关都不碰系统连接。没打开方向盘键的用不着。
-           优先 Binder 直连（HardKeyService 推 action=3），不依赖
-           ADB；Binder 不可用时才回退老的 adb logcat 流。 */
+        /* 方向盘键软件启动时就接好了（HardKeyBinderMonitor.early），这里管的是那时没接上的：再接一次，
+           还不行才回退老的 adb logcat 流。那会弹授权框，所以只在真的按住说话时才试。没打开方向盘键的用不着。 */
         if (kind == HOLD && phone == null && VrKeyReceiver.isEnabled(c)) HardKeyBinderMonitor.start(c.getApplicationContext());
         BallTalk t = new BallTalk(c, l, kind, src, phone, record);
         CURRENT = t;
@@ -220,7 +219,7 @@ final class BallTalk {
             dsp = new StreamDsp(OUT_RATE);
             loud = new LiveLoud(OUT_RATE);
         } else {
-            near = new Loud(OUT_RATE, 30, kind() == SING ? 1.5 : Loud.push());
+            near = new Loud(OUT_RATE, 30, kind() == SING ? 1.5 : Loud.push(WavUtil.effectiveLiveLevel()));
         }
         setFx(kind() == SING && WavUtil.voiceMode == WavUtil.VOICE_NORMAL ? WavUtil.VOICE_KTV : WavUtil.voiceMode);
 
@@ -471,6 +470,7 @@ final class BallTalk {
         if (phone != null) {
             /* 手机贴着嘴：说话声比车外传回来的响十几分贝，没人说话时手机又不发声音，所以能和录音一样推到最响 */
             double[] x = Rates.doubles(fx.process(raw));
+            if (kind() != SING) near.drive(Loud.push(WavUtil.effectiveLiveLevel()));
             near.feed(x, x.length);
             double g = Render.gain(WavUtil.effectiveLiveLevel());
             for (int i = 0; i < x.length; i++) x[i] *= g;
@@ -480,7 +480,7 @@ final class BallTalk {
             dsp.setContinuous(m != null);
             byte[] y = fx.process(dsp.process(raw));
             /* 叠在歌上的、带混响的不压平：那是唱歌，要留住轻重 */
-            out = m == null && Loud.strength > 0 && want != WavUtil.VOICE_KTV
+            out = m == null && want != WavUtil.VOICE_KTV
                     ? loud.process(y, WavUtil.effectiveLiveLevel()) : WavUtil.applyOutputVolume(y);
         }
 

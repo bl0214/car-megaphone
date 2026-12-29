@@ -1,0 +1,20 @@
+{
+  "rev": 20261229,
+  "radio": [
+    {"id": "zgzs", "name": "中国之声", "note": "央广新闻，全天", "urls": ["https://ngcdn001.cnr.cn/live/zgzs/index.m3u8", "https://ngcdn002.cnr.cn/live/zgzs/index.m3u8"]},
+    {"id": "cctv13", "name": "CCTV-13 新闻", "note": "央视新闻频道的声音", "urls": ["https://piccpndali.v.myalicdn.com/audio/cctv13_2.m3u8"]},
+    {"id": "hqzx", "name": "环球资讯广播", "note": "国际新闻", "urls": ["https://sk.cri.cn/905.m3u8"]},
+    {"id": "jjzs", "name": "经济之声", "note": "央广财经", "urls": ["https://ngcdn001.cnr.cn/live/jjzs/index.m3u8", "https://ngcdn002.cnr.cn/live/jjzs/index.m3u8"]},
+    {"id": "gsgljtgb", "name": "中国交通广播", "note": "路况、交通", "urls": ["https://ngcdn001.cnr.cn/live/gsgljtgb/index.m3u8", "https://ngcdn002.cnr.cn/live/gsgljtgb/index.m3u8"]},
+    {"id": "yyzs", "name": "音乐之声", "note": "流行音乐", "urls": ["https://ngcdn001.cnr.cn/live/yyzs/index.m3u8", "https://ngcdn002.cnr.cn/live/yyzs/index.m3u8"]},
+    {"id": "dszs", "name": "经典音乐广播", "note": "老歌、古典", "urls": ["https://ngcdn001.cnr.cn/live/dszs/index.m3u8", "https://ngcdn002.cnr.cn/live/dszs/index.m3u8"]},
+    {"id": "wyzs", "name": "文艺之声", "note": "相声、评书、故事", "urls": ["https://ngcdn001.cnr.cn/live/wyzs/index.m3u8", "https://ngcdn002.cnr.cn/live/wyzs/index.m3u8"]}
+  ],
+  "pod": [
+    {"id": "wstt", "name": "网事头条", "note": "热点快报，工作日早上 7 点，约 6 分钟", "urls": ["https://www.ximalaya.com/album/79050379.xml"]},
+    {"id": "sdzkf", "name": "声动早咖啡", "note": "商业科技，工作日早上 7 点，约 15 分钟", "urls": ["https://www.ximalaya.com/album/51076156.xml"]},
+    {"id": "cjzbc", "name": "FUND 财经早班车", "note": "中国基金报，早上 7 点半，约 6 分钟", "urls": ["https://www.ximalaya.com/album/76282658.xml"]},
+    {"id": "un", "name": "联合国新闻", "note": "每周几期，约 10 分钟", "urls": ["https://news.un.org/zh/audio-product/all/audio-rss.xml"]},
+    {"id": "wasai", "name": "新闻酸菜馆", "note": "每周一期，约 70 分钟", "urls": ["https://wzzgg.com/feed/wasai"]}
+  ]
+}

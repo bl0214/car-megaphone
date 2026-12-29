@@ -39,7 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   TCP 18288  手机连上来。第一次要在车机上点允许，之后自动认，全程加密（见 shared/Wire、Pair）。
  *
  * 每台手机一条主连接：喊话的声音、改设置、状态变化都走它；传文件另开连接（{@link PhoneFiles}），互不拖累。
- * 同一时刻只认一台手机。只接同一网段的连接，移动网络那头连不进来。
+ * 同一时刻只有一台手机能控制，别的手机可以当 K 歌话筒（{@link Sing}）。只接同一网段的连接，移动网络那头连不进来。
  */
 final class PhoneLink {
     private static final String TAG = "PhoneLink";
@@ -57,9 +57,9 @@ final class PhoneLink {
             "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
             "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
             "music/step", "music/seek", "music/level", "scene", "scene/set", "scene/test", "scene/learn", "scene/trial",
-            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "cars", "quit"));
+            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "cars", "auto", "sing", "quit"));
     /** 要好几秒的，另开线程，别挡住调音量 */
-    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind", "cars", "quit"));
+    private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind", "cars", "auto", "quit"));
 
     private final Context app;
     private final SharedPreferences sp, book;
@@ -138,6 +138,7 @@ final class PhoneLink {
         multicast = null;
         Session s = main;
         if (s != null) s.wire.close();
+        Sing.get(app).stop("车机断开了连接");
     }
 
     // ---------------------------------------------------------------- 给界面用
@@ -286,7 +287,7 @@ final class PhoneLink {
         while (!ss.isClosed()) {
             final Socket s;
             try { s = ss.accept(); } catch (IOException e) { break; }
-            if (!sameLan(s) || open.get() >= 8) { try { s.close(); } catch (IOException ignore) { } continue; }
+            if (!sameLan(s) || open.get() >= 8 + Sing.MOST) { try { s.close(); } catch (IOException ignore) { } continue; }
             open.incrementAndGet();
             new Thread(new Runnable() {
                 @Override public void run() {
@@ -324,16 +325,17 @@ final class PhoneLink {
         w.timeout(QUIET_MS);
         JSONObject first = new JSONObject(w.read().text());
         if ("file".equals(first.optString("open"))) { PhoneFiles.serve(app, w); return; }
+        if ("mic".equals(first.optString("open"))) { Sing.get(app).serve(w, p); return; }
 
         Session old = main;
         if (old != null) {
             if (!old.id.equals(p.id)) {
-                w.send(Wire.JSON, new JSONObject().put("t", "bye").put("why", "「" + old.name + "」已连接，请先断开那台手机").toString());
+                w.send(Wire.JSON, new JSONObject().put("t", "bye").put("why", "「" + old.name + "」已连接，请先断开那台手机").put("full", true).toString());      // full：不能控制，还能当 K 歌话筒
                 return;
             }
             old.wire.close();           // 同一台手机断线重连，旧的那条不要了
         }
-        Session s = new Session(w, p);
+        Session s = new Session(w, p, first.optInt("v"));
         main = s;
         if (!w.here().equals(lastVia())) book.edit().putString("via", w.here()).apply();
         try { s.run(); }
@@ -374,10 +376,13 @@ final class PhoneLink {
         private volatile PhoneMic mic;
         private final ExecutorService calls = Executors.newSingleThreadExecutor();
 
-        Session(Wire w, Pair.Peer p) { wire = w; id = p.id; name = p.name; }
+        /** 手机端的版本号，1.9 以前的不报，是 0 */
+        private final int version;
+
+        Session(Wire w, Pair.Peer p, int v) { wire = w; id = p.id; name = p.name; version = v; }
 
         void run() throws Exception {
-            Log.w(TAG, "手机连上了：" + name);
+            Log.w(TAG, "手机连上了：" + name + (version > 0 ? "，版本 " + version : ""));
             Log.did("手机", "连上了");
             wire.send(Wire.JSON, new JSONObject().put("t", "hi").put("car", carName()).put("version", AppVersion.NAME)
                     .put("android", Build.VERSION.SDK_INT).toString());
@@ -410,6 +415,7 @@ final class PhoneLink {
                     /* 别处可能已经卡死了，退出不从那里绕 */
                     JSONObject d = "quit".equals(path) ? Rescue.ask(app, b) : OPEN.contains(path) ? TalkHost.get(app).rpc("/api/" + path, b)
                             : TalkHost.errObj("手机上不能用这个功能");
+                    if (version == 0) Scenes.old(d.optJSONObject("scene"));
                     try { event(new JSONObject().put("t", "res").put("id", no).put("data", d).toString()); }
                     catch (Exception e) { Log.w(TAG, "回不了手机: " + e); }
                 }

@@ -180,7 +180,7 @@ final class RecShout {
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    LocalSpeaker.playOnce(Render.out(shaped(v), 0.6, 1, v.rate), v.rate, new LocalSpeaker.CancelCheck() {
+                    LocalSpeaker.playOnce(Render.out(shaped(v), 5, v.rate), v.rate, new LocalSpeaker.CancelCheck() {
                         @Override public boolean isCancelled() { return seq != previewSeq; }
                     });
                 } finally {

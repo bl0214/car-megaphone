@@ -8,7 +8,7 @@ const read = (f, r) => fs.readFileSync(path.join(r || ROOT, f), 'utf8');
 const java = {};
 fs.readdirSync(SRC).forEach(f => { java[f.replace('.java', '')] = fs.readFileSync(path.join(SRC, f), 'utf8'); });
 const carJava = f => read('src/com/car/talk/' + f + '.java', CAR), update = read('../shared/src/com/car/talk/link/Update.java');
-const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), guide = read('assets/ui/guide.js'), every = learn + mind + guide + jig + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back2 = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), every = learn + mind + auto + guide + credit + jig + ui, css = read('assets/ui/ui.css'), html = read('assets/ui/index.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -19,7 +19,7 @@ const all = (re, s) => { const a = new Set(); s.replace(re, (m, x) => { a.add(x)
 const lack = (a, b) => a.filter(x => !b.includes(x));
 
 console.log('== 接口');
-const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.json', CAR)), URLSearchParams, setInterval() { }, setTimeout() { }, Date, Math, JSON, Object, console};
+const win = {location: {search: ''}, __SAY: JSON.parse(read('assets/say/index.json', CAR)), __RADIO: JSON.parse(read('assets/radio.json', CAR)), URLSearchParams, setInterval() { }, setTimeout() { }, Date, Math, JSON, Object, console};
 win.window = win;
 vm.runInNewContext(read('test/mock_host.js', CAR), win);
 vm.runInNewContext(read('test/mock_phone.js'), win);
@@ -88,9 +88,9 @@ check(!lack(all(/\bb\.(\w+)/g, back2).concat(all(/\b(?:BG|CB)\.(\w+)/g, ui)), al
 check(/<script src="back\.js"><\/script>\s*<script src="jig\.js"><\/script>\s*<script src="ui\.js">/.test(html), '页面先装取景、长按排一排，再装界面');
 
 console.log('== 页面');
-const twin = require('../../tools/dups.js')({back: back2, learn, mind, guide, jig, ui});
+const twin = require('../../tools/dups.js')({back: back2, learn, mind, auto, guide, credit, jig, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
-const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
+const Do = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')), acts = all(/data-do="(\w+)[:"']/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)'/g, ui), all(/data-hold="(\w+)/g, ui));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*[:,]").test(Do));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
 const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every).concat(all(/\bbtn\('[^']*'(?: \+ \w+)?, [^()]*?, '[\w ]*', '(\w+)'\)/g, ui));

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.car.talk"
-    android:versionCode="10910"
-    android:versionName="1.9.1">
+    android:versionCode="11000"
+    android:versionName="1.10.0">
 
     <!-- 车机 Android 9 会把没写 targetSdk 的软件放进 810×320 的小窗，必须写明 28 -->
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
@@ -24,6 +24,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 自动播放：看有没有到选好的地点，用到时才问。这一项不算进外壳的编号，见 tools/pack.py -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- 场景音要读的车辆状态：挡位、车速、灯光、充电口、电量、安全带。车机不给的会自动跳过 -->
     <uses-permission android:name="android.car.permission.CAR_INFO" />
     <uses-permission android:name="android.car.permission.CAR_POWERTRAIN" />

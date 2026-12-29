@@ -22,9 +22,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 
-/** 上报问题：在本机开一个假的云存储，看发出去的对不对、那边说不行的时候怎么说 */
+/** 上报问题：在本机开一个假的收件服务，看发出去的对不对、那边说不行的时候怎么说 */
 public class TellCheck {
     static int bad;
+    static final String BOX = "AAECAwQFBgcICQoLDA0OD9QPeFKzPB1TXazdpElK/akegp5dQlT7nb9Q0nWBKCZ8Cli/fP2vYiHKI5/pUoPYtak7oM0GFK7/8wM3uZ2Yten9+HKxklwODeMZMCZoXU2l283gTwUTecfMUeUuglEycas/REcOpoFVF4zzLh3uNjCqv/3O5lJ/OM9S/5LmOSzVfbFGuHA8NTcXk+c9l0YoPpj1awq8OlJKChU6uV5rPz2umrM=";
     static void check(boolean ok, String name) { if (!ok) bad++; System.out.println((ok ? "  通过  " : "  失败  ") + name); }
 
     /** 照着回什么。@ = 收下了，回的 key 就是送来的那个 */
@@ -58,13 +59,17 @@ public class TellCheck {
         new Random(5).nextBytes(x);
         try (FileOutputStream o = new FileOutputStream(zip)) { o.write(x); }
 
-        if (Tell.URL.length() == 0) check(!Tell.on() && Tell.PASS.length() == 0 && send(zip).contains("还没开通"), "地址空着：不发，说清楚还没开通");
-        else {
-            String[] p = Tell.PASS.split(":");
-            JSONObject o = p.length == 3 ? new JSONObject(new String(Base64.getUrlDecoder().decode(p[2]), "UTF-8")) : new JSONObject();
-            check(Tell.URL.startsWith("https://") && o.optInt("insertOnly") == 1 && o.optInt("isPrefixalScope") == 1 && o.optString("scope").endsWith(":r/") && o.optLong("fsizeLimit") == Tell.MOST, "凭证只能往 r/ 里添新文件，大小有限");
-            check(o.optLong("deadline") > System.currentTimeMillis() / 1000 + 60 * 86400, "凭证至少还能用两个月，快到期了要换一张：python tools/report/box.py open");
-        }
+        /* tools/pack.py 加密的，软件里解得开。这一份是 seal(bytes(range(256)) * 3, 内容, bytes(range(16))) 出来的，tools/pack_test.py 会核对 */
+        check(!Tell.on() && send(zip).contains("不支持直接上报"), "没有地址：不发，说清楚");
+        byte[] box = Base64.getDecoder().decode(BOX), secret = new byte[768];
+        for (int i = 0; i < secret.length; i++) secret[i] = (byte) i;
+        String in = Tell.open(box, secret);
+        check(in.startsWith("https://box.example/\n凭证:abc_-=:") && in.endsWith("凭证:abc_-=:") && in.length() == 21 + 10 * 9, "安装包里的地址和凭证，用自己的签名解得开");
+        secret[5]++;
+        check(Tell.open(box, secret).isEmpty(), "换了签名的包解不开");
+        secret[5]--;
+        box[40]++;
+        check(Tell.open(box, secret).isEmpty() && Tell.open(new byte[31], secret).isEmpty() && Tell.open(new byte[0], secret).isEmpty(), "坏了的不用");
 
         HttpServer s = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         s.createContext("/", new HttpHandler() {
@@ -108,6 +113,8 @@ public class TellCheck {
         check(send(zip, "302 ").contains("302"), "叫去别的地址：不跟着走，日志不会送到别处");
         s.stop(0);
         check(send(zip).contains("换个网络"), "连不上：叫人换个网络");
+        String why = Tell.why(new java.net.UnknownHostException("Unable to resolve host \"up.box.example\": No address")) + Tell.why(new java.net.ConnectException("Failed to connect to up.box.example/115.1.2.3:443")) + Tell.why(new IOException("unexpected end of stream on https://up.box.example/...")) + Tell.why(new IOException());
+        check(!why.matches("(?s).*(box|example|115|443).*") && why.contains("UnknownHostException Unable to resolve host") && why.contains("ConnectException Failed to connect to …"), "运行记录里不写收件的地址：" + why);
 
         /* 不等传完就回绝、直接断开 */
         final ServerSocket ss = new ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"));

@@ -153,7 +153,13 @@ const S = {
     await car(); await tab('setup'); await act('page:cars'); await sleep(400); const a = await grab();
     await phone(); await tab('setup'); await act('page:cars'); await sleep(400); await duo('cars', a, await grab(), true);
   },
-  async scene() { await car(); await tab('scene'); await act('scene:reverse'); await sleep(200); await frame('scene', img('car', await grab())); },
+  /** 场景：开在「没关好」上，后备箱开着 */
+  async scene() { await car(); await tab('scene'); await act('scene:ajar'); await sleep(300); await frame('scene', img('car', await grab())); },
+  /** 自动播放：两边都是列表 */
+  async auto() {
+    await car('?auto=1'); await tab('scene'); await act('scene:auto'); await sleep(400); const a = await grab();
+    await phone('?auto=1'); await tab('setup'); await act('page:scene'); await sleep(200); await act('page:auto'); await sleep(400); await duo('auto', a, await grab(), true);
+  },
   /** 识别信号：车机上正要开始，手机上已经认出来了 */
   async learn() {
     await car(); await tab('scene'); await act('scene:belt'); await act('learn:belt'); await sleep(300); const a = await grab();
@@ -171,9 +177,11 @@ const S = {
   async ball() { await car(); await tab('setup'); await act('set.ball_form:card'); await sleep(250); await frame('ball', img('car', await grab())); },
   async light() { await car('?theme=light'); await sleep(200); await frame('light', img('car', await grab())); },
   async update() { await car('?new=1'); await sleep(900); await frame('update', img('car', await grab())); },
+  /** 车里 K 歌：车机上连着两支话筒，其中一部手机正在唱 */
   async song() {
-    await car(); await js('__mock.d.set.music_on=true;refresh()'); await sleep(200); await tab('song'); await sleep(300);
-    await tap('.songs .item', 1); await sleep(900); await tap('#mic'); await sleep(2600); await frame('song', img('car', await grab()));
+    await car(); await tab('song'); await sleep(300); await tap('.songs .item', 1); await sleep(400);
+    await js(`__mock.join('小米 14',118);__mock.join('Mate 60',132);__mock.d.sing.mics[0].on=true;refresh();pullSong(false)`); await sleep(900); const a = await grab();
+    await phone(); await tab('sound'); await act('kind:song'); await sleep(400); await act('singGo'); await sleep(2800); await duo('song', a, await grab(), true);
   },
   async long() {
     await car(); await live(10300); await js(`__mock.say('车外已连续响 10 秒。播放太久可能损伤喇叭，建议停一会儿',true);refresh()`); await sleep(400);

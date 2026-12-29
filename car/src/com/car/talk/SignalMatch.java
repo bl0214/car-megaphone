@@ -87,7 +87,7 @@ final class SignalMatch {
         for (Map.Entry<String, List<Ev>> en : by.entrySet()) {
             String k = en.getKey();
             List<Ev> raw = logs.get(line(k));
-            Hit h = steps(en.getValue(), cue);
+            Hit h = steps(en.getValue(), cue, Topic.glass(topic) || topic.equals("trunk"));
             /* 闪着的灯，每一步结束时正好亮着还是灭着是碰运气的，不能按「变一次」算 */
             Hit b = h != null && h.changes <= 8 ? null : beats(raw == null ? en.getValue() : raw, raw == null ? -2 : Integer.parseInt(k.substring(k.lastIndexOf('@') + 1)), en.getValue(), t, cue);
             if (b != null || h != null) add(out, b != null ? b : h, k, raw, t);
@@ -136,10 +136,13 @@ final class SignalMatch {
         out.add(h);
     }
 
-    /** 做一步变一次，做完就不动了 */
-    private static Hit steps(List<Ev> l, long[] cue) {
+    /**
+     * 做一步变一次，做完就不动了
+     * @param slides 车窗、电动后备箱报的可能是开到哪里，一路在变：看它来回了几趟，不看变了几次；两回开得不一样大也行
+     */
+    private static Hit steps(List<Ev> l, long[] cue, boolean slides) {
         String[] v = new String[4];
-        int moves = 0;
+        int moves = 0, runs = slides ? runs(l, cue[0]) : -1;
         for (Ev e : l) {
             if (e.t >= cue[0]) moves++;
             for (int w = 0; w < 4; w++) if (e.t < cue[w + 1]) v[w] = e.val;       // 每一步结束时的样子
@@ -150,8 +153,10 @@ final class SignalMatch {
         h.off = v[3];
         h.changes = moves;
         h.sure = true;
-        h.score = 100 - 6.0 * Math.max(0, moves - 4) - (counts(h.on, h.off) ? 40 : 0);
-        if (v[0] == null) h.score -= 10;           // 开始时就已经锁着的话，第一步没有动静
+        if (runs >= 0) h.changes = runs;
+        h.score = 100 - 6.0 * Math.max(0, h.changes - 4) - (runs < 0 && counts(h.on, h.off) ? 40 : 0);
+        if (runs >= 0 && v[0] != null && !v[0].equals(v[3])) { if (!v[0].equals(v[2])) h.on = v[0] + "|" + v[2]; }
+        else if (v[0] == null) h.score -= 10;      // 开始时就已经锁着的话，第一步没有动静
         else if (v[0].equals(v[3])) {              // 第一遍没看到动静，只有一遍作数：名字得像
             h.score -= 65;
             h.sure = false;
@@ -160,6 +165,20 @@ final class SignalMatch {
             h.score -= 65;
         }
         return h;
+    }
+
+    /** 从 from 起，数值来回了几趟：升到底算一趟，降到底又算一趟。有不是数字的返回 -1 */
+    private static int runs(List<Ev> l, long from) {
+        int n = 0, way = 0;
+        double was = Double.NaN;
+        for (Ev e : l) {
+            double x;
+            try { x = e.val.startsWith("0x") ? Long.decode(e.val) : Double.parseDouble(e.val); } catch (NumberFormatException bad) { return -1; }
+            int to = e.t >= from && x != was && was == was ? x > was ? 1 : -1 : 0;
+            if (to != 0 && to != way) { n++; way = to; }
+            was = x;
+        }
+        return n;
     }
 
     /**
@@ -611,6 +630,13 @@ final class SignalMatch {
     /** 时间 来源.进程号 缓冲区 内容（QNX slog2info 的格式；星号只表示这条最旧，不能算进内容） */
     private static final Pattern LOG = Pattern.compile("^\\s*\\S+\\s+\\d+\\s+[\\d:.]+\\s+(\\S+?)\\.\\d+\\S*\\s+(\\S+?)\\*?\\s+(.*)$");
     private static final Pattern NUM = Pattern.compile("0x[0-9a-fA-F]+|\\d+");
+    /** 长城 8155 车机的信号总线：broadcast 编号,分区 数值。一个编号一种信号，编号要原样留着 */
+    private static final Pattern BUS = Pattern.compile("^(\\S+ \\d+ broadcast )(\\d+,\\d+)(?= )");
+    /** 总线上的是哪个编号，不是总线信号返回空 */
+    static String bus(String key) {
+        Matcher m = Pattern.compile("^log:\\S+ \\S+ # broadcast (\\d+,\\d+) ").matcher(key);
+        return m.find() ? m.group(1) : "";
+    }
 
     /**
      * 日志行拆成「去掉数字的样子」和「其中的数字」，数字变了才算信号变了。
@@ -622,10 +648,14 @@ final class SignalMatch {
         if (h.matches()) { from = h.group(1); s = h.group(2) + " " + h.group(3); }
         else s = line.replaceFirst("^\\s*(\\S+\\s+\\d+\\s+[\\d:.]+|[\\d:./T-]+(\\s+[\\d:.]+)?)\\s+", "");
         s = s.replaceAll("\\s+", " ").replace(AND, "&").trim();
+        Matcher bus = BUS.matcher(s);
+        String id = bus.find() ? bus.group(2) : "";
+        if (id.length() > 0) s = bus.group(1) + s.substring(bus.end());
         StringBuilder num = new StringBuilder();
         Matcher m = NUM.matcher(s);
         while (m.find()) { if (num.length() > 0) num.append(','); num.append(m.group()); }
         String k = from + " " + NUM.matcher(s).replaceAll("#");
+        if (id.length() > 0) k = k.replaceFirst(" broadcast ", " broadcast " + id);
         return new String[]{k.length() > 120 ? k.substring(0, 120) : k, num.toString()};
     }
 
@@ -651,6 +681,8 @@ final class SignalMatch {
         return sb.toString();
     }
     private static String name(String key) {
+        String id = bus(key);
+        if (id.length() > 0) return "信号 " + id.replaceFirst(",0$", "");
         Matcher m = Pattern.compile("(?s)log:\\S+ \\S+ (# (?:\\[[^\\]]*\\])*)(.*)@(\\d+)").matcher(key);
         if (!m.matches()) return logText(key);
         int n = Integer.parseInt(m.group(3)) - m.group(1).replaceAll("[^#]", "").length(), at = -1;

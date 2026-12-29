@@ -11,17 +11,16 @@ import java.nio.ByteOrder;
 public class WavUtil {
 
     /** 标准 44 字节 WAV 头（16bit 单声道） */
-    public static byte[] wavHeader(int dataLen, int sampleRate) {
-        return java.util.Arrays.copyOf(pcmToWav(new byte[0], sampleRate, dataLen), 44);
-    }
+    public static byte[] wavHeader(int dataLen, int sampleRate) { return wavHeader(dataLen, sampleRate, 1); }
+    static byte[] wavHeader(int dataLen, int sampleRate, int channels) { return pcmToWav(new byte[0], sampleRate, dataLen, channels); }
 
     /** 把 PCM 16bit 单声道封成标准 44 字节 WAV */
     public static byte[] pcmToWav(byte[] pcm, int sampleRate) {
-        return pcmToWav(pcm, sampleRate, pcm.length);
+        return pcmToWav(pcm, sampleRate, pcm.length, 1);
     }
 
-    private static byte[] pcmToWav(byte[] pcm, int sampleRate, int dataLen) {
-        int channels = 1, bits = 16;
+    private static byte[] pcmToWav(byte[] pcm, int sampleRate, int dataLen, int channels) {
+        int bits = 16;
         int byteRate = sampleRate * channels * bits / 8;
         int blockAlign = channels * bits / 8;
         ByteBuffer bb = ByteBuffer.allocate(44 + pcm.length).order(ByteOrder.LITTLE_ENDIAN);
@@ -235,9 +234,9 @@ public class WavUtil {
        （G 与档位严格线性）。预设音效不形成闭环，仍走
        TalkHost.normalize(pcm, level/10) 峰值归一化，两条链 10 档峰值一致。
        ================================================================ */
-    public static final int VOLUME_DEFAULT = 6;
+    public static final int VOLUME_DEFAULT = 7;
     /** 预设音效独立默认音量（0~10 档）：与实时喊话分开调节，避免音效过响或喊话过轻 */
-    public static final int SFX_VOLUME_DEFAULT = 6;
+    public static final int SFX_VOLUME_DEFAULT = 7;
     /** 0~10 档 → 线性增益 0~8.0。10 档正好是上限，不留「后几档没变化」的死区。 */
     public static final double VOLUME_MAX_GAIN = 8.0;
     /** 0~10 档（实时喊话音量）。TalkHost 在 loadSettings()/api/volume 里读写，其它链只读。 */

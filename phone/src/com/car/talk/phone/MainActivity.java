@@ -169,11 +169,11 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- 选文件
 
-    /** @param type 几种都行的用逗号隔开，这时只能选一个 */
+    /** @param type 几种都行的用逗号隔开。背景只能选一个，别的可以一次选几个 */
     void pick(final String type) {
         runOnUiThread(new Runnable() { @Override public void run() {
             String[] some = type.split(",");
-            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType(some.length > 1 ? "*/*" : type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, some.length == 1);
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType(some.length > 1 ? "*/*" : type).addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, some.length == 1 || type.startsWith("audio/"));
             if (some.length > 1) i.putExtra(Intent.EXTRA_MIME_TYPES, some);
             try { startActivityForResult(i, PICK); } catch (ActivityNotFoundException e) { hub.toast("手机上没有文件选择器"); }
         } });
@@ -223,13 +223,15 @@ public class MainActivity extends Activity {
 
     /** 音量键调的是车外的音量 */
     @Override public boolean onKeyDown(int k, KeyEvent e) {
-        if ((k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && hub.link.on()) {
+        if (volume(k)) {
             js("window.volKey&&volKey(" + (k == KeyEvent.KEYCODE_VOLUME_UP ? 1 : -1) + ")");
             return true;
         }
         return super.onKeyDown(k, e);
     }
-    @Override public boolean onKeyUp(int k, KeyEvent e) { return (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && hub.link.on() || super.onKeyUp(k, e); }
+    @Override public boolean onKeyUp(int k, KeyEvent e) { return volume(k) || super.onKeyUp(k, e); }
+    /** 连着车机、正在当 K 歌话筒时，音量键归界面管 */
+    private boolean volume(int k) { return (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN) && (hub.link.on() || hub.singer.on()); }
 
     void buzz() { runOnUiThread(new Runnable() { @Override public void run() { web.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); } }); }
 
@@ -242,7 +244,7 @@ public class MainActivity extends Activity {
             if (!dark) f |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
             if (!night()) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
             w.getDecorView().setSystemUiVisibility(f);
-            if (hub.talker.always() && getSharedPreferences("phone", 0).getBoolean("awake", true)) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            if ((hub.talker.always() || hub.singer.on()) && getSharedPreferences("phone", 0).getBoolean("awake", true)) w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         } });
     }

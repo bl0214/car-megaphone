@@ -120,7 +120,7 @@ public class FloatBallService extends Service {
         boolean ball = sp.getBoolean("ball", true) && (!boot || sp.getBoolean("autostart", false));
         boolean scenes = Scenes.get(this).anyOn();
         if (scenes) Scenes.get(this).start();
-        boolean phone = PhoneLink.wanted(this);
+        boolean phone = PhoneLink.wanted(this), key = VrKeyReceiver.isEnabled(this);
         PhoneLink.get(this).sync();
         /* 刚开机时桌面还没铺好，立刻加悬浮窗偶尔会失败；场景音不等它 */
         if (ball && orb == null && canDraw(this)) {
@@ -128,7 +128,7 @@ public class FloatBallService extends Service {
             else addBall();
         }
         if (!sp.getBoolean("ball", true)) removeBall();
-        if (!ball && !scenes && !phone) { stopForeground(true); stopSelf(); }
+        if (!ball && !scenes && !phone && !key) { stopForeground(true); stopSelf(); }
         else TalkHost.get(this).standby();
         return START_STICKY;
     }
@@ -145,13 +145,13 @@ public class FloatBallService extends Service {
     /** 不登记前台服务的话，界面关掉几分钟后系统会把它停掉，锁车就不响了 */
     private void goForeground() {
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-        NotificationChannel ch = new NotificationChannel("cartalk_ball", "悬浮球、场景音、手机连接", NotificationManager.IMPORTANCE_MIN);
+        NotificationChannel ch = new NotificationChannel("cartalk_ball", "后台运行", NotificationManager.IMPORTANCE_MIN);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
         startForeground(20261129, new Notification.Builder(this, "cartalk_ball")
                 .setSmallIcon(Own.icon(this))
                 .setContentTitle("车外喊话正在运行")
-                .setContentText("悬浮球、场景音、手机连接需要后台运行")
+                .setContentText("悬浮球、场景音、手机连接、方向盘按键需要后台运行")
                 .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, BoardActivity.class), 0))
                 .setOngoing(true).build());
     }

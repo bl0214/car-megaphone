@@ -17,10 +17,11 @@
     talk: q.has('talking') ? {on: true, kind: 'latch', src: 'page', at: t0 - 5000} : {on: false, kind: '', src: '', started: false, at: 0}, mode: 'send', home: q.get('home') || '', quick: 'say:thanks,say:sorry,say:after_you,say:excuse,say:beam,say:light,say:move,say:reverse',
     phone: {on: true, peer: '', open: false, ask: null, list: [{id: 'p1', name: '小米 14'}]},
     rec: {state: 'idle', at: 0, dur: 0, take: 0, error: '', preview: 0, outline: []},
-    fx: 0, now: null, cabin: '', vol: {talk: 6, sfx: 6}, notice: {seq: 0, text: '', warn: false}, sandbox: false, link: 'ok', theme: q.get('theme') || 'dark',
+    fx: 0, now: null, cabin: '', vol: {talk: 7, sfx: 7}, notice: {seq: 0, text: '', warn: false}, sandbox: false, link: 'ok', theme: q.get('theme') || 'dark',
     music: {track: null, playing: false, at: 0, pos: 0, level: 6, align: 0, scanning: false},
-    set: {ball: true, ball_sz: 'm', ball_tap: 'open', ball_dbl: '', ball_form: 'one', ball_op: 10, ball_pic: '', loud: 2, hd: 0, say_who: 'f', ext_play: false, autostart: true, nr: false, vb: false, vrkey: true, music_on: false},
-    guided: !q.get('guide'), up: {on: false, keep: false}, store: q.get('store') !== '0', seq: 0, wave: []
+    sing: {mics: [], most: 4, vol: 7, echo: 4, song: 7},
+    set: {ball: true, ball_sz: 'm', ball_tap: 'open', ball_dbl: '', ball_form: 'one', ball_op: 10, ball_pic: '', hd: 0, say_who: 'f', ext_play: false, autostart: true, nr: false, vb: false, vrkey: true, music_on: false},
+    noticed: !q.get('notice'), guided: !q.get('guide'), up: {on: false, keep: false}, store: q.get('store') !== '0', seq: 0, wave: []
   };
   /* 最近说过的 10 句 */
   var takes = [[3, '', 3200], [9, '小米 14', 2100], [14, '小米 14', 4700], [31, '', 1800], [47, '', 6400], [66, '小米 14', 2600]].map(function (x, i) {
@@ -44,8 +45,16 @@
   if (window.document) setTimeout(under, 50);
   var songs = [['晴朗的一天', '山野乐队', 243000, 'U 盘'], ['公路向西', '沿途', 218000, 'U 盘'], ['篝火旁边', '老友记', 256000, '手机传来'], ['落日飞车去看海', '海岸线', 231000, '手机传来'], ['十二月', '', 198000, '车机本地'],
     ['露营节拍', '', 176000, '自带'], ['慢歌和弦', '', 176000, '自带']].map(function (x, i) { return {id: 'm' + i, title: x[0], artist: x[1], dur: x[2], from: x[3]}; });
+  /* 自动播放。?auto=1 已经存了三条；?gps=ask|old|off 定位用不了 */
+  var RADIO = window.__RADIO || {radio: [], pod: []}, auto = {list: [], can: q.get('gps') || 'ok', now: null, no: 0};
+  if (q.get('auto')) auto.list = [
+    {id: 'a1', on: true, when: 'start', days: 31, from: 300, to: 600, r: 300, place: '', what: 'pod', src: 'id:wstt', name: '网事头条', min: -1, out: false, note: '已播放，放完了'},
+    {id: 'a2', on: true, when: 'start', days: 127, from: 0, to: 0, r: 300, place: '', what: 'radio', src: 'id:yyzs', name: '音乐之声', min: 60, out: false, note: ''},
+    {id: 'a3', on: false, when: 'place', days: 127, from: 960, to: 1260, lat: 39.9, lng: 116.4, r: 300, place: '家', what: 'sound', src: 'say:off', name: '带好手机', min: 0, out: false, note: ''}
+  ];
   var KEYS = [['lock', '锁车', '在车外锁车时响一次，行车自动落锁不响', true, 'chime:b18.pcm', '蜡笔小新·车门锁了', null, 'ok', '按车门锁和防盗判断，当前未锁'],
     ['unlock', '解锁', '在车外解锁时响一次', true, 'default', '默认提示音', null, 'ok', '按车门锁和防盗判断，当前未锁'],
+    ['ajar', '没关好', '锁车时车门、后备箱或车窗没关好就响，并说出是哪里', true, 'default', '默认提示音', null, 'ok', '能检查车门、后备箱。引擎盖、车窗、天窗需要识别'],
     ['reverse', '倒车', '挂入 R 挡时响，退出即停', true, 'default', '默认提示音', true, 'ok', '能读取挡位，当前 P 挡'],
     ['belt', '安全带', '挂 D 或 R 挡，主驾未系安全带时响', true, 'default', '默认提示音', false, 'guess', '读不到安全带，改为每次开车首次挂挡时提醒'],
     ['low', '低电量', '电量低于设定值时响，每次行程响一次', true, 'default', '默认提示音', null, 'ask', '没有读取电量的权限'],
@@ -61,19 +70,21 @@
     ['charge', '充电', '插上充电枪时响一次', false, 'default', '默认提示音', null, 'learn', '读不到充电枪，需要识别信号']];
   /* TEACH 是 1.7 的手机认得的三种，TOPIC 是 1.8 起每个场景靠哪一种信号 */
   var TEACH = {lock: 'lock', unlock: 'lock', belt: 'belt', reverse: 'reverse', drive: 'reverse', park: 'reverse', neutral: 'reverse'}, TOPIC = {unlock: 'lock', park: 'drive', start: 'power', off: 'power'};
-  /* 十二种信号识别出来是什么样 */
+  /* 「没关好」要看的几处 */
+  var PARTS = [['doorfl', '主驾车门', 'shut'], ['doorfr', '副驾车门', 'shut'], ['doorrl', '左后车门', 'wait'], ['doorrr', '右后车门', 'shut'], ['trunk', '后备箱', 'open'], ['hood', '引擎盖', ''], ['winfl', '主驾车窗', ''], ['winfr', '副驾车窗', ''], ['winrl', '左后车窗', ''], ['winrr', '右后车窗', ''], ['roof', '天窗', '']].map(function (p) { return {id: p[0], name: p[1], is: p[2]}; });
+  /* 每种信号识别出来是什么样 */
   var HITS = {lock: [['车外系统日志 BCM3_DoorLockSts', '锁车为 1，解锁为 2'], ['车外系统日志 HMI LockCar', '锁车为 0，解锁为 1']], belt: [['车外系统日志 seatWarn', '系上为 0，解开为 1']], reverse: [['车外系统日志 TCM_GearLvrPos', '挂倒挡为 7，挂回 P 挡为 1']],
     low: [['车外系统日志 BMS_BattSOC', '读数 763，约 76%'], ['车外系统日志 PEPS_KeyBat', '读数 76']]};
   function hits(t) { return (HITS[t] || [['车外系统日志 ' + t + '_Sts', '第一步为 1，第二步为 0'], ['车外系统日志 ' + t + '_Req', '第一步为 3，第二步为 0']]).map(function (x) { return {label: x[0], detail: x[1], why: ''}; }); }
   var learned = {};
-  ['lock', 'belt', 'reverse', 'drive', 'neutral', 'left', 'right', 'hazard', 'door', 'power', 'charge', 'low'].forEach(function (t) { learned[t] = false; });
-  var scene = {level: 6, last_key: 'lock', last_note: '已播放', last_at: now() - 42 * 60000, learned: learned, deck: {},
+  ['lock', 'belt', 'reverse', 'drive', 'neutral', 'left', 'right', 'hazard', 'door', 'power', 'charge', 'low'].concat(PARTS.map(function (p) { return p.id; })).forEach(function (t) { learned[t] = false; });
+  var scene = {level: 7, last_key: 'lock', last_note: '已播放', last_at: now() - 42 * 60000, learned: learned, deck: {},
     learn: {state: 'idle', topic: 'lock', step: 0, used: -1, n: 0, ms: 0, total: 60000, next: 0, count: 0, file: '', items: [], ai: '', say: ''},
     trial: {on: false, left: 0, lines: 0, file: ''},
     past: [[42, 'lock', '锁车', '已播放'], [43, 'door', '开门', '已识别，场景未打开'], [180, 'unlock', '解锁', '已播放'], [1500, 'lock', '锁车', '正在喊话，未播放']].map(function (x) { return {at: now() - x[0] * 60000, key: x[1], name: x[2], did: x[3]}; }),
-    now: [['车门锁', '未锁'], ['电源', '通电'], ['挡位', 'P 挡'], ['车速', '0 km/h'], ['转向灯', '未打开'], ['安全带', '未读到'], ['车门', '关闭']],
-    list: KEYS.map(function (k) { return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8], teach: TEACH[k[0]] || '', learn: TOPIC[k[0]] || k[0],
-      out: k[0] === 'belt' || k[0] === 'low' ? false : null, at: k[0] === 'low' ? 20 : null}; })};
+    now: [['车门锁', '未锁'], ['防盗', '未设防'], ['电源', '通电'], ['挡位', 'P 挡'], ['车速', '0 km/h'], ['转向灯', '未打开'], ['安全带', '暂无数据'], ['车门', '关闭'], ['后备箱', '打开'], ['充电枪', '未插'], ['电量', '未读到']],
+    list: KEYS.map(function (k) { return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8], teach: TEACH[k[0]] || '', learn: k[0] === 'ajar' ? '' : TOPIC[k[0]] || k[0],
+      out: !/^(belt|low|start|off)$/.test(k[0]), parts: k[0] === 'ajar' ? PARTS : null, at: k[0] === 'low' ? 20 : null}; })};
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
    * 地址里 ?new=1 一打开就有新版要问，?next=1.8.0+pre1 新版是哪一版；?new=fell 换过、没起来；?sys=1 得走系统安装器；?net=0 上不了网
@@ -103,8 +114,8 @@
   }, 20);
 
   function say(text, warn) { d.notice = {seq: d.notice.seq + 1, text: text, warn: !!warn}; }
-  /* 放歌和唱歌默认关着 */
-  var OFF = {ok: false, error: '放歌和唱歌未打开，请到车机「设置 → 车外喇叭」打开'};
+  /** 又来一支 K 歌话筒 */
+  function join(name, ms) { d.sing.mics.push({id: 'm' + name, name: name, on: false, level: 0, ms: ms || 0, hot: false}); }
   function sound(kind, id, label, dur, loop) {
     var j = {kind: kind, id: id, label: label, dur: dur, loop: !!loop, at: now() + 350, round: 1};
     d.now = j;
@@ -125,10 +136,10 @@
       shout_mode: d.mode, fx: d.fx,
       rec: {state: r.state, ms: r.state === 'rec' ? now() - r.at : 0, max: 60000, dur: r.dur, take: r.take, error: r.error, preview: !!r.preview, preview_ms: r.preview ? now() - r.preview : 0, outline: r.outline},
       now: j && {kind: j.kind, id: j.id, label: j.label, sounding: now() > j.at, loop: j.loop, round: j.round, dur: j.dur, ms: Math.max(0, now() - j.at), outline: j.kind === 'take' ? envelope(120, 3) : undefined},
-      cabin: d.cabin, inside: d.inside || '', news: up.skip || up.fell ? '' : up.ver, ask: up.ask, song: d.music.playing, music: d.set.music_on, vol: d.vol, sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox, link: d.link, theme: d.theme,
+      cabin: d.cabin, inside: d.inside || (auto.now ? auto.now.title : ''), news: up.skip || up.fell ? '' : up.ver, ask: up.ask, song: d.music.playing, music: d.set.music_on, sing: true, mics: d.sing.mics.length, vol: Object.assign({scene: scene.level}, d.vol), sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox, link: d.link, theme: d.theme,
       home: d.home, quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
       phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask}, takes: takes.length, bg: {on: back.on, seq: backSeq, frame: back.frame},
-      guided: d.guided, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
+      noticed: d.noticed, guided: d.guided, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
   }
   /* 车型配置，规矩和 Cars.java 一样。?car=stock 用着「其他车型」的，?fits=0 认不出是哪款车 */
   function file(id, name, more) { return Object.assign({id: id, name: name, author: '', note: '', rev: 20261228, built: false, fits: false, knows: [], speaker: '193.18.1.200:23', locked: false, wheel: true}, more); }
@@ -159,7 +170,7 @@
    * 手机端的假接口也用它。there 给出另一头现在什么样
    */
   var ANSWER = [
-    [/最响|不够大/, '响度现在是「响亮」，喊话音量是 6，都可以调高。先换成**最响**，再把音量调到 8，喊话方式用「松手播出」。\n操作：loud 2\n操作：talk 8（喊话音量）\n操作：rm all\n操作：way send\n操作：sfx 10'],
+    [/最响|不够大/, '喊话音量是 6，可以调高。先把音量调到 **8**，喊话方式用「松手播出」。\n操作：talk 8（喊话音量）\n操作：rm all\n操作：way send\n操作：sfx 9\n操作：sceneVol 8'],
     [/锁车/, '最近识别到的动作里没有锁车，可能是信号没有识别，不是喇叭的问题。\n1. 点下面的按钮识别，约 1 分钟。\n2. 听到提示再锁车、解锁，各做两次。\n\n操作：learn lock\n操作：trial'],
     [/./, '车外喇叭已接通，锁车、解锁都能识别，没有发现问题。\n充电还没有识别信号，需要时识别一次。\n操作：learn charge']
   ];
@@ -267,7 +278,7 @@
     },
     say: function () { return {list: SAY, who: d.set.say_who}; },
     play: function (b) { var s = find(b.ref); sound('clip', b.ref, s.name, s.dur, b.loop); },
-    stop: function (b) { d.now = null; if (b.sound) return; d.talk.on = false; d.music.pos = pos(); d.music.playing = false; },
+    stop: function (b) { d.now = null; if (b.sound) return; d.talk.on = false; d.music.pos = pos(); d.music.playing = false; d.sing.mics = []; },
     volume: function (b) { Object.assign(d.vol, b); },
     listen: function (b) { d.cabin = d.cabin === b.ref ? '' : b.ref; setTimeout(function () { d.cabin = ''; }, 1500); },
     'sound/delete': function (b) { sounds = sounds.filter(function (x) { return x.id !== b.id; }); },
@@ -283,19 +294,24 @@
     },
     diag: function () { return {text: '车外喊话 1.8.0\n车机 Android 9，2880×1080\n车外系统 193.18.1.200:23 已接通\nQNX qnx 7.0.0 aarch64le', file: '/sdcard/CarTalk/诊断_1226_211500.txt'}; },
     report: function (b) { d.told = b.what; return d.offline ? {ok: false, error: '连接失败，请检查日期时间或换个网络'} : {no: 'R1228-7KQM'}; },
-    reset: function () { d.set.loud = 2; }, quit: function (b) { d.quit = b; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
+    reset: function () { d.vol = {talk: 7, sfx: 7}; scene.level = 7; }, quit: function (b) { d.quit = b; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
     hd: function (b) { if (b.set) d.set.hd = b.way; else sound('clip', 'hd' + b.way, b.way ? '高清音质' : '普通音质', 2600); },
     files: function (b) { if (b.pic) return {pics: [{path: '/sdcard/Download/猫.jpg', name: '猫.jpg', dir: 'Download'}]}; return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}]}; },
     'import': function (b) { return {name: b.path.split('/').pop()}; },
     upload: function (b) { d.up.on = b.on !== false; if ('keep' in b) d.up.keep = b.keep; if (b.next) d.up.way = (d.up.way || 0) + 1; return {on: d.up.on, url: q.get('lan') === '0' ? '' : 'http://' + ['192.168.43.1', '172.16.11.99'][(d.up.way || 0) % 2] + ':8088', ways: 2, qr: QR, get: q.get('lan') === '0' ? '' : QR, web: QR, ver: '1.8.0', keep: d.up.keep, got: 0, last: ''}; },
     music: function (b) {
-      var m = d.music, r = {play: {track: m.track, playing: m.playing, loading: false, pos: pos(), dur: m.track ? m.track.dur : 0, error: '', out: m.playing ? 'on' : 'off', out_error: '', lag: m.playing ? 2400 : 0, level: m.level, align: m.align, aligned: true, scanning: m.scanning}, scanned: true};
+      var m = d.music, r = {play: {track: m.track, playing: m.playing, loading: false, pos: pos(), dur: m.track ? m.track.dur : 0, error: '', out: !d.set.music_on ? 'in' : m.playing ? 'on' : 'off', out_error: '', lag: d.set.music_on && m.playing ? 2400 : 0, level: m.level, align: m.align, aligned: true, scanning: m.scanning}, scanned: true, sing: d.sing};
       if (b.list !== false) r.list = songs;
       return r;
     },
-    'music/scan': function () { if (!d.set.music_on) return OFF; d.music.scanning = true; setTimeout(function () { d.music.scanning = false; }, 1500); },
-    'music/play': function (b) { if (!d.set.music_on) return OFF; d.music.track = songs.filter(function (x) { return x.id === b.id; })[0]; d.music.pos = 0; d.music.at = now(); d.music.playing = true; },
-    'music/toggle': function () { if (!d.set.music_on) return OFF; var m = d.music; m.pos = pos(); m.at = now(); m.track = m.track || songs[0]; m.playing = !m.playing; },
+    sing: function (b) {
+      if (b.op === 'drop') d.sing.mics = d.sing.mics.filter(function (m) { return m.id !== b.id; });
+      else if (!/^(vol|echo|song)$/.test(b.op)) return {ok: false, error: '没有这个功能'};
+      else d.sing[b.op] = b.v;
+    },
+    'music/scan': function () { d.music.scanning = true; setTimeout(function () { d.music.scanning = false; }, 1500); },
+    'music/play': function (b) { d.music.track = songs.filter(function (x) { return x.id === b.id; })[0]; d.music.pos = 0; d.music.at = now(); d.music.playing = true; },
+    'music/toggle': function () { var m = d.music; m.pos = pos(); m.at = now(); m.track = m.track || songs[0]; m.playing = !m.playing; },
     'music/step': function (b) { var i = songs.indexOf(d.music.track); api['music/play']({id: songs[(i + b.d + songs.length) % songs.length].id}); },
     'music/seek': function (b) { d.music.pos = b.ms; d.music.at = now(); },
     'music/level': function (b) { d.music.level = b.v; },
@@ -316,6 +332,30 @@
         }
       }
       return {scene: scene, chimes: chimes};
+    },
+    auto: function (b) {
+      var x = b.item, i = auto.list.map(function (o) { return o.id; }).indexOf(x ? x.id : b.id);
+      function err(s) { return {ok: false, error: s}; }
+      if (b.op) (d.auto = d.auto || []).push(b);
+      if (b.op === 'find') return !b.q ? {list: RADIO[b.kind].map(function (o) { return {src: 'id:' + o.id, name: o.name, note: o.note}; })} : /^https:/.test(b.q) ? {list: [{src: b.q, name: b.q.split('/')[2], note: '自己填的地址'}]}
+        : /没有/.test(b.q) ? {list: []} : {list: [{src: 'https://a.b/1.m3u8', name: '北京交通广播', note: 'Beijing'}, {src: 'https://a.b/2.m3u8', name: '一个名字特别特别长的电台，长到一行放不下', note: '中国'}]};
+      if (b.op === 'here') return auto.can === 'ok' ? {lat: 39.9, lng: 116.4, acc: 12} : err(auto.can === 'off' ? '车机的定位没有打开' : '没有定位权限');
+      if (/^(save|test)$/.test(b.op) && !x.src) return err('还没有选放什么');
+      if (b.op === 'save') {
+        if (x.when === 'place' && x.lat == null) return err('还没有选地点，到了那里点「用现在的位置」');
+        x = Object.assign({}, x, {id: x.id || 'n' + ++auto.no, note: ''});
+        if (i < 0) auto.list.push(x); else auto.list[i] = x;
+      }
+      if (b.op === 'drop') auto.list.splice(i, 1);
+      if (b.op === 'on') auto.list[i].on = b.on;
+      if (b.op === 'test') {
+        if (x.what === 'sound') { d.inside = x.name; setTimeout(function () { d.inside = ''; }, 2000); }
+        else { var one = auto.now = {id: x.id || 'test', title: x.name, state: 'load'}; setTimeout(function () { one.state = 'on'; }, 700); }
+      }
+      if (b.op === 'stop') auto.now = null;
+      if (b.op === 'grant') auto.can = 'ok';
+      if (b.op === 'keep') return {file: '/storage/emulated/0/Download/car-megaphone-car-1.10.0.apk'};
+      return JSON.parse(JSON.stringify({list: auto.list, most: 12, can: auto.can, now: auto.now}));
     },
     'scene/trial': function (b) {
       var t = scene.trial;
@@ -371,6 +411,7 @@
       else if (b.op === 'clear') { scene.learned[b.topic] = false; delete book.use[b.topic]; }
       else L.state = 'idle';
       scene.list.forEach(function (x) { if (scene.learned[x.learn]) { x.sig = 'ok'; x.sig_text = '使用识别到的信号'; } });
+      PARTS.forEach(function (p) { if (scene.learned[p.id]) p.is = p.is || 'shut'; });
       return b.op === 'use' ? {scene: scene, chimes: chimes} : api.scene();
     },
     cars: function (b) {
@@ -387,27 +428,27 @@
     at: function (b) { (d.did = d.did || []).push(b.at); }, guide: function () { d.got = true; },
     settings: function (b) {
       if (b.music_on && !b.sure) return {ok: false, error: '放歌和唱歌可能损坏车外喇叭，需要确认后打开'};
-      if (b.music_on === false) { d.music.pos = pos(); d.music.playing = false; }
+      if ('music_on' in b) { d.music.pos = pos(); d.music.playing = false; }
       delete b.sure;
-      Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else if (k === 'quick') d.quick = b.quick; else if (k === 'home') d.home = b.home; else if (k === 'guided') d.guided = b.guided; else if (k === 'phone') d.phone.on = b.phone; else d.set[k] = b[k]; });
+      Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else if (k === 'quick') d.quick = b.quick; else if (k === 'home') d.home = b.home; else if (k === 'guided' || k === 'noticed') d[k] = b[k]; else if (k === 'phone') d.phone.on = b.phone; else d.set[k] = b[k]; });
     },
     setup: function () {
       var s = d.set;
       return {version: up.now, tell: !!d.tell, up: up, ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
-        loud: s.loud, hd: {way: s.hd, can: true}, wake: {ms: d.wake.ms, step: d.wake.step, said: d.wake.said}, ext_play: s.ext_play, phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, list: d.phone.list}, autostart: s.autostart, nr: s.nr, vb: s.vb,
+        loud: 1, vol_one: true, hd: {way: s.hd, can: true}, wake: {ms: d.wake.ms, step: d.wake.step, said: d.wake.said}, ext_play: s.ext_play, phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, list: d.phone.list}, autostart: s.autostart, nr: s.nr, vb: s.vb,
         model: {id: cars.now, name: cars.list.filter(function (x) { return x.id === cars.now; })[0].name, short: '坦克 400', wheel: cars.now !== 'stock'},
-        vrkey: s.vrkey, vrkey_link: 'direct', iccoa: true,
+        vrkey: s.vrkey, vrkey_link: d.key || 'direct', iccoa: true,
         channel: {host: '193.18.1.200', port: 23, user: 'root', has_pass: false, device: '0:4', hw_vol: 100, frag: 768, share_dir: '/usr/nfs_share/common/', car: '坦克 400', wave_args: '', hint: '', is_default: true},
-        upload: api.upload({on: d.up.on})};
+        upload: api.upload({on: d.up.on}), auto: true};
     },
-    permission: function () { d.store = true; scene.list.forEach(function (x) { if (x.sig === 'ask') { x.sig = 'ok'; x.sig_text = '能读取电量，当前 63%'; } }); }, 'overlay/grant': function () { }, 'iccoa/open': function () { },
+    permission: function () { d.store = true; scene.list.forEach(function (x) { if (x.sig === 'ask') { x.sig = 'ok'; x.sig_text = '能读取电量，当前 63%'; } }); }, 'overlay/grant': function () { },
     'channel/probe': function () { return {results: [{host: '193.18.1.200', port: 23, state: 'root', hint: ''}]}; },
     'channel/set': function () { }, 'channel/reset': function () { },
     'channel/test': function () { sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
   };
   d.wake = {ms: 1000, step: '', said: ''};
-  var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'report', 'bg/list', 'bg/pick', 'mind?look', 'cars?online', 'cars?fetch', 'cars?files'], QR = '';
-  window.__mock = {d: d, api: api, scene: scene, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, ownBack: ownBack, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
+  var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'report', 'bg/list', 'bg/pick', 'mind?look', 'cars?online', 'cars?fetch', 'cars?files', 'auto?find', 'auto?here'], QR = '';
+  window.__mock = {d: d, api: api, scene: scene, auto: auto, of: function (k) { return scene.list.filter(function (x) { return x.key === k; })[0]; }, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, ownBack: ownBack, join: join, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
   window.CarTalkHost = {
     call: function (s) {
       var r = JSON.parse(s), f = api[r.path.replace('/api/', '')];
@@ -420,7 +461,7 @@
     live: function (since) {
       var from = Math.max(Math.max(0, d.seq - 200), Math.min(d.seq, since)), j = d.now;
       var bits = (d.talk.on ? 1 : 0) | (d.talk.on && now() - d.talk.at > 900 ? 2 : 0) | {idle: 0, rec: 1, ready: 2}[d.rec.state] << 2
-        | (j ? now() > j.at ? 32 : 16 : 0) | (d.music.playing ? 64 : 0) | (d.cabin ? 128 : 0) | (d.rec.preview ? 256 : 0) | (d.inside ? 512 : 0);
+        | (j ? now() > j.at ? 32 : 16 : 0) | (d.music.playing ? 64 : 0) | (d.cabin ? 128 : 0) | (d.rec.preview ? 256 : 0) | (d.inside ? 512 : 0) | (auto.now ? 1024 : 0);
       return d.seq + '|' + d.wave.slice(d.wave.length - (d.seq - from)).join(',') + '|' + bits + '.' + (j ? j.at : 0) + '.' + d.notice.seq;
     }
   };

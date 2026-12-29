@@ -328,8 +328,9 @@ public final class Update {
     private PackageInfo fetch() throws IOException {
         JSONObject r = release(), p = r.optJSONObject(who);
         if (p == null) throw new Bad("请先检查更新");
-        File f = file(p), part = new File(f.getPath() + ".part");
-        long size = p.optLong("size");
+        File f = file(p);
+        final File part = new File(f.getPath() + ".part");
+        final long size = p.optLong("size");
         if (whole(p)) return verify(f, p);
         if (part.length() > size) part.delete();
         done = part.length();
@@ -338,7 +339,8 @@ public final class Update {
         IOException last = null;
         for (int miss = 0, turn = from[0].length() > 0 ? 0 : 1; part.length() < size && miss < 6; ) {
             long had = part.length();
-            try { pull(from[turn], part, size); }
+            final String url = from[turn];
+            try { Net.run(new Net.Job<Void>() { @Override public Void run() throws IOException { pull(url, part, size); return null; } }); }
             catch (IOException e) { last = e; Log.w(TAG, "下到 " + part.length() + " / " + size + " 断了: " + e); }
             if (quit) throw new Bad("");
             if (part.length() > had) { miss = 0; continue; }       // 有进展就接着下
@@ -407,7 +409,9 @@ public final class Update {
         throw new Bad("GitHub 跳转次数过多，请稍后再试");
     }
 
-    private String text(String url) throws IOException { return text(open(url, "application/vnd.github+json", 0)); }
+    private String text(final String url) throws IOException {
+        return Net.run(new Net.Job<String>() { @Override public String run() throws IOException { return text(open(url, "application/vnd.github+json", 0)); } });
+    }
     private static String text(HttpURLConnection c) throws IOException {
         try (InputStream in = c.getInputStream()) {
             ByteArrayOutputStream o = new ByteArrayOutputStream();
@@ -418,13 +422,16 @@ public final class Update {
     }
 
     /** 仓库里的一个文字文件。车机上多半只有接口那条走得通。出错时的话能直接给人看 */
-    static String repo(String path) throws IOException {
-        try { return text(open(null, "https://api.github.com/repos/" + REPO + "/contents/" + path + "?ref=main", "application/vnd.github.raw", 0)); }
+    public static String repo(String path) throws IOException {
+        try { return raw("https://api.github.com/repos/" + REPO + "/contents/" + path + "?ref=main", "application/vnd.github.raw"); }
         catch (IOException e) {
             Log.w(TAG, path + " 接口那条不行: " + e);
-            try { return text(open(null, "https://raw.githubusercontent.com/" + REPO + "/main/" + path, "text/plain", 0)); }
+            try { return raw("https://raw.githubusercontent.com/" + REPO + "/main/" + path, "text/plain"); }
             catch (IOException e2) { throw new IOException(say(e)); }
         }
+    }
+    private static String raw(final String url, final String accept) throws IOException {
+        return Net.run(new Net.Job<String>() { @Override public String run() throws IOException { return text(open(null, url, accept, 0)); } });
     }
 
     // ---------------------------------------------------------------- 核对、换上
@@ -507,9 +514,45 @@ public final class Update {
      * @return 没开成的原因；开了返回 null
      */
     public String install(Activity a, boolean back) {
+        boolean mine = back && redo;
+        redo = false;
+        if (mine) return give(a, true, same);
         File f = ready();
         if (f == null) return "安装包不存在，请重新下载";
         try { verify(f, release().optJSONObject(who)); } catch (IOException e) { ear.changed(); return say(e); }
+        return give(a, back, f);
+    }
+
+    /** 正在用的这一版，要重新安装。{@link #clean} 不删它，下次打开软件时才删 */
+    private volatile File same;
+    /** 去了「允许安装未知应用」那一页，回来接着重新安装 */
+    private boolean redo;
+
+    /**
+     * 自己换上的新版，用的还是装着的那份清单：新添的权限它没有。正在跑的这一版用系统安装器装一次，两边就一样了。
+     * @return 正在跑的这一版的安装包
+     * @throws IOException 说明能直接给人看
+     */
+    public File current() throws IOException {
+        File from = runs().apk(runs().now()), f = new File(Give.dir(app), apk(who, AppVersion.NAME));
+        if (runs().now() != AppVersion.CODE || !from.isFile()) throw new IOException("已经是重新安装过的");
+        same = f;
+        try (InputStream in = new FileInputStream(from); FileOutputStream o = new FileOutputStream(f)) {
+            byte[] b = new byte[65536];
+            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
+        } catch (IOException e) { Log.w(TAG, "复制不出来: " + e); throw new IOException("保存失败，请检查存储空间"); }
+        return f;
+    }
+
+    /** 把 {@link #current} 交给系统安装器。@return 没开成的原因；开了返回 null */
+    public String again(Activity a) {
+        File f;
+        try { f = current(); } catch (IOException e) { return e.getMessage(); }
+        redo = !a.getPackageManager().canRequestPackageInstalls();
+        return give(a, false, f);
+    }
+
+    private String give(Activity a, boolean back, File f) {
         if (!a.getPackageManager().canRequestPackageInstalls()) {
             Log.w(TAG, back ? "回来了，还是没允许安装" : "先去允许安装未知应用");
             if (back) return "没有安装权限";
@@ -557,7 +600,7 @@ public final class Update {
         File[] all = Give.dir(app).listFiles();
         for (File f : all == null ? new File[0] : all) {
             Matcher m = NAME.matcher(f.getName().replaceFirst("\\.part$", ""));
-            if (!m.matches()) continue;
+            if (!m.matches() || f.equals(same)) continue;
             boolean mine = m.group(1).equals("com.car.talk".equals(app.getPackageName()) ? "car" : "phone");
             if (!m.group(2).equals(want) || mine && !newer(m.group(2), now)) Log.i(TAG, "清掉 " + f.getName() + (f.delete() ? "" : "，没删掉"));
         }

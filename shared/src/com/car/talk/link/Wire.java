@@ -69,7 +69,11 @@ public final class Wire implements Closeable {
         synchronized (this) { writeKey = car ? down : up; writeNo = 0; }
         readKey = car ? up : down;
         readNo = 0;
+        fast = Arrays.copyOf(Pair.mac(key, "phone>car fast"), 16);
     }
+    private byte[] fast = new byte[16];
+    /** 这次连接里给 {@link Beam} 用的密钥 */
+    public byte[] fast() { return fast.clone(); }
 
     public void timeout(int ms) throws IOException { sock.setSoTimeout(ms); }
     /** 对方已经发来、还没读的字节数 */

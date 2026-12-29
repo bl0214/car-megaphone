@@ -39,12 +39,17 @@ public class FileCheck {
         check(t.id.equals(CarFile.FIRST) && t.brief.equals("坦克 400") && t.fits("noch sa8155_v35_p02") && !t.fits("别的") && t.rev > 20261200, "坦克 400：" + t.name + "，" + t.rules.size() + " 条规则");
         check(t.host.equals("193.18.1.200") && t.port == 23 && t.user.equals("root") && t.device.equals("0:4") && t.vol == 100 && t.frag == 768 && t.dir.equals("/usr/nfs_share/common/") && t.wake == 1000 && t.wheel == 1005 && !t.locked, "连接参数和以前写在代码里的一样");
         check(t.ask == LockRule.ASK && t.flash == LockRule.FLASH && t.dark == 1200 && t.hazard == 2500, "快慢也一样");
-        check(t.sources.equals("avasSvr,HMI,WARNING,GAUGE") && t.also.equals("CLST,PRO"), "要听的程序：" + t.sources + "，只拿来看的：" + t.also);
-        check(t.past[0].equals("DoorLockSts|SysPowerMod|TGS_LEVER|lock cur=|AntitheftSts") && t.past[1].equals("TurnLmpSts|AVAS-OTHER|seatWarn="), "旧日志里找的词：" + t.past[0] + " 和 " + t.past[1]);
-        check(t.knows().toString().equals("[车门锁, 电源, 挡位, 转向灯, 车速, 安全带, 车门, 防盗, 电量]"), "不用识别就认得：" + t.knows());
+        check(t.sources.equals("avasSvr,HMI,WARNING,PRO,GAUGE") && t.also.equals("CLST"), "要听的程序：" + t.sources + "，只拿来看的：" + t.also);
+        check(t.past[0].equals("DoorLockSts|SysPowerMod|TGS_LEVER|lock cur=|AntitheftSts|OBC_ConnectSts|DoorSts|TrunkSts|65578") && t.past[1].equals("TurnLmpSts|AVAS-OTHER|seatWarn="), "旧日志里找的词：" + t.past[0] + " 和 " + t.past[1]);
+        check(t.knows().toString().equals("[车门锁, 电源, 挡位, 转向灯, 车速, 安全带, 车门, 防盗, 充电枪, 后备箱, 电量]"), "不用识别就认得：" + t.knows());
         boolean all = true;
-        for (String k : "lock belt reverse drive neutral left right hazard door power low".split(" ")) all &= t.covers(k);
-        check(all && !t.covers("charge") && !s.covers("lock"), "哪些场景不用识别：只差充电枪");
+        String need = "";
+        for (Topic k : Topic.ALL) {
+            all &= t.covers(k.id) == t.has(k.id) && !s.has(k.id);
+            if (!t.has(k.id)) need += k.name + " ";
+        }
+        check(all && need.equals("引擎盖 主驾车窗 副驾车窗 左后车窗 右后车窗 天窗 "), "坦克 400 只有这几种要识别：" + need + "；其他车型都要");
+        check(t.json().optInt("format") == 2 && s.json().optInt("format") == 1 && t.ajar == SceneLogic.AJAR, "用到了四个门、后备箱的写成新格式，旧版会提示先更新；没用到的旧版照样能用");
         check(s.name.equals("其他车型") && s.rules.isEmpty() && s.signals.length() == 0 && s.sources.isEmpty() && s.knows().isEmpty(), "其他车型：什么车的信号都不带");
         check(s.host.equals(t.host) && s.port == t.port && s.user.equals(t.user) && s.device.equals(t.device) && s.vol == t.vol && s.frag == t.frag && s.dir.equals(t.dir) && s.wake == t.wake, "其他车型：车外喇叭先按坦克 400 的接，选错了也有声音");
         for (CarFile f : new CarFile[]{t, s}) check(same(f, CarFile.read(f.json().toString())), f.name + "：写出去再读回来，一样");
@@ -96,18 +101,23 @@ public class FileCheck {
         CarLog c = new CarLog(tank);
         check(c.line(raw("GAUGE.123", String.format(GAUGE, 98)), 1000) && c.battery == 98 && c.heard.contains("battery") && !c.line(raw("GAUGE.123", String.format(GAUGE, 98)), 2000), "电量 98%，没变就不用再看一遍");
         check(!c.line(raw("GAUGE.123", String.format(GAUGE, 0)), 3000) && c.battery == 98 && !c.line(raw("GAUGE.123", String.format(GAUGE, 255)), 3000) && c.battery == 98, "刚开机时的 0、没有信号时的 255 不当数");
+        for (int n : new int[]{6, 61438}) c.line(raw("GAUGE.123", "ProcessNewEnergy energyPre.ChrgTime_Min 29 energyPre.ChargeCurrent 19 energyPre.ChargePower " + n + " energyPre.ChargeStatus 1"), 4000);
         c.line(raw("CLST.77", "[BroadcastTPMS][667]ClusterBaseServer: FL: 1, 0, 276, 1, 0, 54, 0"), 5000);
         c.line(raw("HMI.9", "[AlwaysOnCtrl.cpp][1216] TC dte 510"), 6000);
         for (String x : new String[]{"7340033,0 348.250000", "3997716,0 -21.200000", "7012365,0 139", "9999999,0 5"}) c.line(raw("PRO.1634418", "broadcast " + x + " ;"), 6500);
         String shown = "";
         for (Object[] o : c.shown()) shown += o[0] + "=" + o[1] + o[2] + " ";
-        check(shown.contains("左前胎压=276kPa") && shown.contains("续航=510km") && shown.contains("剩余充电时间=254小时") && shown.contains("右后胎压=kPa") && shown.contains("电池电压=348.25V 电池电流=-21.2A 小电瓶电压=13.9V"), "只拿来看的：" + shown);
+        check(shown.contains("左前胎压=276kPa") && shown.contains("充电功率=6kW") && shown.contains("续航=510km") && shown.contains("剩余充电时间=254小时") && shown.contains("右后胎压=kPa") && shown.contains("电池电压=348.25V 电池电流=-21.2A 小电瓶电压=13.9V"), "只拿来看的：" + shown);
         check(CarFile.neat("0.500000", 1).equals("0.5") && CarFile.neat("100", 1).equals("100") && CarFile.neat("100", 0.1).equals("10") && CarFile.neat("-0.001", 1).equals("0") && CarFile.neat("300", 10).equals("3000"), "给人看的数最多两位小数");
         check(!c.line(raw("OTHER.9", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 7000) && c.locked == null, "同样的字，别的程序打的不算");
         CarLog n = new CarLog(stock);
         check(!n.line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1) && n.heard.isEmpty() && n.shown().isEmpty() && n.lever().isEmpty(), "其他车型什么都不认");
         check("off".equals(tank.says("belt", "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@3", "1")) && tank.says("belt", "log:X HMI # doorWarn=# seatWarn=#@2", "1") == null
                 && "R".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]TCU#_TGS_LEVER value:#@3", "7")), "识别出来的和规则是同一行，看得出来");
+        /* 1.9.1 上识别充电枪，多半认到这一行，也有人认成仪表的提示音，那是另一行 */
+        String gun = "log:WARNING WARNING # [callbackchimeData][#]CChimeClient:";
+        check("on".equals(tank.says("charge", gun + "OBC#_# CAN timeoutflag:#, sts_flag:#, OBC_ConnectSts:# !@6", "1")) && "off".equals(tank.says("charge", gun + "OBC#_# CAN timeoutflag:#, sts_flag:#, OBC_ConnectSts:# !@6", "0"))
+                && tank.says("charge", gun + "charge connect sound result = # !||ANIMAI ANIMAI # [onBroadcast][#]Received the adas popup count is #.", "锁车") == null, "以前识别的充电枪是不是这一行，也看得出来");
     }
 
     /** 流水账：哪些行要记，个人信息去掉没有 */
@@ -126,9 +136,9 @@ public class FileCheck {
         String keep = "", lost = "";
         for (String s : new String[]{"avasSvr [signalAdapter][1662]BCM3_DoorLockSts value:3", "HMI [WarningPageCtr.cpp][88] doorWarn=1 seatWarn=0", "GAUGE energyPre.PowerPointer 100 energyPre.PowerBattery_Percent 97", "PRO broadcast 3276821,133 -0.078060 ;",
                 "CLST [BroadcastTripComputer][769]TC data: 570, 28395, 4, 6", "WARNING CChimeClient: allocation 3", "avasSvr VehLgtSpd immedia 12.5", "CLST contactor status 1", "HMI ObjRLMidlAr1 value:7", "BMS cell 3.3051 V 25.12 C"}) if (!CarTrace.clean(s).equals(s)) lost += s + " | ";
-        for (String s : new String[]{"BT phone number 13812345678", "HMI incoming_call", "HMI dial 10086", "SMS from 10086", "HMI song name", "Media title x", "NAVI next road", "HMI poi_name x", "gps 116.397128 39.916527", "loc 116.3971281,39.9165279", "wifi ssid home", "TSP token 123", "vin LGWFF7A50"}) if (!CarTrace.clean(s).isEmpty()) keep += s + " | ";
+        for (String s : new String[]{"BT phone number 13812345678", "HMI incoming_call", "HMI dial 10086", "SMS from 10086", "HMI song name", "Media title x", "NAVI next road", "HMI poi_name x", "gps 116.397128 39.916527", "loc 116.3971281,39.9165279", "wifi ssid home", "TSP token 123", "vin LTEST7A50"}) if (!CarTrace.clean(s).isEmpty()) keep += s + " | ";
         check(lost.isEmpty() && keep.isEmpty(), "车的行一字不差留下，电话、短信、歌曲、导航、位置、账号的整行不要" + (lost.isEmpty() ? "" : "；多去掉了 " + lost) + (keep.isEmpty() ? "" : "；没去掉 " + keep));
-        check(CarTrace.clean("HMI show 你好吗 num 13812345678 raw 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d end").equals("HMI show … num … raw …end") && CarTrace.clean("LTEST4A50NF123456 speed 3").contains("speed 3") && !CarTrace.clean("LTEST4A50NF123456 speed 3").contains("PH123456"), "混在行里的字、手机号、车架号、长串字节打掉：" + CarTrace.clean("LTEST4A50NF123456 speed 3"));
+        check(CarTrace.clean("HMI show 你好吗 num 13812345678 raw 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d end").equals("HMI show … num … raw …end") && CarTrace.clean("LTEST7A58PH123456 speed 3").contains("speed 3") && !CarTrace.clean("LTEST7A58PH123456 speed 3").contains("PH123456"), "混在行里的字、手机号、车架号、长串字节打掉：" + CarTrace.clean("LTEST7A58PH123456 speed 3"));
     }
 
     /** 编一款别的车：程序名、写法、数字都不一样 */
@@ -158,7 +168,7 @@ public class FileCheck {
         check(c.line(raw("obc.7", "plug 1"), 5) && Boolean.TRUE.equals(c.charge) && c.heard.contains("charge") && c.line(raw("bms.8", "soc_x10 455"), 6) && c.battery == 46, "充电枪、电量也能写");
         JSONObject seed = f.seeds(false).getJSONObject(0);
         check(seed.getString("from").equals("seed") && seed.getString("cfg").equals("some-car") && !f.foreign(seed) && CarFile.read(OTHER.replace("some-car", "other-car")).foreign(seed), "带的信号只给用着这份配置的车");
-        check(!f.covers("door") && f.covers("charge") && f.covers("low") && f.covers("park") == f.covers("nothing"), "哪些要靠带的信号");
+        check(!f.covers("door") && f.has("door") && f.covers("charge") && f.covers("low") && f.covers("park") == f.covers("nothing") && !f.has("belt"), "哪些要靠带的信号，哪些根本没写");
         check(new CarFile.Line("a door {v}").has("v") && f.foreign(new JSONObject().put("from", "built")) && !f.foreign(new JSONObject().put("from", "learn")), "1.9.0 自带的算坦克 400 的，自己识别的哪份都能用");
     }
 
@@ -175,7 +185,7 @@ public class FileCheck {
         Map<String, String> m = new LinkedHashMap<>();
         m.put("不是 JSON", "hello");
         m.put("别的 JSON", "{\"a\":1}");
-        m.put("新版的格式", head.replace("1", "2") + "}");
+        m.put("新版的格式", head.replace("1", "3") + "}");
         m.put("没名字", "{\"format\":1,\"id\":\"abc\"}");
         m.put("编号像路径", "{\"format\":1,\"id\":\"../../x\",\"name\":\"x\"}");
         m.put("太大", head + ",\"note\":\"" + new String(new char[70000]).replace('\0', 'x') + "\"}");
@@ -187,7 +197,7 @@ public class FileCheck {
                 {"大括号里乱写", "{v}", "{v}{x}"}, {"没写 off", ",\"off\":\"0\"", ""}, {"数写错", "\"on\":\"1\"", "\"on\":\"yes\""}, {"if 没对上", "\"on\"", "\"if\":{\"b\":\"1\"},\"on\""}, {"倍数是 0", "\"on\"", "\"scale\":0,\"on\""}};
         for (String[] r : rule) m.put(r[0], head + ",\"lines\":[" + lock.replace(r[1], r[2]) + "]}");
         StringBuilder many = new StringBuilder(lock);
-        for (int i = 0; i < 48; i++) many.append(',').append(lock);
+        for (int i = 0; i < 64; i++) many.append(',').append(lock);
         m.put("规则太多", head + ",\"lines\":[" + many + "]}");
         StringBuilder far = new StringBuilder(lock);
         for (int i = 0; i < 12; i++) far.append(',').append(lock.replace("p1", "a_very_long_program_name" + i));

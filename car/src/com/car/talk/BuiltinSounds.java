@@ -46,6 +46,7 @@ public final class BuiltinSounds {
         if ("drive".equals(sceneKey) || "start".equals(sceneKey)) return driveReadyChime();
         if ("park".equals(sceneKey) || "off".equals(sceneKey)) return parkChime();
         if ("belt".equals(sceneKey)) return bells(0.95, new double[]{880, 880}, new double[]{0.02, 0.42});
+        if ("ajar".equals(sceneKey)) return bells(0.85, new double[]{987.77, 739.99, 987.77}, new double[]{0.02, 0.2, 0.38});
         if ("low".equals(sceneKey)) return bells(1.0, new double[]{783.99, 659.25, 523.25}, new double[]{0.02, 0.22, 0.42});
         return dingDong();
     }

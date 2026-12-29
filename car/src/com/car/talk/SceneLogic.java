@@ -1,6 +1,7 @@
 package com.car.talk;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,6 +21,8 @@ final class SceneLogic {
         long guardAt;
         /** 两边的转向灯最近一次一起亮起来是什么时候，0 = 没见过 */
         long flashAt;
+        /** 现在开着的是哪几处（{@link Topic#PARTS}）；分不出是哪个门的车写 door */
+        List<String> open = Collections.emptyList();
         /** 电量百分之几，-1 读不到 */
         int battery = -1;
         /** -1 读不到，0 没打，1 右转，2 左转 */
@@ -48,6 +51,15 @@ final class SceneLogic {
     /** 开机以后这么久内，头一次开门替刚才那次解锁补响；门开了这么久以上，人已经坐进去了，不补 */
     static final long LATE_FOR = 180000, LATE_MOST = 5000;
 
+    /**
+     * 锁车时还有没关好的，等这么久再看：人可能先按了锁再关门，后备箱正在往下落。车型配置里可以改。
+     * 只有车窗没关的，车照样锁得上，先响锁车音；不少车锁车后会自己升窗，所以多等一会儿。
+     */
+    static final long AJAR = 2500, GLASS = 8000;
+    /** 没关好时锁上，这么久以内又开了，算车自己弹开的 */
+    private static final long BOUNCE = 1500;
+    long ajar = AJAR;
+
     /** 这样开头的不是场景：车门锁动了，但不是人在车外锁车、解锁。只拿去记一笔，原因在 {@link #why} */
     static final String AUTO = "auto:";
 
@@ -59,6 +71,8 @@ final class SceneLogic {
     volatile int low = 20;
     /** 最近一次解锁音是开机以后补的 */
     volatile boolean filled;
+    /** 「没关好」这个场景开着：没关好时不响锁车音，改响它 */
+    volatile boolean watch;
 
     private Snap prev;
     /** 断电以后冒出来的挡位，空 = 没有。见 {@link #trust} */
@@ -74,11 +88,18 @@ final class SceneLogic {
     private long lateUntil, shutAt;
     /** 关机前车是锁着的 */
     private boolean wasLocked;
+    /** 锁车时有门没关、有窗没关，从什么时候开始等，0 = 没有；锁车音是不是还压着没响 */
+    private long ajarAt, glassAt;
+    private boolean held;
+    /** 断电以前就报门开着，之后没再报过：多半是仪表跟着断了电，信不过 */
+    private boolean stale;
+    /** 最近一次提醒的是哪几处 */
+    private volatile List<String> left = Collections.emptyList();
     private final LockRule rule = new LockRule();
     private final Map<String, Long> fired = new HashMap<String, Long>();
 
     /** 这款车的快慢，见 {@link CarFile#ask} */
-    void timing(long ask, long flash) { rule.ask = ask; rule.flash = flash; }
+    void timing(long ask, long flash, long ajar) { rule.ask = ask; rule.flash = flash; this.ajar = ajar; }
 
     /** 刚接上，这是现在的样子，不当成变化 */
     synchronized void settle(Snap s) {
@@ -118,10 +139,11 @@ final class SceneLogic {
     }
 
     /** 车外日志只在变的那一刻打一行：头一回听到，说明上一刻是反的。只补还不知道的那几项 */
-    synchronized void before(Boolean locked, int ignition) {
+    synchronized void before(Boolean locked, int ignition, Boolean charge) {
         if (prev == null) return;
         if (prev.locked == null) prev.locked = locked;
         if (prev.ignition < 0) prev.ignition = ignition;
+        if (prev.charge == null) prev.charge = charge;
     }
 
     /** 肯定断了电 */
@@ -151,8 +173,7 @@ final class SceneLogic {
             if (s.fresh && s.ignition >= 4) hits.add(once("start", s.now, 60000));
             return hits;
         }
-        if (s.locked != null || s.guard != null || explicitLock) hits.add(ring(rule.step(s, p, going(), live(), !explicitLock), s.now));
-        else hits.add(byScreen(s, p));
+        shut(s, p, s.locked != null || s.guard != null || explicitLock ? ring(rule.step(s, p, going(), live(), !explicitLock), s.now) : byScreen(s, p), hits);
         filled &= !hits.contains("unlock");
         if (late(s, p, hits)) hits.add(once("unlock", s.now, 3500));
         boolean moved = !s.gear.equals(p.gear);
@@ -174,6 +195,53 @@ final class SceneLogic {
         if (s.ignition >= 0 && s.ignition < 4 && p.ignition >= 4) hits.add(once("off", s.now, 10000));
         return hits;
     }
+
+    /**
+     * 锁车的时候有没有没关好的。门、后备箱开着：先不响锁车音，等一会儿关上了就补响，还没关上就改成提醒。
+     * 门没关好时，有的车锁上又马上弹开，防盗不设、灯也不闪，认不出是人在锁车；所以断了电、车门锁落下过也算。
+     * @param r 车门锁判断出来的：lock、unlock、{@link #AUTO} 开头的，或者没有
+     */
+    private void shut(Snap s, Snap p, String r, List<String> hits) {
+        if (off(s) && !off(p)) stale = Boolean.TRUE.equals(s.door);
+        if (s.door != null && !s.door.equals(p.door)) stale = false;
+        List<String> open = new ArrayList<String>(s.open);
+        if (stale) open.remove("door");
+        boolean lock = "lock".equals(r), body = false;
+        for (String k : open) body |= !Topic.glass(k);
+        /* 锁上又马上弹开，是车自己开的，人还没按解锁 */
+        if ("unlock".equals(r) && body && ajarAt > 0 && s.now - ajarAt < BOUNCE) { r = null; held = false; }
+        if (!watch || "unlock".equals(r) || going()) {
+            ajarAt = glassAt = 0;
+            held = false;
+            hits.add(r);
+            return;
+        }
+        if (body && ajarAt == 0 && (lock || off(s) && Boolean.TRUE.equals(s.locked) && Boolean.FALSE.equals(p.locked))) {
+            ajarAt = s.now;
+            glassAt = 0;
+        }
+        if (lock && ajarAt > 0) { held = true; r = null; }
+        else if (lock) glassAt = open.isEmpty() ? 0 : s.now;
+        if (ajarAt > 0 && !body) {                                                   // 都关上了
+            ajarAt = 0;
+            if (held) {
+                r = "lock";
+                glassAt = open.isEmpty() ? 0 : s.now;
+            }
+            held = false;
+        }
+        hits.add(r);
+        if (ajarAt > 0 && s.now - ajarAt >= ajar || glassAt > 0 && s.now - glassAt >= GLASS) {
+            ajarAt = glassAt = 0;
+            held = false;
+            if (open.isEmpty()) return;
+            left = open;
+            hits.add(once("ajar", s.now, 3500));
+        }
+    }
+
+    /** 最近一次提醒的是哪几处 */
+    List<String> left() { return left; }
 
     /** 安全带、低电量：不看变化的那一下，看现在的样子，一趟提醒一次 */
     private void remind(Snap s, Snap p, List<String> hits) {
@@ -235,8 +303,10 @@ final class SceneLogic {
 
     /** 现在算是哪个挡：断电以后冒出来的不算。空 = 还不知道 */
     synchronized String gear() { return prev == null ? "" : prev.gear; }
-    /** 在 N 挡，还没到时候：过一会儿再来看 */
-    synchronized boolean soon() { return neutralAt > 0; }
+    /** 在 N 挡，还没到时候；锁车时有没关好的，正等着：过一会儿再来看 */
+    synchronized boolean soon() { return neutralAt > 0 || waiting(); }
+    /** 正等着看关没关好 */
+    synchronized boolean waiting() { return ajarAt > 0 || glassAt > 0; }
 
     /** 这台车报得出防盗 */
     void guarded(boolean b) { rule.guarded = b; }

@@ -9,7 +9,7 @@
 
 实时语音外放 · 九格预设音效库 · 方向盘语音键 / 悬浮球 / 扫码上传多种触发
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](../LICENSE-MIT)
 [![Platform](https://img.shields.io/badge/platform-Android%20Car%20Head%20Unit-blue)](#目标设备与约束)
 [![API](https://img.shields.io/badge/API-21%2B%20%7C%20target%2028-green)](#构建)
 [![Tests](https://img.shields.io/badge/tests-249%20passing-brightgreen)](#测试)
@@ -290,4 +290,4 @@ v1.1.0 起：窗口外触摸或检测到输入法显示时立即让焦，键盘�
 
 ## License
 
-[MIT](LICENSE) © 2026 car-outward-speaker contributors
+[MIT](../LICENSE-MIT) © 2026 car-outward-speaker contributors

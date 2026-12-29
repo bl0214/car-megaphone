@@ -47,6 +47,8 @@ public class VrKeyReceiver extends BroadcastReceiver {
     private static Context APP;
     /** Binder 起喊时刻：紧随其后的同一次 vr://long_press 广播（若有）据此去重 */
     private static volatile long lastBinderStartMs = -10000;
+    /** 广播起喊时刻 */
+    private static volatile long castAt = -10000;
 
     static boolean isEnabled(Context ctx) {
         return ctx != null && Cars.now(ctx).wheel > 0 && ctx.getSharedPreferences("cartalk", Context.MODE_PRIVATE).getBoolean(PREF_KEY, false);
@@ -55,6 +57,12 @@ public class VrKeyReceiver extends BroadcastReceiver {
     /** Binder 长按成立 → 起喊 */
     static void startFromBinder(Context ctx) {
         lastBinderStartMs = Fuse.now();
+        /* 按着的时候 Binder 才接上：广播已经为这一下开了麦，之后没有再看到按下，就不是「再次长按」 */
+        BallTalk t = BallTalk.CURRENT;
+        if (castAt > HardKeyBinderMonitor.downAt() && t != null && BallTalk.isLive() && "key".equals(t.src())) {
+            Log.w(TAG, "和广播是同一下长按，接着说");
+            return;
+        }
         startTalk(ctx);
     }
 
@@ -68,6 +76,7 @@ public class VrKeyReceiver extends BroadcastReceiver {
         if (Fuse.now() - lastBinderStartMs < 1200) return;
         /* 广播有时来得晚，人已经松手了。这时开麦就没有松手来关它 */
         if (HardKeyBinderMonitor.released()) { Log.w(TAG, "长按的广播来晚了，键已经松开，不开麦"); return; }
+        castAt = Fuse.now();
         startTalk(ctx);
     }
 

@@ -206,7 +206,7 @@ public class UploadServer {
             a.put(new JSONObject().put("id", s.id).put("name", s.name).put("sec", Math.round(s.dur * 10) / 10.0));
         }
         for (File f : songs()) {
-            if (!f.isFile() || !MusicLib.playable(f.getName())) continue;
+            if (!f.isFile() || !Formats.song(f.getName())) continue;
             b.put(new JSONObject().put("name", f.getName()).put("mb", Math.round(f.length() / 104857.6) / 10.0));
         }
         return TalkHost.ok().put("sounds", a).put("songs", b).put("music", TalkHost.get(ctx).musicOn()).put("app", Own.size(APP)).put("ver", AppVersion.TEXT);
@@ -362,7 +362,7 @@ public class UploadServer {
 
     /** 挑文件用 */
     interface Want { boolean ok(String name); }
-    static final Want SOUND = new Want() { @Override public boolean ok(String n) { return MusicLib.playable(n); } };
+    static final Want SOUND = new Want() { @Override public boolean ok(String n) { return Formats.song(n); } };
     static final Want PICTURE = new Want() { @Override public boolean ok(String n) { return n.toLowerCase().matches(".+\\.(jpe?g|png|webp|bmp|gif)"); } };
 
     public static JSONArray scanUsb(int maxDepth) {

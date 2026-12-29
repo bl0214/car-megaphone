@@ -25,7 +25,7 @@ final class CarLog {
             "slog2info 2>/dev/null | grep -iE 'LockSts|LockCar|lock cur|doorWarn|DoorSts|SysPowerMod|Antitheft|welcome|wakeup|keyless' | head -n 120"};
     /** 车门锁动了一下，前后还有哪些信号跟着动 */
     static final String[] LOCK_ASK = {"slog2info 2>/dev/null | grep -iE 'lock|theft|door|PowerMod|charg|gun|plug|trunk|tail|wake|sleep|keyless|TurnLmp' | tail -n 160"};
-    /** 充电枪插没插、在不在充，还没找到是哪个信号：和充电沾边的都记下来，多久以前的都要。同一种只在数字变了时留一行，电量那种一秒一行的只留最后一行 */
+    /** 充电枪认得对不对，别的车上还没核对过：和充电沾边的都记下来，多久以前的都要。同一种只在数字变了时留一行，电量那种一秒一行的只留最后一行 */
     static final String[] CHARGE_ASK = {"slog2info 2>/dev/null|awk '/ChargeShut/{next};/NewEnergy/{e=$0;next};tolower($0)~/charg|chrg|plug|obc|gun|battsta/{t=$0;$3=\"\";k=$0;gsub(/[0-9]/,\"\",k);if(s[k]!=$0){s[k]=$0;print t}};END{print e}'|tail -n 80"};
 
     /** 锁车、解锁时两边的灯也会一起闪一两下，这么久以内的不算双闪 */
@@ -43,6 +43,8 @@ final class CarLog {
 
     /** 空 = 还没听到过 */
     volatile Boolean locked, belted, door, charge;
+    /** 四个门、后备箱、车窗这些（{@link Topic#PARTS}）：开着是 true，没听到过的没有 */
+    private final Map<String, Boolean> open = new LinkedHashMap<String, Boolean>();
     /** 防盗设着没有，空 = 还没听到过；最近一次听到是什么时候 */
     volatile Boolean guard;
     volatile long guardAt;
@@ -114,10 +116,14 @@ final class CarLog {
             case "right": return lamp(right, left, on, now);
             case "belt": belted = on; break;
             case "door": door = on; break;
-            default: charge = on;
+            case "charge": charge = on; break;
+            default: open.put(r.what, on);
         }
         return know(r.what);
     }
+
+    /** 这一处开没开着，空 = 还没听到过 */
+    synchronized Boolean open(String part) { return open.get(part); }
 
     private boolean guard(boolean on, long now) {
         if (guard != null && guard != on) shook = now;

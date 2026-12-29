@@ -279,11 +279,12 @@ public final class Ai {
     }
 
     /** @param body null = 只是取东西 */
-    private Reply open(String path, byte[] body) throws IOException {
+    private Reply open(String path, final byte[] body) throws IOException {
         if (off) throw new Bad("已停止");
         try {
-            URL u = new URL(site.url + path);
-            return u.getProtocol().equalsIgnoreCase("https") ? safe(u, body) : plain(u, body);
+            final URL u = new URL(site.url + path);
+            if (!u.getProtocol().equalsIgnoreCase("https")) return plain(u, body);
+            return Net.run(new Net.Job<Reply>() { @Override public Reply run() throws IOException { if (off) throw new Bad("已停止"); return safe(u, body); } });
         } catch (IOException e) {
             shut(line);
             throw tell(e);

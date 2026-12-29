@@ -10,6 +10,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.Parcel;
 import android.os.RemoteException;
+import android.os.SystemClock;
 
 import com.car.talk.link.Log;
 
@@ -44,9 +45,13 @@ import com.car.talk.link.Log;
  *     同一幂等收尾，确保即使 code=1 被抢占也不会卡住。
  *   · 开关（vrkey_talk）关闭时只注册 code=6 且不吞键，完全不干预原车。
  *
+ * 什么时候接：软件一启动就接（early）。等按下了才接的话，那一下已经给了 Carlink，它会弹出来，
+ * 我们这边也只听到后半截。
+ *
  * 线程：bindService/注册必须在主线程；事件回调在 binder 线程池，起喊/收尾
  * 转主线程执行。代次号 gen 防多次 start/stop 累积连接，旧连接回调按 gen 丢弃。
- * 仅在 Binder 不可用时回退 VrKeyUpMonitor（老车机兼容）。
+ * Binder 不可用时回退 VrKeyUpMonitor（老车机兼容）。它会在车机上弹授权框，所以只在
+ * 真按下去、刚打开开关时才退过去；平时服务断了，系统会自己重连，重连就重新注册。
  */
 public final class HardKeyBinderMonitor {
     private static final String TAG = "HardKeyBinder";
@@ -59,6 +64,8 @@ public final class HardKeyBinderMonitor {
     /** 语音键的编号，照车型配置 */
     private static volatile int vrKey = 1005;
     private static final int READY_TIMEOUT_MS = 1500;
+    /** 车机开机这么久以内先不接，等系统自己的都起来。这期间真按下去了照样接 */
+    private static final int BOOT_MS = 60000;
 
     private static final Object LOCK = new Object();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -66,6 +73,10 @@ public final class HardKeyBinderMonitor {
     private static volatile boolean ready;
     private static volatile boolean swallowReady;
     private static volatile boolean binding;
+    /** 叫系统去接了，不一定接上；这一次接不上，要不要退到 USB 调试 */
+    private static boolean bound, adb;
+    /** 最近一次什么时候开始接的，还没到的是打算什么时候接 */
+    private static volatile long askedAt = -10000;
     private static Context app;
     private static IBinder svc;
     private static Runnable fallback;
@@ -73,7 +84,7 @@ public final class HardKeyBinderMonitor {
     private static volatile boolean longPressStarted;
     /** 键现在怎样：0 不知道 / 1 按着 / 2 松开了；上一次松开是什么时候 */
     private static volatile int key;
-    private static volatile long upAt = -10000;
+    private static volatile long upAt = -10000, downAt = -10000;
 
     private HardKeyBinderMonitor() { }
 
@@ -92,22 +103,43 @@ public final class HardKeyBinderMonitor {
     }
     private static void up() { key = 2; upAt = Fuse.now(); }
 
-    /** Binder 通道是否已注册成功（页面状态显示用） */
+    private static void down() { longPressStarted = false; key = 1; downAt = Fuse.now(); }
+    /** 最近一次看到键按下去是什么时候 */
+    static long downAt() { return downAt; }
+
+    /** Binder 通道是否已注册成功 */
     static boolean isReady() { return ready; }
+    /** 页面状态显示用：direct 接上了，wait 正在接，其余见 VrKeyUpMonitor */
+    static String status() { return ready ? "direct" : Fuse.now() - askedAt < READY_TIMEOUT_MS ? "wait" : VrKeyUpMonitor.status(); }
 
     /** code=1 吞键通道是否已就绪 */
     static boolean isSwallowReady() { return swallowReady; }
 
+    /** 软件启动时先接上，第一次长按就归我们。接不上就等按下时再说 */
+    static void early(Context ctx) {
+        if (!VrKeyReceiver.isEnabled(ctx) || Rescue.away(ctx)) return;
+        final Context c = ctx.getApplicationContext();
+        long wait = Math.max(0, BOOT_MS - SystemClock.elapsedRealtime());
+        askedAt = Fuse.now() + wait;
+        MAIN.postDelayed(new Runnable() {
+            @Override public void run() { if (VrKeyReceiver.isEnabled(c) && !Rescue.away(c)) doStart(c, false); }
+        }, wait);
+    }
+
+    /** 按下了，或者刚打开开关 */
     static void start(Context ctx) {
         final Context c = ctx.getApplicationContext();
+        if (!ready) askedAt = Fuse.now();
         MAIN.post(new Runnable() {
-            @Override public void run() { doStart(c); }
+            @Override public void run() { doStart(c, true); }
         });
     }
 
-    private static void doStart(Context c) {
+    private static void doStart(Context c, boolean adbToo) {
         synchronized (LOCK) {
-            if (binding || ready) return;
+            if (ready) return;
+            adb = adbToo || binding && adb;
+            if (binding) return;
             app = c;
             vrKey = Cars.now(c).wheel;
             final int myGen = ++gen;
@@ -124,6 +156,7 @@ public final class HardKeyBinderMonitor {
                 ok = false;
             }
             Log.w(TAG, "bindService → " + ok + " gen=" + myGen);
+            bound |= ok;
             if (!ok) {
                 binding = false;
                 fallbackToAdb(myGen);
@@ -134,7 +167,7 @@ public final class HardKeyBinderMonitor {
                     synchronized (LOCK) {
                         if (myGen != gen || ready) return;
                         binding = false;
-                        Log.w(TAG, READY_TIMEOUT_MS + "ms 未就绪 → 回退 ADB 松手监视");
+                        Log.w(TAG, READY_TIMEOUT_MS + "ms 未就绪");
                         fallbackToAdb(myGen);
                     }
                 }
@@ -153,11 +186,13 @@ public final class HardKeyBinderMonitor {
                     longPressStarted = false;
                     key = 0;
                     binding = false;
+                    askedAt = -10000;
                     if (fallback != null) { MAIN.removeCallbacks(fallback); fallback = null; }
-                    if (svc != null && app != null) {
+                    if (bound && app != null) {
                         try { app.unbindService(conn); } catch (Throwable ignore) { }
-                        svc = null;
                     }
+                    bound = false;
+                    svc = null;
                     VrKeyUpMonitor.stop();
                 }
             }
@@ -169,6 +204,7 @@ public final class HardKeyBinderMonitor {
         if (myGen != gen) return;
         ready = false;
         swallowReady = false;
+        if (!adb) { Log.w(TAG, "先不接，按下时再试"); return; }
         Log.w(TAG, "回退 ADB 松手监视");
         if (app != null) VrKeyUpMonitor.start(app);
     }
@@ -191,7 +227,7 @@ public final class HardKeyBinderMonitor {
                     Log.w(TAG, "注册成功 → scene=" + okScene + " default(吞键)=" + okDefault
                             + "，无需 ADB");
                 } else {
-                    Log.w(TAG, "注册失败 → 回退 ADB");
+                    Log.w(TAG, "注册失败");
                     fallbackToAdb(gen);
                 }
             }
@@ -203,8 +239,7 @@ public final class HardKeyBinderMonitor {
                 swallowReady = false;
                 key = 0;
                 svc = null;
-                Log.w(TAG, "服务断开 → 回退 ADB");
-                fallbackToAdb(gen);
+                Log.w(TAG, "服务断开，等系统重连");
             }
         }
     };
@@ -294,11 +329,10 @@ public final class HardKeyBinderMonitor {
                 throws RemoteException {
             int[] ev = parseEvent(data, true);
             if (ev != null) {
-                Log.w(TAG, "scene action=" + ev[0] + " keyCode=" + ev[1] + " repeat=" + ev[2]);
+                if (ev[0] != 2 || ev[2] < 3) Log.w(TAG, "scene action=" + ev[0] + " keyCode=" + ev[1] + " repeat=" + ev[2]);       // 按着的时候一秒报十几次，记个开头就行
                 if (ev[1] == vrKey && myGen == gen) {
                     if (ev[0] == 0) {
-                        longPressStarted = false;
-                        key = 1;
+                        down();
                         reclaimDefault(myGen);
                     } else if (ev[0] == 1) {
                         up();
@@ -339,8 +373,7 @@ public final class HardKeyBinderMonitor {
                     && VrKeyReceiver.isEnabled(app)) {
                 int action = ev[0];
                 if (action == 0 || action == 1) {
-                    longPressStarted = false;
-                    if (action == 0) key = 1; else up();
+                    if (action == 0) down(); else { longPressStarted = false; up(); }
                     /* 短按放行，原车语音助手照常工作 */
                 } else if (action == 2) {
                     eat = true;              // 长按重复：吞掉，挡住 Carlink / 原车 VR

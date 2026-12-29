@@ -22,6 +22,8 @@ git tag v1.9.0
 check "$(now)" "1.9.0 10900 1.9.0 no" "刚发布完：不再发"
 echo x > README.md; echo x > docs/a.md; mkdir -p car/test; echo x > car/test/T.java; put 只改说明和测试
 check "$(now)" "1.9.0 10900 1.9.0 no" "只改了说明和测试：不发"
+mkdir -p car/assets; echo x > car/assets/radio.json; put 换了电台地址
+check "$(now)" "1.9.0 10900 1.9.0 no" "只改了电台的单子：不发，车机自己会来取"
 echo b > car/src/A.java; put 修好了锁车不响
 check "$(now)" "1.9.0.1 10901 1.9.0 yes" "软件改过了：pre 号自己加一"
 check "$(v notes 1.9.0.1 1.9.0)" "$(printf -- '- 修好了锁车不响\n\n1.9.0 的改动：\n- 甲\n- 乙')" "CHANGELOG 没添新的：用提交的标题"

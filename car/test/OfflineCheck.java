@@ -482,8 +482,8 @@ public class OfflineCheck {
             check(Math.abs(WavUtil.outputGain() - 4.0) < 1e-9,
                     "音量 5 档线性增益 4.0（+12dB）");
             WavUtil.volumeLevel = WavUtil.VOLUME_DEFAULT;
-            check(WavUtil.VOLUME_DEFAULT == 6 && Math.abs(WavUtil.outputGain() - 4.8) < 1e-9,
-                    "默认 6 档线性增益 4.8（+13.6dB）",
+            check(WavUtil.VOLUME_DEFAULT == 7 && Math.abs(WavUtil.outputGain() - 5.6) < 1e-9,
+                    "默认 7 档线性增益 5.6（+15dB）",
                     "默认档=" + WavUtil.VOLUME_DEFAULT);
             WavUtil.volumeLevel = 10;
             check(Math.abs(WavUtil.outputGain() - 8.0) < 1e-9,

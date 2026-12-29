@@ -18,7 +18,8 @@ import org.json.JSONObject;
 import java.io.IOException;
 
 /**
- * 伴奏引擎：车里放原音质，车外同步放一份，麦克风的声音叠进车外那份里。
+ * 伴奏引擎。默认只在车里放，给 K 歌当伴奏（人声见 {@link Sing}）；
+ * 打开「放歌和唱歌」以后，车里放原音质，车外同步放一份，麦克风的声音叠进车外那份里。
  *
  * 怎么做到合拍：
  *   车里比车外早放两秒多。唱的人跟着车里的歌唱，人声带着「唱的那一刻歌放到哪」的位置，
@@ -46,6 +47,8 @@ final class MusicEngine {
     private final AudioManager am;
     private Object focusReq;
     private boolean pausedByFocus;
+    /** 只在车里放时，车机的麦克风一开就先停住，说完接着放 */
+    private boolean hush;
 
     private volatile MusicLib.Track track;
     private volatile MediaPlayer mp;
@@ -53,6 +56,8 @@ final class MusicEngine {
     private volatile MixTrack mix;
     private volatile MusicOut out;
     private volatile boolean playing, loading, ending, outOn;
+    /** 这首歌车外也放 */
+    private volatile boolean outside;
     private volatile int pausedMs, durMs;
     private volatile String error = "", outError = "";
     /** 每次换歌、暂停、拖动加一；旧的车外任务发现号码变了就自己收尾 */
@@ -88,7 +93,7 @@ final class MusicEngine {
         sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
         am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
         lib = new MusicLib(c);
-        level = sp.getInt("music_level", 6);
+        level = sp.getInt("music_level", WavUtil.VOLUME_DEFAULT);
         userAlignMs = sp.getInt("music_align", 0);
         lag = carLag = new Lag("music_lag_auto", sp.getInt("music_lag_auto", 0));
         phoneLag = new Lag("music_lag_phone", sp.getInt("music_lag_phone", carLag.ms + 90));    // 手机话筒、预读、网络加起来大约晚这么多，唱两句会自己校准
@@ -103,7 +108,7 @@ final class MusicEngine {
     boolean playing() { return playing; }
 
     /** 车外这会儿归伴奏用：喊话、音效都要叠到歌上，不能另起一路 */
-    boolean claims() { return (playing || loading || ending) && outError.length() == 0 && !TalkHost.isSandbox(); }
+    boolean claims() { return outside && (playing || loading || ending) && outError.length() == 0 && !TalkHost.isSandbox(); }
 
     void play(final String id) {
         h.post(new Runnable() {
@@ -131,7 +136,7 @@ final class MusicEngine {
     }
 
     void pause() {
-        h.post(new Runnable() { @Override public void run() { pausedByFocus = false; if (playing || loading || ending) doPause(); } });
+        h.post(new Runnable() { @Override public void run() { pausedByFocus = hush = false; if (playing || loading || ending) doPause(); } });
     }
 
     void step(final int d) {
@@ -189,7 +194,7 @@ final class MusicEngine {
             o.put("pos", posMs());
             o.put("dur", durMs > 0 ? durMs : t == null ? 0 : t.durMs);
             o.put("error", error);
-            o.put("out", TalkHost.isSandbox() ? "sandbox" : outError.length() > 0 ? "error"
+            o.put("out", !wide() ? "in" : TalkHost.isSandbox() ? "sandbox" : outError.length() > 0 ? "error"
                     : outOn ? "on" : playing ? "opening" : "off");
             o.put("out_error", outError);
             o.put("lag", outOn ? lagMs : 0);
@@ -203,13 +208,24 @@ final class MusicEngine {
 
     // ---------------------------------------------------------------- 车里
 
+    private boolean wide() { return sp.getBoolean("music_on", false); }
+
+    /** 只在车里放时，伴奏的音量自己调；往车外放时车里保持原样 */
+    void trim() {
+        MediaPlayer p = mp;
+        float v = outside ? 1 : Sing.get(app).songGain();
+        if (p != null) try { p.setVolume(v, v); } catch (IllegalStateException ignore) { }
+    }
+
     private void open(MusicLib.Track t, int fromMs) {
         gen++;
+        hush = false;
+        outside = wide();
         ending = false;
         playing = false;
         error = "";
         outError = "";
-        long rest = quietAt - loudAt < MOST_MS || TalkHost.isSandbox() ? 0 : quietAt + REST_MS - Fuse.now();
+        long rest = !outside || quietAt - loudAt < MOST_MS || TalkHost.isSandbox() ? 0 : quietAt + REST_MS - Fuse.now();
         if (rest > 0) {
             error = "连续播放太久，请 " + (rest + 999) / 1000 + " 秒后再放";
             return;
@@ -233,7 +249,7 @@ final class MusicEngine {
                 p.setOnErrorListener(new MediaPlayer.OnErrorListener() {
                     @Override public boolean onError(MediaPlayer x, int what, int extra) {
                         if (p != mp) return true;
-                        error = "歌曲播放失败（" + what + "）";
+                        error = Formats.bad(track.path);
                         doPause();
                         releasePlayer();
                         return true;
@@ -244,6 +260,7 @@ final class MusicEngine {
                 pcm = new SongPcm(app.getCacheDir(), t.path, durMs);
                 sp.edit().putString("music_last", t.id).apply();
             }
+            trim();
             requestFocus();
             if (Math.abs(mp.getCurrentPosition() - fromMs) > 30) {
                 mp.setOnSeekCompleteListener(new MediaPlayer.OnSeekCompleteListener() {
@@ -261,7 +278,7 @@ final class MusicEngine {
             Log.w(TAG, "打不开 " + t.path + ": " + e);
             loading = false;
             error = e instanceof IOException && e.getMessage() != null && e.getMessage().contains("找不到")
-                    ? e.getMessage() : "歌曲打不开，请换一首";
+                    ? e.getMessage() : new java.io.File(t.path).isFile() ? Formats.bad(t.path) : "找不到歌曲文件，U 盘可能已拔出";
             releasePlayer();
         }
     }
@@ -274,8 +291,20 @@ final class MusicEngine {
         loading = false;
         playing = true;
         voiceNext = -1;
-        startOutside(from * B & ~1, System.currentTimeMillis() + leadMs());
+        if (outside) { startOutside(from * B & ~1, System.currentTimeMillis() + leadMs()); return; }
+        h.removeCallbacks(polite);
+        h.postDelayed(polite, 300);
     }
+
+    private final Runnable polite = new Runnable() {
+        @Override public void run() {
+            if (outside || !playing && !hush) return;
+            boolean mic = TalkHost.get(app).micBusy();
+            if (mic && playing) { doPause(); hush = true; }
+            else if (!mic && hush) { open(track, pausedMs); return; }
+            h.postDelayed(this, 300);
+        }
+    };
 
     private void doPause() {
         MediaPlayer p = mp;

@@ -11,7 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 /**
  * 车门锁每动一下，不管响没响，把那前后车外系统打的有关的几行存下来，导出日志时一起带上。
  * 充电、开后备厢时锁怎么变，没有人录过；认错了一次，靠它就查得出是哪个信号。
- * 通电、断电时也记一回和充电有关的：插没插枪还没有现成的信号，要靠它找。只读，每次一两条命令。
+ * 通电、断电时也记一回和充电有关的，核对充电枪认得对不对。只读，每次一两条命令。
  */
 final class LockLog {
     private static final String TAG = "LockLog";

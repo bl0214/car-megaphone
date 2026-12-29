@@ -12,6 +12,7 @@ import com.car.talk.link.Backdrop;
 import com.car.talk.link.Book;
 import com.car.talk.link.Log;
 import com.car.talk.link.Mind;
+import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
 
 import org.json.JSONObject;
@@ -19,7 +20,7 @@ import org.json.JSONObject;
 import java.io.File;
 
 /** 整个手机端的中枢，进程里只有一个。界面关了它还在：话筒一直开着时靠它和 {@link MicService} 撑着 */
-final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
+final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.Ear {
     private static Hub I;
     static synchronized Hub get(Context c) {
         if (I == null) I = new Hub(c.getApplicationContext());
@@ -29,6 +30,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
     final Context app;
     final CarLink link;
     final Talker talker;
+    final Singer singer;
     final Files files;
     final Voice voice;
     /** 手机端自己的更新；替车机下的更新，下好就传过去 */
@@ -44,8 +46,10 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
 
     private Hub(Context c) {
         app = c;
+        Tell.load(c);
         link = new CarLink(c, this);
         talker = new Talker(c, link, this);
+        singer = new Singer(c, link, this);
         files = new Files(c, link, this);
         voice = new Voice(c);
         mine = new Update(c, "phone", new Update.Ear() {
@@ -101,7 +105,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
     private final Runnable rest = new Runnable() {
         @Override public void run() {
             if (ui != null) return;
-            if (talker.always() || files.busy() || CarLink.PAIR.equals(link.phase)) main.postDelayed(this, 8000);
+            if (talker.always() || singer.on() || files.busy() || CarLink.PAIR.equals(link.phase)) main.postDelayed(this, 8000);
             else link.close();
         }
     };
@@ -112,7 +116,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
     /** 换上新版要重启一下：等到没在说话、没在传，也没人正在点 */
     final Again.Host swap = new Again.Host() {
         @Override public boolean busy() {
-            return talker.on() || talker.recording() || files.busy() || cars.busy() || mind.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
+            return talker.on() || talker.recording() || singer.on() || files.busy() || cars.busy() || mind.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
         }
         @Override public Activity ui() { return ui; }
     };
@@ -139,9 +143,22 @@ final class Hub implements CarLink.Ear, Talker.Ear, Files.Ear, Twin.Ear {
 
     /** 从最近任务里划掉了 */
     void quit() {
+        singer.on(false);
         talker.always(false);
         talker.hold(false, true);
         link.close();
+    }
+
+    /** 麦克风一次只能给一边用。@return 没开成的原因 */
+    String sing(boolean on) {
+        if (on && !talker.allowed()) return "没有麦克风权限";
+        if (on) {
+            talker.always(false);
+            talker.hold(false, true);
+            talker.phraseStop();
+        }
+        singer.on(on);
+        return null;
     }
 
     // ---------------------------------------------------------------- 有变化告诉界面

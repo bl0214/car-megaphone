@@ -173,7 +173,6 @@ public class LoopCheck {
         double p = 0;
         for (double x : v) p = Math.max(p, Math.abs(x));
         for (int i = 0; i < v.length; i++) v[i] /= p;
-        Loud.strength = 2;
         loop(v);
         talking(v);
         trim(v);
@@ -209,7 +208,7 @@ public class LoopCheck {
         for (Thread t : ts) t.join();
         double[] mix = script(v, -34), nz = noise(mix.length, -65, 5);
         for (int i = 0; i < mix.length; i++) mix[i] += nz[i];
-        double send = active(Rates.doubles(Render.out(new Clip(Trim.orAll(WavUtil.clean(Rates.bytes(Rates.convert(mix, R, 16000)), 16000), 16000), 16000, true), 1, 1, R)));
+        double send = active(Rates.doubles(Render.out(new Clip(Trim.orAll(WavUtil.clean(Rates.bytes(Rates.convert(mix, R, 16000)), 16000), 16000), 16000, true), 10, R)));
         for (int i = 0; i < all.length; i++) {
             check(now[i][1] <= all[i][4] && now[i][2] <= all[i][5] && now[i][0] > send - 6.5,
                     String.format("%s：%.1f dB（1.6.0 是 %.1f，松手播出 %.1f），吞字 %.1f%%，停下来还在响 %.1f%%（1.6.0 是 %.1f%%）", name[i], now[i][0], was[i][0], send, now[i][1], now[i][2], was[i][2]));

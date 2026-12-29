@@ -8,18 +8,19 @@
 
 | 目录 | 内容 |
 |---|---|
-| `car/` | 车机端。界面在 `assets/ui/`，接口是 `TalkHost.java` 的 `/api/*`，自带的车型配置在 `assets/cars/` |
+| `car/` | 车机端。界面在 `assets/ui/`，接口是 `TalkHost.java` 的 `/api/*`，自带的车型配置在 `assets/cars/`，自带的电台在 `assets/radio.json` |
 | `phone/` | 手机端。界面在 `assets/ui/`，接口在 `Host.java` |
 | `shared/` | 两端共用的代码 |
 | `cars/` | 在线车型配置，格式见 [cars.md](cars.md) |
-| `tools/` | 打包、发布、下载工具，生成字体、行车语、背景图、图标和截图；`tools/report/` 是上报问题的收件工具，见 [report.md](report.md) |
+| `tools/` | 打包、发布、下载工具，生成字体、行车语、背景图、图标和截图；`tools/leak.py` 检查源码和安装包里有没有个人信息 |
 | `docs/` | 文档和截图 |
 
 `shared/` 里的主要类：
 
 | 类 | 作用 |
 |---|---|
-| `Wire`、`Pair` | 局域网协议、配对 |
+| `Wire`、`Pair`、`Beam` | 局域网协议、配对、K 歌话筒的声音包 |
+| `Net` | 联网出错时重来，见[网络](#注意事项) |
 | `Update` | 检查和下载更新 |
 | `Shell`、`Runs`、`Again`、`Own` | 免安装更新 |
 | `Log`、`Journal` | 运行记录、操作记录 |
@@ -62,7 +63,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 |---|---|
 | 换了版本号 | 按新版本号发布，如 1.9.0 |
 | 版本号不变，软件有改动 | 自动加 pre 号，如 1.9.0 pre1 |
-| 只改文档、测试、流程、`cars/` | 只测试，不发布 |
+| 只改文档、测试、流程、`cars/`、`car/assets/radio.json` | 只测试，不发布 |
 
 - **换版本号**：运行 `bash tools/version.sh stamp 1.10.0 11000`，会修改两个 `AndroidManifest.xml` 和 `AppVersion.java`，再在 `CHANGELOG.md` 加一节。`versionCode` = 主版本×10000 + 次版本×100 + 修订号×10
 - **更新说明**：取 `CHANGELOG.md` 里对应的一节。发 pre 版时，新添的几条排在最前面；没有添加就用提交标题
@@ -82,6 +83,24 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 软件只接受这把密钥签名的新版。密钥要另外备份，丢失后已安装的用户无法更新。不要发给任何人，GitHub 账号要开启两步验证。
 
 没有设置这两项时，Actions 用临时密钥打包，不发布。
+
+### 上报的地址
+
+上报问题用的地址和凭证不写在源码里。`shared/tell.txt` 是加密过的，只有正式签名密钥打得开。`tools/pack.py` 打包时把它换成用证书加密，放进安装包的 `assets/tell`，软件启动时由 `Tell.load` 打开。
+
+用自己的密钥打包时没有这一份：手机端改为打包日志由用户自己发送，车机端不显示上报。
+
+### 许可证
+
+从 1.10.0 起是 PolyForm Noncommercial 1.0.0（`LICENSE`），禁止商用。来自 car-outward-speaker 的部分仍是 MIT（`LICENSE-MIT`），这份声明不能删。两份都会放进安装包的 `assets/`。
+
+## 个人信息
+
+推送后 `tools/leak.py` 会检查仓库里的每个文件和打好的安装包：邮箱、手机号、网卡地址、车架号、电脑上的路径、密钥和凭证。查到就不发布。
+
+- 测试数据要编造：手机号用 `13812345678`，网卡地址用 `02:` 开头，车架号用 `LTEST` 开头，邮箱用 `example.com`
+- 不要直接粘贴用户的日志。日志包、密钥放在 `keys/` 或仓库外面
+- 作者公开的联系方式只写在 `credit.js` 里
 
 ## 免安装更新
 
@@ -106,13 +125,14 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 坦克 400 的标准车辆属性是样板数据：厂牌为 `Toy Vehicle`，挡位一直是 P，电量一直是 100%。`VehicleMonitor` 识别到这种情况后不使用标准属性。真实信号在车外系统的日志里（`slog2info`，只读）。
 
-哪一行是什么信号写在车型配置里，格式见 [cars.md](cars.md)。坦克 400 的那份按 2026 年 12 月 27、28 日两台实车的日志编写。要点：
+哪一行是什么信号写在车型配置里，格式见 [cars.md](cars.md)。坦克 400 的那份按 2026 年 12 月 27 日到 29 日的实车日志编写。要点：
 
 - 车门锁：`DoorLockSts` 为 1 已锁，2、3 未锁。仪表转述的 `lock cur` 相反，0 为已锁
 - 防盗：`AntitheftSts` 为 2 设防，0 解除。原车的锁车音按它播放
 - 转向灯：在车外锁车、解锁时两边同时闪，比车门锁早 0.1 秒，车辆休眠时早 2 秒；自动落锁、开锁不闪
 - 挡位：`TGS_LEVER` 为 0 是 P，5 是 D，7 是 R，两台车都核对过；6 为 N、8 为手动模式是推断的；14、15 是断电后的无效值
-- 充电枪：还没有找到对应的信号
+- 车门、后备箱：`DrvDoorSts`、`PassengerDoorSts`、`RRDoorSts`、`TrunkSts` 为 1 打开，0 关闭，熄火后也有。左后车门按 `65578` 那一行推断。车窗、天窗、引擎盖在日志里还没找到，要在车上识别
+- 充电枪：`OBC_ConnectSts` 为 1 已插，0 未插，熄火后也有，两台车都核对过。只在变化时和车机启动时输出一次。仪表的插枪提示音那几行只在通电时有，不能用
 
 处理流程：
 
@@ -131,6 +151,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 - 锁车、解锁要车门锁和防盗一致才响。只看车门锁会误判：行车自动落锁、停车自动开锁都会变化。充电时可能不设防，改看转向灯是否同时闪。读不到防盗的车，看是否断电
 - 断电后读到的挡位一律不用（`SceneLogic.trust`）
+- 没关好：锁车时有车门、后备箱、引擎盖开着，先不放锁车音，过 `timing.ajar` 再看一遍，还开着就触发 `ajar`；只有车窗、天窗开着的，锁车音照常响，8 秒后再提醒（升窗要几秒）
 - 车机启动比车外系统晚二十多秒。`BootReceiver` 收到开机广播后，`LogTail.ahead` 先登录读取，再交给 `CarState`
 - 增加一种可识别的信号：在 `Topic` 里加一行，在 `tools/make-phrases.py` 里写提示语并生成声音，在 `learn.js` 里写说明
 - 增加一条日志规则：写进车型配置，再把日志原文加进 `PureCheck` 的 `log` 组
@@ -160,6 +181,36 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 | `from` | `built` 软件自带，`seed` 其他车主提供，`learn` 识别得到，`pick` 手动选择，`ai` AI 选择 |
 | `at`、`n`、`state` | 保存时间、触发次数、状态：空为正常，`bad` 不对，`gone` 已删除 |
 
+## 自动播放
+
+| 类 | 作用 |
+|---|---|
+| `AutoRule` | 一条设置，判断到没到时间和地点。不碰系统，在 `AutoCheck` 里测试 |
+| `AutoPlay` | 听通电和定位，播放、断线重连、让出声音 |
+| `Radio` | 电台和播客：自带的单子、搜索、读取节目 |
+
+- 自带的电台和播客写在 `car/assets/radio.json`。地址失效时直接改这个文件，`rev` 改成当天日期，推送后车机一天内会取到，不用发新版
+- 只能用 https 地址，系统不允许这个软件连接 http
+- 电台和播客不能放到车外，连续播放会损坏喇叭
+- 定位权限是 1.10.0 加的，写在 `tools/pack.py` 的 `LATER` 里，不影响清单编号。没有这项权限时，页面会提示重新安装
+- 位置不写进日志，也不上报
+
+## 车里 K 歌
+
+| 类 | 作用 |
+|---|---|
+| `Singer`（手机） | 录音、发送。48 kHz 单声道，10 毫秒一包 |
+| `Sing`（车机） | 接收、混合、播放到车内音响 |
+| `SingIn` | 一支话筒的接收缓冲：按网络抖动调整等待时间，丢包时补上 |
+| `SingFx` | 去噪、防啸叫、混响、限幅 |
+
+- 每支话筒是一条单独的连接，配对和主连接相同。发 `{"open":"mic"}`，车机回答 `{"t":"mic","id":编号,"port":端口}`，或 `{"t":"bye","why":原因}`
+- 声音走 UDP（`Beam`，默认端口 18289），每包用这次连接的密钥加密。UDP 不通时自动改走 TCP
+- 手机每秒发一次 `ping`，车机 6 秒收不到就断开
+- 主连接已被占用时，车机回答的 `bye` 带 `"full":true`，手机仍可以当话筒
+- 车机版本低于 1.10.0 时不要发 `{"open":"mic"}`，先看状态里有没有 `sing`
+- 修改 `SingIn`、`SingFx` 后运行 `car/test/pure_test.sh sing`
+
 ## 日志
 
 - 用 `com.car.talk.link.Log`，不要用 `android.util.Log`，后者无法导出。用户的操作用 `Log.did` 记录
@@ -180,7 +231,8 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 - 车机的 WebView 是 Chromium 66，不支持 flex 的 `gap`、`clamp()`、`?.`、`??`，`contract_test.js` 会检查
 - 同一页的脚本共用全局变量，动作和函数不能重名，`tools/dups.js` 会检查
-- `back.js`、`guide.js`、`jig.js`、`learn.js`、`mind.js` 两端各有一份，内容必须一致。首页卡片的 `home.js` 只有车机端有
+- `auto.js`、`back.js`、`credit.js`、`guide.js`、`jig.js`、`learn.js`、`mind.js` 两端各有一份，内容必须一致。首页卡片的 `home.js` 只有车机端有
+- 使用声明、参考的项目、贡献者写在 `credit.js`，首次安装和每次更新后弹出一次。有新的人提交代码时，把名字加进 `PEOPLE`，`contract_test.js` 会和提交记录核对
 - `back.js` 的裁剪换算要和 `Fit.java` 一致，用 `car/test/fit.txt` 核对。背景视频由原生画在网页下面，网页背景要透明
 - 界面、文档里提到的页面路径要真实存在，`contract_test.js` 会检查。改了界面名称，`Manual` 也要改
 
@@ -202,6 +254,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 网络：
 
 - 车机能访问 `api.github.com`，不能访问 `github.com` 的下载地址，系统的下载管理器也不可用，所以更新走接口的附件地址
+- 安卓 9 的 `MediaPlayer` 在播放网上的声音时被释放，会弄坏整个进程共用的网络缓冲，之后的 `HttpURLConnection` 会抛数组越界。所有联网都要套 `Net.run`，`contract_test.js` 会检查
 - GitHub 接口未登录时每小时限 60 次，只在打开软件或用户点击时查询，不要改成定时
 - 发布的文件名由 `Update.apk` 决定。1.8.0 pre1 和更早的版本只认 `CarTalk-…`，`publish.sh` 会多传一份，不要去掉
 

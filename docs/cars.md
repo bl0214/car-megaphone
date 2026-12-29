@@ -48,7 +48,7 @@
 
 | 字段 | 说明 |
 |---|---|
-| `format` | 固定为 `1` |
+| `format` | `1` 或 `2`。用到 `doorfl` 到 `roof` 这些信号的写 `2`，1.10.0 以前的软件会提示先更新 |
 | `id` | 编号，和文件名一致。小写字母、数字、短横线，3～48 个字符 |
 | `name` | 车型和年款，最多 40 字 |
 | `short` | 短名称，最多 12 字。可省略 |
@@ -76,7 +76,7 @@
 
 ### `lines` 日志规则
 
-说明车外日志（`slog2info`）的哪一行是什么信号，最多 48 条。
+说明车外日志（`slog2info`）的哪一行是什么信号，最多 64 条。
 
 ```json
 {"what": "lock", "prog": "avasSvr", "line": "[signalAdapter]*_DoorLockSts value:{v}$", "on": "1", "off": "2+", "find": "DoorLockSts"}
@@ -103,7 +103,10 @@
 | `gear` | 挡位 | `P`、`R`、`N`、`D`，至少写 `R` |
 | `left`、`right` | 转向灯 | `on` 亮，`off` 灭 |
 | `belt` | 主驾安全带 | `on` 已系，`off` 未系 |
-| `door` | 车门 | `on` 打开，`off` 关闭 |
+| `door` | 车门，不分是哪个 | `on` 打开，`off` 关闭 |
+| `doorfl`、`doorfr`、`doorrl`、`doorrr` | 主驾、副驾、左后、右后车门 | `on` 打开，`off` 关闭 |
+| `trunk`、`hood` | 后备箱、引擎盖 | `on` 打开，`off` 关闭 |
+| `winfl`、`winfr`、`winrl`、`winrr`、`roof` | 四个车窗、天窗 | `on` 没关好，`off` 关好 |
 | `charge` | 充电枪 | `on` 已插，`off` 未插 |
 | `speed` | 车速，km/h | 直接读数 |
 | `battery` | 动力电池电量，% | 直接读数 |
@@ -122,6 +125,7 @@
 | `hazard` | `2500` | 两边一起闪多久算双闪 |
 | `ask` | `1500` | 车门锁变化后，等待防盗信号的时间 |
 | `flash` | `3000` | 转向灯最多比车门锁早亮多久 |
+| `ajar` | `2500` | 锁车后等多久再看有没有关好 |
 
 ### `noise` 忽略的日志
 

@@ -53,6 +53,7 @@ async function shot(name) {
   const r = await send('Page.captureScreenshot', {format: 'png'});
   fs.writeFileSync(path.join(out, name + '.png'), Buffer.from(r.data, 'base64'));
   shaken = true;
+  if (await js(`!!document.querySelector('path[d="undefined"]')`)) check(false, name + ' 里有没画的图标');
 }
 function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
 const doing = d => `[data-do="${d}"]`, text = sel => js(`(document.querySelector(${JSON.stringify(sel)})||{textContent:''}).textContent`);
@@ -307,7 +308,51 @@ const STEPS = {
     const tabs = () => js(`[].filter.call(document.querySelectorAll('#rail [data-tab]'),function(b){return b.offsetWidth}).map(function(b){return b.textContent}).join()`);
     await js('refresh()');
     await sleep(200);
-    check(!/唱歌/.test(await tabs()) && (await tabs()).split(',').length === 4, '放歌和唱歌平时关着，左边没有这一页');
+    check((await tabs()).split(',').length === 5 && !await js('S.music'), '左边五页都在，歌默认只在车里放');
+    /* ---- 只在车里：手机当话筒 ---- */
+    await tap('[data-tab=song]');
+    await sleep(300);
+    check(!await js(`!!document.querySelector('#mic')`) && /当话筒唱/.test(await text('.crew')) && !await js(`!!document.querySelector('.keys [data-do=align]')`), '没有手机时说明怎么连；没有「开麦唱」和「人声对齐」');
+    await shot('sing-none');
+    await tap(doing('phone'));
+    await sleep(700);
+    check(await js(`!!document.querySelector('#sheet .qrs')`), '能直接看手机端的二维码');
+    await js('closeSheet()');
+    await tap('.songs .item', 1);
+    await sleep(300);
+    check(await js('__mock.d.music.playing') && await js('M.out') === 'in' && /dry/.test(await js(`document.querySelector('#stop').className`)), '不用确认就能放，左下角不是车外有声音的橙色');
+    await js(`__mock.join('小米 14 Ultra',118)`);
+    await js('refresh();pullSong(false)');
+    await sleep(200);
+    check(await js(`document.querySelectorAll('.crew .singer').length`) === 2 && /晚 0\.12 秒/.test(await text('.crew')) && /还能连 3 部/.test(await text('.crew')), '接上一部手机：名字、晚多少、还能连几部');
+    await shot('sing-one');
+    await js(`__mock.join('后排的 iPad 不是手机名字很长很长很长',96);__mock.join('Mate 60');__mock.join('妈妈的手机',143);__mock.d.sing.mics[1].on=true;__mock.d.sing.mics[3].hot=true;refresh();pullSong(false)`);
+    await sleep(200);
+    check(await js(`document.querySelectorAll('.crew .singer').length`) === 4 && await js(`document.querySelectorAll('.crew .singer.on').length`) === 1 && /有啸叫/.test(await text('.crew')) && !/还能连/.test(await text('.crew')), '四部都接上：谁在唱亮着，啸叫的写明');
+    await shot('sing-four');
+    await tap('.crew .singer button', 2);
+    await sleep(400);
+    check(await js(`document.querySelectorAll('.crew .singer:not(.free)').length`) === 3 && await js('__mock.d.sing.mics.length') === 3, '点叉关掉一支');
+    for (const [k, v] of [['k_song', 5], ['k_vol', 9], ['k_echo', 2]]) {
+      const [x0, y0, w] = await js(`(function(r){return [r.left,r.top+r.height/2,r.width]})(document.querySelector('[data-lvl=${k}]').getBoundingClientRect())`);
+      await touch('touchStart', x0 + w * v / 10, y0);
+      await touch('touchEnd');
+      await sleep(60);
+    }
+    check(await js(`[__mock.d.sing.song,__mock.d.sing.vol,__mock.d.sing.echo].join()`) === '5,9,2' && !await js(`!!document.querySelector('.desk .lvl.hot')`), '伴奏、人声、混响分开调；车里的不提醒伤喇叭');
+    await tap('.songs .item', 1);
+    await sleep(200);
+    check(/K 歌话筒开着/.test(await text('#stop')) && !await js('__mock.d.music.playing'), '歌停了，左下角写着话筒还开着');
+    await tap('#stop');
+    await sleep(300);
+    check(await js('__mock.d.sing.mics.length') === 0 && /当话筒唱/.test(await text('.crew')), '点停止，话筒都关掉');
+    /* ---- 车里车外一起放 ---- */
+    await tap(doing('where:out'));
+    await sleep(700);
+    check(/可能损坏/.test(await text('#sheet')) && !await js('S.music'), '换成车里车外，先说清楚会伤喇叭');
+    await tap(doing('close'));
+    await sleep(200);
+    check(await js(`document.querySelector('.where .cur').textContent`) === '只在车里', '取消就还是只在车里');
     await tap('[data-tab=setup]');
     await tap(doing('page:horn'));
     await shot('music-off');
@@ -317,16 +362,17 @@ const STEPS = {
     const b = await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return [e.textContent,e.getBoundingClientRect().left]})`);
     check(b.map(x => x[0]).join() === '取消,我知道风险，打开' && b[0][1] < b[1][1] && !await js('S.music'), '打开前先说清楚会伤喇叭，再点一次才算');
     await tap(doing('close'));
-    check(!await js('__mock.d.set.music_on') && !/唱歌/.test(await tabs()), '不打开就还是关着');
+    check(!await js('__mock.d.set.music_on'), '不打开就还是关着');
     check(/需要确认/.test(await js(`__mock.api.settings({music_on:true}).error`)), '没确认过，原生也不让开');
     await tap(doing('music:1'));
     await sleep(700);
     await tap(doing('musicOn'));
     await sleep(300);
     await shot('music-on');
-    check(await js('S.music') && /唱歌/.test(await tabs()), '确认以后左边出现「唱歌」');
+    check(await js('S.music'), '确认以后才打开');
     await tap('[data-tab=song]');
     await sleep(300);
+    check(await js(`document.querySelector('.where .cur').textContent`) === '车里车外' && await js(`!!document.querySelector('#mic')&&!!document.querySelector('.keys [data-do=align]')`), '「唱歌」换成车里车外一起放，有「开麦唱」');
     await shot('song-idle');
     await js('__mock.d.store=false;refresh()');
     await sleep(200);
@@ -362,7 +408,7 @@ const STEPS = {
     await sleep(400);
     await js(`api('settings',{music_on:false}).then(refresh)`);
     await sleep(300);
-    check(await js('tab') === 'talk' && !/唱歌/.test(await tabs()) && !await js('__mock.d.music.playing'), '在手机上关掉：歌停了，这一页也收起来');
+    check(await js('tab') === 'song' && await js(`document.querySelector('.where .cur').textContent`) === '只在车里' && !await js('__mock.d.music.playing') && await js(`!!document.querySelector('.crew')`), '在手机上关掉：歌停了，换回只在车里');
     await tap('[data-tab=setup]');
     await tap(doing('page:horn'));
     await tap(doing('music:1'));
@@ -381,7 +427,7 @@ const STEPS = {
     await shot('scene-reverse');
     await tap(doing('sceneSound:chime:b04.pcm'));
     await sleep(100);
-    check(await js('__mock.scene.list[2].sound') === 'chime:b04.pcm' && await js('__mock.d.cabin') === 'chime:b04.pcm', '选声音：选中并在车里放一遍');
+    check(await js('__mock.of("reverse").sound') === 'chime:b04.pcm' && await js('__mock.d.cabin') === 'chime:b04.pcm', '选声音：选中并在车里放一遍');
     await tap(doing('sceneOn.drive:1'));
     check(await js(`__mock.scene.list.filter(function(x){return x.key==='drive'})[0].on`), '开关场景');
     await tap(doing('sceneTest:drive'));
@@ -395,8 +441,29 @@ const STEPS = {
     check(!await js('__mock.d.now') && await js('S.inside') === '安全带' && await js(`document.querySelector('#stop').className`) === 'live dry', '安全带默认在车里响，左下角能停');
     await tap(doing('sceneOut:1'));
     await sleep(100);
-    check(await js('__mock.scene.list[3].out') === true && !!await js(`document.querySelector('.foot .go')`), '可以改成在车外响');
+    check(await js('__mock.of("belt").out') === true && !!await js(`document.querySelector('.foot .go')`), '可以改成在车外响');
     await tap(doing('sceneOut:0'));
+    await tap(doing('scene:reverse'));
+    await tap(doing('sceneOut:0'));
+    await sleep(100);
+    check(await js('__mock.of("reverse").out') === false && /循环响，最多 90 秒/.test(await text('.detail .top')) && /车里试一下/.test(await text('.detail > .foot')), '每个场景都能改成在车里响');
+    await tap(doing('sceneOut:1'));
+    await tap(doing('scene:off'));
+    check(/请带好手机，关好车窗/.test(await text('.detail .tell')) && await text('.detail > .foot .seg .cur') === '车里', '熄火默认在车里响，说清楚原车也有提醒');
+    await shot('scene-off');
+    await tap(doing('scene:ajar'));
+    await sleep(100);
+    await shot('scene-ajar');
+    check(await js(`document.querySelectorAll('.detail .now>button').length`) === 11 && await text('.detail .now .cur') === '后备箱开着' && !await js(`!!document.querySelector('.detail .top [data-do^="learn:"]')`), '没关好：十一处现在开着还是关着，一处一格');
+    await tap(doing('learn:winfl'));
+    await shot('sheet-learn-winfl');
+    check(/关窗前先看窗边/.test(await text('#sheet')) && /打开主驾车窗/.test(await text('.steps')), '点一格就去识别那一处');
+    await tap(doing('learnOp:start'));
+    check(await till(`/识别成功，已启用/.test($('#sheet').textContent)`), '车窗也认得出');
+    await js('goBack()');
+    await sleep(100);
+    check(await text(doing('learn:winfl')) === '主驾车窗关着', '认出来就看得到开着还是关着');
+    await tap(doing('scene:belt'));
     await tap(doing('learn:belt'));
     await shot('sheet-learn-belt');
     await tap(doing('learnOp:start'));
@@ -409,12 +476,16 @@ const STEPS = {
     await shot('scene-low');
     await tap(doing('sceneAt:30'));
     await sleep(100);
-    check(await js('__mock.scene.list[4].at') === 30, '低电量改成 30%');
+    check(await js('__mock.of("low").at') === 30, '低电量改成 30%');
     await tap(doing('perm'));
     await js(`api('scene').then(gotScene)`);
     await sleep(100);
     check(!await js(`document.querySelector('.detail [data-do=perm]')`), '允许读电量以后按钮消失');
+    await tap(doing('scene:charge'));
+    check(/深度睡眠，这时插枪不会响/.test(await text('.detail .scroll')), '充电：说清楚什么时候不响');
+    await shot('scene-charge');
     await tap(doing('scene:lock'));
+    check(!await js(`!!document.querySelector('.detail .tell')`), '别的场景没有这句');
     await tap(doing('learn:lock'));
     await shot('sheet-learn');
     await js('__mock.d.nolearn=true');
@@ -447,7 +518,7 @@ const STEPS = {
     /* 车辆信号、试车 */
     await tap(doing('scene:'));
     await shot('scene-car');
-    check(await text('.detail h1') === '车辆信号' && await js(`document.querySelectorAll('.now>div').length`) === 7 && await js(`document.querySelectorAll('.did').length`) === 4 && await js(`[].every.call(document.querySelectorAll('.did .n'),function(x){return /^(\\d+ 月 \\d+ 日 )?\\d{1,2}:\\d\\d:\\d\\d$/.test(x.textContent)})`), '车辆信号：现在读到什么，最近几点几分认出了什么');
+    check(await text('.detail h1') === '车辆信号' && await js(`document.querySelectorAll('.now>div').length`) === 11 && await js(`document.querySelectorAll('.did').length`) === 4 && await js(`[].every.call(document.querySelectorAll('.did .n'),function(x){return /^(\\d+ 月 \\d+ 日 )?\\d{1,2}:\\d\\d:\\d\\d$/.test(x.textContent)})`), '车辆信号：现在读到什么，最近几点几分认出了什么');
     await tap(doing('trial:1'));
     await sleep(200);
     await shot('scene-trial');
@@ -748,6 +819,35 @@ const STEPS = {
     check(await js('goBack()') === true && await on() === '' && !await full(), '按返回，排完了');
     await js('refresh()');
   },
+  /* 使用声明：每一版第一次打开都弹，排在引导和更新的前面，看过就不再出来 */
+  async notice() {
+    const base = 'http://127.0.0.1:' + HTTP + '/?bg=0', kind = () => js('sheetKind'), body = () => text('#sheet .body');
+    check(await kind() === '', '这一版看过的不再出来');
+    await go(base + '&notice=1&guide=1&new=1', '#sheet .nt'); await sleep(300); await shot('notice');
+    const s = await body();
+    check(/免费分享的开源软件，严禁一切商业盈利行为。如有任何收费均为侵权行为/.test(s) && await js(`document.querySelector('#sheet .body').textContent.indexOf(AUTHOR.web)>0&&document.querySelector('#sheet .body').textContent.indexOf(AUTHOR.mail)>0`), '写着免费、不许收费，还有作者的主页和邮箱');
+    check(await js(`WORKS.every(function(x){return document.querySelector('#sheet .works').textContent.indexOf(x[0]+x[1])>=0})&&PEOPLE.every(function(p){return document.querySelector('#sheet .works').textContent.indexOf(p)>0})`), '参考的项目和贡献者都列出来');
+    check(await js(`(function(){var s=document.querySelector('#sheet').getBoundingClientRect(),b=document.querySelector('#sheet .body'),i=document.querySelector('.who img');return s.top>=0&&s.bottom<=innerHeight&&b.scrollHeight<=b.clientHeight+1&&i.naturalWidth===264&&i.offsetWidth>200&&[].every.call(document.querySelectorAll('.who p,.nt .told'),function(e){return e.scrollWidth<=e.clientWidth+1})})()`), '一屏放得下，二维码清楚，邮箱没切掉');
+    check(!await js('GD.on'), '引导先等着');
+    await js(`askWas=S.phone.ask;__mock.d.phone.ask={id:'x1',name:'小米 14',code:'1234'};refresh()`); await sleep(300);
+    check(await kind() === 'ask' && !await js('__mock.d.noticed'), '正看着，来了手机配对：先答那个，不算看过');
+    await js(`__mock.d.phone.ask=null;refresh()`);
+    check(await till(`sheetKind==='notice'`), '答完接着弹');
+    await js(`noticeSheet();document.querySelector('#sheet .nt .foot .btn').click()`); await sleep(100);
+    check(await kind() === 'notice' && !await js('__mock.d.noticed'), '刚弹出来那一下点不动，免得没看就关了');
+    await sleep(700); await tap('#sheet .nt .foot .btn');
+    check(await till('__mock.d.noticed&&GD.on'), '点了知道了：记下来，接着是引导');
+    await tap(doing('guide:end'));
+    check(await till(`sheetKind==='update'`), '最后才问更新');
+    await go(base + '&notice=1&talking=1', '#stage'); await sleep(500);
+    check(await kind() === '' && !await js('__mock.d.noticed'), '正在喊话：先不弹');
+    await js('__mock.d.talk.on=false;refresh()');
+    check(await till(`sheetKind==='notice'`), '说完了再弹');
+    await sleep(700); await js('goBack()');
+    check(await till('__mock.d.noticed') && await kind() === '', '按返回键关掉也算看过');
+    await js('refresh()'); await sleep(200); check(await kind() === '', '关掉以后不再出来');
+    await go(base + '&notice=1&theme=light', '#sheet .nt'); await sleep(300); await shot('notice-light');
+  },
   /* 第一次打开的引导：每一步都放得下，能进能退，跳过也算看过 */
   async guide() {
     const base = 'http://127.0.0.1:' + HTTP + '/?bg=0', step = () => js('GD.on?GD.at+1:0'), next = doing('guide:1');
@@ -874,7 +974,7 @@ const STEPS = {
     await tap('[data-tab=scene]');
     await sleep(300);
     const names = await js(`C.list.map(function(x){Do.scene(x.key);var b=document.querySelector('.detail .top [data-do^="learn:"]');return x.name+'='+(b?b.textContent:'')})`);
-    check(names.length === 15 && names.every(x => /=(重新)?识别\S+信号$/.test(x)), '十五个场景都能识别', names.join(' '));
+    check(names.length === 16 && names.every(x => x === '没关好=' || /=(重新)?识别\S+信号$/.test(x)), '十六个场景都能识别', names.join(' '));
     await tap(doing('scene:left'));
     await shot('learn-left');
     await tap(doing('learn:left'));
@@ -989,10 +1089,10 @@ const STEPS = {
     await send('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13});
     check(await till(`MD.turns.length===4&&!MD.busy`) && !await js(`$('#mask').className`), '自己打字问，回车就行');
     check(await js(`document.querySelectorAll('.chat .ai:last-child .ops .btn').length`) === 3 && await js(`(function(e){return e.scrollHeight-e.scrollTop-e.clientHeight<3})($('.detail .scroll'))`), '按钮最多三个，编的不认；页面跟着最新的一句');
-    await js('__mock.d.set.loud=1');
-    await tap(doing('mindDo:loud 2'));
+    await js('__mock.d.vol.talk=6');
+    await tap(doing('mindDo:talk 8'));
     await sleep(100);
-    check(await js('__mock.d.set.loud') === 2 && /已执行：响度换成「最响」/.test(await text('#toast')), '点了才改，改完说一声');
+    check(await js('__mock.d.vol.talk') === 8 && /已执行：喊话音量调到 8/.test(await text('#toast')), '点了才改，改完说一声');
     await js(`__mock.d.aiBad='余额不够了，去它的网站充值，或者换一个免费的模型'`);
     await js(`Do.mindHelp()`);
     check(await till(`/余额不够了/.test($('.chat').textContent)&&!!$('[data-do=mindAgain]')`), '没答上来说原因，能再问');
@@ -1167,10 +1267,12 @@ const STEPS = {
     await tap(doing('setDbl:lib:s2'));
     check(await js('__mock.d.set.ball_dbl') === 'lib:s2', '双击放哪一段');
     await tap(doing('page:voice'));
-    await tap(doing('set.loud:1'));
     await sleep(100);
-    check(await js('__mock.d.set.loud') === 1, '响度');
-    await js('__mock.d.set.loud=2');
+    for (const k of ['talk', 'sfx', 'scene']) await tap(`.vols [data-lvl=${k}]`);
+    await sleep(100);
+    check(await js('JSON.stringify(__mock.d.vol)+__mock.scene.level') === '{"talk":5,"sfx":5}5' && await js('S.vol.scene') === 5, '三个音量都在这一页');
+    check(!/响度/.test(await text('.detail')), '没有响度这一项了');
+    await js('__mock.d.vol={talk:7,sfx:7};__mock.scene.level=7');
     await tap(doing('hd'));
     await shot('sheet-hd');
     await tap(doing('hdOp:play'));
@@ -1185,6 +1287,12 @@ const STEPS = {
     await js('__mock.d.set.hd=0;__mock.d.now=null');
     for (const p of ['voice', 'phone', 'look', 'gen', 'horn', 'key', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
     check(await js(`[].every.call(document.querySelectorAll('.gifts img'),function(i){return i.naturalWidth>200&&i.offsetWidth>300})&&document.querySelectorAll('.gifts img').length`) === 2 && /自愿打赏/.test(await text('.gifts')) && /提意见/.test(await text('.gifts')) && !/不收费|没有打赏|没有捐赠/.test(await text('.detail')), '致谢：自愿的收款码、提意见的入口都在，看得清');
+    await tap(doing('notice')); await sleep(200); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200);
+    await tap(doing('page:key'));
+    const link = async w => { await js(`__mock.d.set.vrkey=true;__mock.d.key='${w}';pullSetup()`); await sleep(150); return text('.detail .scroll'); };
+    check(/已接通，松手结束，不会弹出 Carlink/.test(await link('direct')) && !/也会弹出/.test(await text('.detail .scroll')) && /正在接通/.test(await link('wait')) && !/Carlink/.test(await text('.detail .scroll')), '方向盘按键：接通了就说不会弹出 Carlink');
+    check(/1\.6 秒后自动结束/.test(await link('offline')) && /长按时 Carlink 也会弹出/.test(await text('.detail .scroll')) && !/停用/.test(await text('.detail .scroll')), '没接通才说会一起弹出来，不叫人去停用'); await shot('setup-key-off');
+    await js(`__mock.d.key='';pullSetup()`);
     await tap(doing('page:horn'));
     await tap(doing('wake'));
     await shot('sheet-wake');
@@ -1322,8 +1430,9 @@ const STEPS = {
     check(/有新版 1\.8\.0 pre1当前 1\.8\.0。/.test(await sheet()), '版本号没变、只加了 pre 号的，写得清楚');
     await shot('up-pre');
 
-    await open('?new=1', 100);
-    await js(`new Promise(function(ok){var t=setInterval(function(){var b=window.S&&document.querySelector('[data-do="up:go"]');if(b){clearInterval(t);b.click();ok()}},20)})`);
+    await open('?new=1');
+    /* 弹出来的同一刻就点：等它自己弹出来再点，电脑忙时会晚过那 0.6 秒 */
+    await js(`updateSheet(true);document.querySelector('[data-do="up:go"]').click()`);
     check(await js(`!__mock.api.update({}).up.state`), '刚弹出来那一下点不动，免得误点');
     await sleep(900);
     await js(`__mock.d.set.music_on=true;__mock.api['music/play']({id:'m1'});refresh()`);
@@ -1417,7 +1526,7 @@ const STEPS = {
     check(await js(`[].map.call(document.querySelectorAll('#sounds b'),function(b){return b.textContent}).join('|')`) === '叮咚礼貌提醒|谢谢礼让|欢迎光临|露营 & 开饭' && await js(`document.querySelectorAll('#q_up li').length`) === 0, '一次选两个音效，依次传完');
     await pick('[data-to=up_song]', ['公路向西.flac', '下载的歌.ncm']);
     await sleep(1500);
-    check(await js(`document.querySelectorAll('#songs li').length`) === 2 && /不支持/.test(await js(`document.querySelector('#q_up_song').textContent`)), '歌曲传进去；不支持的格式说明原因');
+    check(await js(`document.querySelectorAll('#songs li').length`) === 2 && /加密/.test(await js(`document.querySelector('#q_up_song').textContent`)), '歌曲传进去；加密的说明原因');
     await js(`window.confirm=function(){return true};document.querySelector('#sounds [data-del]').click()`);
     await sleep(200);
     check(await js(`document.querySelectorAll('#sounds li').length`) === 3, '删除');
@@ -1428,13 +1537,113 @@ const STEPS = {
     await shot('phone-nomusic');
     fs.rmSync(tmp, {recursive: true});
   },
+  /* 自动播放：加一条、挑电台、选地点、改、删；没有定位权限时怎么办 */
+  async auto() {
+    const base = 'http://127.0.0.1:' + HTTP + '/?bg=0', list = () => js('__mock.auto.list'), now = () => js('__mock.auto.now'), box = () => text('#sheet'), page = () => text('.detail'), cur = k => js(`(document.querySelector('[data-do^="autoSet:${k}:"].cur')||{}).textContent`);
+    const see = async q => { await go(base + q, '[data-tab]'); await sleep(300); await tap('[data-tab=scene]'); await tap(doing('scene:auto')); await sleep(200); };
+    await see('');
+    await shot('auto-none');
+    check(/还没有添加/.test(await page()) && /时间胶囊/.test(await page()) && await text('.list .cur .t') === '自动播放', '一条都没有时给几个现成的，提醒原车也会播放');
+    await tap(doing('autoNew:1'));
+    await shot('auto-pod');
+    check(await cur('days') === '工作日' && await cur('hours') === '早上' && await cur('min') === '一期' && /网事头条/.test(await box()) && await js(`[].map.call(document.querySelectorAll('.step .n'),function(e){return e.textContent}).join()`) === '5:00,10:00', '点现成的，都填好了');
+    await tap(doing('autoSave'));
+    check(await till(`!sheetPaint&&__mock.auto.list.length===1`) && (await list())[0].days === 31 && (await list())[0].min === -1 && /上车时，工作日 5:00 到 10:00，放完一期/.test(await page()), '保存后在单子里，写着什么时候放多久');
+
+    await tap(doing('autoNew'));
+    await tap(doing('autoTry'));
+    check(/还没有选放什么/.test(await text('#toast')), '没选就试听：说一声');
+    await tap(doing('autoPick'));
+    check(await till(`document.querySelectorAll('#sheet .line').length===8`), '自带 8 个电台');
+    await shot('auto-pick');
+    await tap(doing('autoKind:pod'));
+    check(await till(`/网事头条/.test($('#sheet').textContent)`), '换成播客');
+    await tap(doing('autoKind:radio'));
+    await till(`/中国之声/.test($('#sheet').textContent)`);
+    await js(`(function(){var e=$('#a_q');e.value='北京';e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await tap(doing('autoSeek'));
+    check(await till(`/北京交通广播/.test($('#sheet').textContent)`) && await js(`$('#a_q').value`) === '北京', '按名字搜，搜完字还在');
+    await shot('auto-found');
+    await tap(doing('autoHear:0'));
+    check(await till(`__mock.auto.now&&__mock.auto.now.state==='on'&&$('[data-do="autoOp:stop"]')&&$('#sheet [data-do="autoOp:stop"]').textContent==='停止'`) && await js('S.inside') === '北京交通广播', '先试听');
+    await tap(doing('autoTake:0'));
+    check(await till(`/北京交通广播/.test($('#sheet').textContent)&&!!$('.au')&&!__mock.auto.now`), '选好回到那一条，试听的停了');
+    await tap(doing('autoSet:hours:own'));
+    await tap(doing('autoStep:from:-30'));
+    await tap(doing('autoStep:to:30'));
+    await tap(doing('autoSet:min:0'));
+    await shot('auto-own');
+    check(await cur('hours') === '自己定' && await js('AE.from+","+AE.to+","+AE.min') === '390,630,0', '时间自己定，半小时一格');
+    await js('AE.from=600;AE.to=630;sheetPaint()');
+    await tap(doing('autoStep:from:30'));
+    check(await js('AE.from') === 660, '两头不会调成一样');
+    await tap(doing('autoSave'));
+    await till(`__mock.auto.list.length===2`);
+    check((await list())[1].src === 'https://a.b/1.m3u8' && !('own' in (await list())[1]) && !('wait' in (await list())[1]), '搜到的电台也能存，页面自己用的几样不发过去');
+
+    await js('Do.autoNew(3)');
+    await tap(doing('autoSave'));
+    check(/还没有选地点/.test(await text('#toast')) && await js('!!sheetPaint'), '没选地点存不了');
+    check(await js(`$('#a_place').value`) === '家' && /把车开到那里/.test(await box()), '到达地点：先说要到那里去点');
+    await js(`(function(){var e=$('#a_place');e.value='公司车库';e.dispatchEvent(new Event('input',{bubbles:true}))})()`);
+    await tap(doing('autoHere'));
+    check(await till(`/误差约 12 米/.test($('#sheet').textContent)`) && await js(`$('#a_place').value`) === '公司车库', '记下现在的位置，打到一半的名字还在');
+    await tap(doing('autoSet:out:1'));
+    await tap(doing('autoSet:hours:pm'));
+    await shot('auto-place');
+    check(/车外最多播放 20 秒/.test(await box()) && !await js(`!!$('[data-do^="autoSet:min"]')`), '自己的声音能选车里车外，不用选放多久');
+    await tap(doing('autoPick'));
+    await shot('auto-sound');
+    await tap(doing('autoSnd:say:welcome'));
+    check(await js('AE.src') === 'say:welcome' && await js('AE.out') === true && await cur('out') === '车外', '换一句行车语，别的不变');
+    await tap(doing('autoSave'));
+    await till(`__mock.auto.list.length===3`);
+    check((await list())[2].lat === 39.9 && (await list())[2].out === true && /到达「公司车库」，每天 16:00 到 21:00，车外响/.test(await page()), '到达地点的一条存好了');
+    await shot('auto-list');
+
+    const id = (await list())[1].id;
+    await tap(doing('autoOn:' + id + ':0'));
+    check(!(await list())[1].on && /2 条已打开/.test(await text('.list .cur')), '单独关掉一条');
+    await tap(doing('autoEdit:' + id));
+    await tap(doing('autoTry'));
+    check(await till(`$('#sheet [data-do="autoOp:stop"]')&&/停止试听/.test($('#sheet').textContent)`), '改的时候也能试听');
+    await tap(doing('autoDrop'));
+    check((await list()).length === 3 && /确定删除/.test(await box()), '删除要点两次');
+    await tap(doing('autoDrop'));
+    check(await till(`__mock.auto.list.length===2&&!sheetPaint`), '删掉了');
+    await sleep(1200);
+    check(/正在播放/.test(await page()) && await js(`document.querySelector('#stop').className`) === 'live dry', '正在放的看得见，左下角能停');
+    await tap('.detail ' + doing('autoOp:stop'));
+    check(await now() === null, '停掉');
+
+    await see('?auto=1&gps=ask'.replace('?', '&'));
+    check(!/定位/.test(await page()), '没有用到地点就不提定位');
+    await tap(doing('autoOn:a3:1'));
+    check(/位置只在车机里比对/.test(await page()), '用到地点才要定位权限');
+    await shot('auto-ask');
+    await tap(doing('autoOp:grant'));
+    check(!/定位权限/.test(await page()), '给了就好');
+    await see('&auto=1&gps=old');
+    await tap(doing('autoOn:a3:1'));
+    await tap(doing('autoAgain'));
+    await shot('auto-again');
+    await tap(doing('autoOp:keep'));
+    check(await till(`/已存到 .*Download/.test(document.body.textContent)`), '自己更新上来的要重新安装一次，车机不让装就存到 Download');
+    await tap(doing('autoOp:again'));
+    check(await js(`__mock.d.auto.slice(-1)[0].op`) === 'again', '也能直接交给系统安装器');
+    await js('closeSheet()');
+    await see('&auto=1&gps=off');
+    await tap(doing('autoEdit:a3'));
+    check(/定位没有打开/.test(await box()) && !await js(`!!$('#a_place')`), '定位关着：说清楚去哪里开');
+    await js('goBack()');
+  },
   /* 每个能点的东西量一遍：短边不小于 88 像素，字不小于 26 像素 */
   async size() {
     const seen = {};
     await js('__mock.d.set.music_on=true;refresh()');
     await sleep(200);
     /* 带冒号的是弹层：开在哪一页、怎么打开 */
-    const SHEET = {'talk:takes': 'Do.takes()', 'talk:phone': 'Do.phone()', 'talk:in': `Do.phone('in')`, 'scene:car': `Do.scene('')`, 'scene:learn': `Do.learn('reverse')`, 'scene:low': `Do.learn('low')`, 'scene:book': 'Do.book()', 'setup:mind': `mindPull().then(Do.mindSet)`, 'setup:wake': 'Do.wake()', 'setup:pick': 'Do.bgPick()', 'setup:edit': `Do.bgTake('/storage/U/1/竖着拍的.jpg');setTimeout(function(){Do.bgFit('0');Do.bgFill('color')},350)`,
+    const SHEET = {'talk:takes': 'Do.takes()', 'talk:phone': 'Do.phone()', 'talk:in': `Do.phone('in')`, 'scene:car': `Do.scene('')`, 'scene:learn': `Do.learn('reverse')`, 'scene:low': `Do.learn('low')`, 'scene:book': 'Do.book()', 'scene:auto': `Do.scene('auto')`, 'scene:autonew': 'Do.autoNew(3)', 'scene:autoown': `Do.autoNew(1);setTimeout(function(){Do.autoSet('when:place')},100)`, 'scene:autopick': 'Do.autoNew();Do.autoPick()', 'scene:autosnd': `Do.autoNew(3);Do.autoPick()`, 'setup:mind': `mindPull().then(Do.mindSet)`, 'setup:wake': 'Do.wake()', 'setup:pick': 'Do.bgPick()', 'setup:edit': `Do.bgTake('/storage/U/1/竖着拍的.jpg');setTimeout(function(){Do.bgFit('0');Do.bgFill('color')},350)`,
       'talk:edit': 'Do.homeEdit()', 'scene:unlock': `Do.scene('unlock')`, 'setup:use': `pullCars().then(function(){Do.carSee('stock')})`, 'setup:out': 'Do.carOut()', 'setup:shop': 'Do.carShop()', 'setup:file': 'Do.carPick()'};
     for (let i = 1; i <= 6; i++) SHEET['setup:step' + i] = `guideOpen();for(var i=1;i<${i};i++)guideGo(1)`;
     for (const t of ['talk', 'sound', 'sfx', 'song', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'cars', 'look', 'mind', 'gen', 'about'].concat(Object.keys(SHEET))) {

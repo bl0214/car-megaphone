@@ -15,28 +15,24 @@ final class Render {
 
     private Render() { }
 
-    /** 音量档位 0~10 → 倍数。按耳朵的感觉分档：10 档是最大，7 档只小 1.5 dB，1 档小 12 dB */
+    /** 音量档位 0~10 → 倍数。按耳朵的感觉分档：10 档是最大，7 档只小 1.5 dB，1 档小 12 dB。7 档以上另外还靠 {@link Loud#push} */
     static double gain(int level) {
         double[] db = {-99, -12, -9.5, -7.5, -5.5, -4, -2.7, -1.5, -0.9, -0.4, 0};
         return level <= 0 ? 0 : Math.pow(10, db[Math.min(10, level)] / 20);
     }
 
-    /**
-     * @param vol  0~1
-     * @param push 音效再往限幅器里推多少倍；说话声按 Loud.strength 处理，不看这个
-     * @param rate 要送去的采样率
-     */
-    static byte[] out(Clip c, double vol, double push, int rate) {
-        String key = c.no + "/" + vol + "/" + (c.voice ? Loud.strength : push) + "/" + rate;
+    /** @param level 音量档位 0~10 @param rate 要送去的采样率 */
+    static byte[] out(Clip c, int level, int rate) {
+        String key = c.no + "/" + level + "/" + rate;
         synchronized (cache) {
             byte[] p = cache.get(key);
             if (p != null) return p;
         }
         double[] x = Rates.doubles(c.pcm);
-        if (c.voice) x = Loud.whole(x, c.rate);
-        else scale(x, full(x) * push);          // 不分频段压，音色不变
+        if (c.voice) x = Loud.whole(x, c.rate, level);
+        else scale(x, full(x) * Loud.soundPush(level));          // 不分频段压，音色不变
         x = Loud.Limiter.run(Rates.convert(x, c.rate, rate), rate);
-        scale(x, Math.min(1.6, full(x)) * vol); // 压完还没到顶的，补到顶
+        scale(x, Math.min(1.6, full(x)) * gain(level)); // 压完还没到顶的，补到顶
         byte[] p = Rates.bytes(x);
         if (p.length < KEEP / 3) synchronized (cache) {
             if (cache.put(key, p) == null) held += p.length;

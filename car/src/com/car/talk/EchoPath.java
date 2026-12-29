@@ -249,10 +249,11 @@ final class EchoPath {
     private static final double[] COS = new double[N / 2], SIN = new double[N / 2];
     static { for (int i = 0; i < N / 2; i++) { COS[i] = Math.cos(2 * Math.PI * i / N); SIN[i] = Math.sin(2 * Math.PI * i / N); } }
 
-    /** 原地，长度固定 N；反变换不除以 N（只比大小） */
-    private static void fft(double[] re, double[] im, boolean inverse) {
-        for (int i = 1, j = 0; i < N; i++) {
-            int bit = N >> 1;
+    /** 原地，长度是 2 的几次方，最长 N；反变换不除以长度（只比大小） */
+    static void fft(double[] re, double[] im, boolean inverse) {
+        int n = re.length;
+        for (int i = 1, j = 0; i < n; i++) {
+            int bit = n >> 1;
             for (; (j & bit) != 0; bit >>= 1) j ^= bit;
             j ^= bit;
             if (i < j) {
@@ -260,11 +261,11 @@ final class EchoPath {
                 t = im[i]; im[i] = im[j]; im[j] = t;
             }
         }
-        for (int len = 2; len <= N; len <<= 1) {
+        for (int len = 2; len <= n; len <<= 1) {
             int half = len / 2, step = N / len;
             for (int j = 0; j < half; j++) {
                 double c = COS[j * step], s = inverse ? SIN[j * step] : -SIN[j * step];
-                for (int i = j; i < N; i += len) {
+                for (int i = j; i < n; i += len) {
                     int v = i + half;
                     double tr = re[v] * c - im[v] * s, ti = re[v] * s + im[v] * c;
                     re[v] = re[i] - tr;

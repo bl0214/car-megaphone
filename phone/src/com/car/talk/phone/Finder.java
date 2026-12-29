@@ -140,6 +140,18 @@ final class Finder {
         }
     }
 
+    /** K 歌话筒的声音走 UDP，也要从通车机的那个网络出去。路由器认得这个标记的，会先送它 */
+    static DatagramSocket fast(Context c, String host) throws IOException {
+        InetAddress to = InetAddress.getByName(host);
+        DatagramSocket s = new DatagramSocket();
+        for (Lan l : lans(c)) {
+            if (l.net == null || !l.has(to)) continue;
+            try { l.net.bindSocket(s); break; } catch (IOException e) { Log.w(TAG, "UDP 绑不到这个网络: " + e); }
+        }
+        try { s.setTrafficClass(0xB8); } catch (IOException ignore) { }
+        return s;
+    }
+
     /**
      * 找一轮，最多四五秒。每找到一个就回调一次；认识的那台一找到就提前结束。
      * @param known 配对过的车

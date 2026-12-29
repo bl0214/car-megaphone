@@ -252,13 +252,14 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .empty .btn{margin-top:.5rem;color:var(--t1)}
 
 /* ---------------------------------------------------------------- 唱歌 */
-.player{flex:1;min-width:0;display:flex;flex-direction:column;padding:.5rem .6rem .4rem}
-.player h1{font-size:.84rem;line-height:1.25}
-.player .by{font-size:.34rem;color:var(--t2);height:.5rem}
+.player{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;padding:.5rem .6rem .4rem}
+.player h1{font-size:.84rem;line-height:1.25;margin-right:5.3rem}
+.player .by{font-size:.34rem;color:var(--t2);height:.5rem;margin-right:5.3rem}
+.where{position:absolute;right:.6rem;top:.5rem;width:5rem}
 .bar{position:relative;height:1rem;margin-top:.14rem;touch-action:none}
 .bar:before{content:"";position:absolute;left:0;right:0;top:.38rem;height:.24rem;background:var(--s3);border-radius:.04rem}
 .bar i{position:absolute;left:0;top:.38rem;height:.24rem;background:var(--on);border-radius:.04rem;pointer-events:none}
-.times{display:flex;justify-content:space-between;font-size:.4rem;color:var(--t2);margin-top:-.12rem}
+.times{display:flex;justify-content:space-between;min-height:.6rem;font-size:.4rem;color:var(--t2);margin-top:-.12rem}
 .times .st{font-family:sans-serif;font-weight:400;font-size:.3rem;line-height:.5rem}
 .keys{flex:1;display:flex;align-items:center}
 .keys button{width:2.2rem;height:1.6rem;border-radius:.2rem;background:var(--s1);display:flex;align-items:center;justify-content:center}
@@ -283,6 +284,21 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .desk .lvls{flex:none;width:5.6rem;margin-left:.2rem;display:flex;flex-direction:column}
 .desk .lvl{flex:1;height:auto}
 .desk .lvl+.lvl{margin-top:.2rem}
+/* K 歌的话筒：一部手机一格，没有手机时说明怎么连 */
+.crew{flex:1;min-width:0;position:relative;background:var(--s1);border-radius:.24rem;padding:.26rem .4rem}
+.crew>.t{font:700 .5rem/1.4 H,sans-serif}
+.crew p{font-size:.32rem;line-height:1.5;color:var(--t2)}
+.crew .btn{position:absolute;right:.3rem;bottom:.26rem;height:1rem}
+.crew.has{display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr;grid-gap:.2rem;background:none;padding:0}
+.singer{min-width:0;display:flex;align-items:center;background:var(--s1);border-radius:.24rem;padding-left:.36rem}
+.singer>div{flex:1;min-width:0}
+.singer .t{font-size:.4rem}
+.singer .d{font-size:.3rem;color:var(--t2)}
+.singer button{flex:none;width:1.3rem;height:100%;display:flex;align-items:center;justify-content:center}
+.singer button svg{width:.4rem;height:.4rem;color:var(--t2)}
+.singer.on{background:var(--on);color:var(--onT)}
+.singer.on .d,.singer.on button svg{color:var(--onT)}
+.singer.free{justify-content:center;padding:0;color:var(--t2);font-size:.32rem}
 .songs{flex:none;width:8.6rem;background:var(--s1);display:flex;flex-direction:column}
 .songs header{flex:none;display:flex;padding:.4rem .4rem .2rem}
 .songs header .btn{flex:1}
@@ -323,6 +339,10 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .detail .scroll .foot{border:0;padding:.24rem 0 0}
 .detail .foot>*+*{margin-left:.2rem}
 .detail .foot .lvl{flex:1;height:1.2rem}
+.detail .foot .seg{width:3.6rem}
+.vols{display:flex;margin:.1rem 0 .16rem}
+.vols .lvl{flex:1;height:1.2rem;min-width:0}
+.vols .lvl+.lvl{margin-left:.2rem}
 .pick{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.16rem;margin:.12rem 0 .3rem}
 .pick.big button{height:1.4rem;font-size:.4rem}
 .pick.three{grid-template-columns:repeat(3,1fr)}
@@ -391,7 +411,10 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .orbs .four span{display:flex;align-items:center;justify-content:center;border-radius:.16rem;background:#262A30;color:#F2F3F5;font-family:H,sans-serif;font-weight:700;overflow:hidden;white-space:nowrap}
 /* 车辆信号：现在读到什么、认出了什么 */
 .now{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.16rem;margin:.12rem 0 .34rem}
-.now>div{min-width:0;padding:.18rem .26rem;border-radius:.16rem;background:var(--s2)}
+.now>*{min-width:0;padding:.18rem .26rem;border-radius:.16rem;background:var(--s2);text-align:left}
+.now>.cur{background:var(--on);color:var(--onT)}
+.now>.cur .d{color:inherit}
+.now>.dim .t{color:var(--t3)}
 .now .d{font-size:.28rem;color:var(--t2)}
 .now .t{font-size:.36rem}
 .did{display:flex;align-items:center;min-height:.86rem;border-bottom:1px solid var(--line);font-size:.34rem}
@@ -474,6 +497,16 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .gifts div div{flex:1;min-width:0;margin-left:.36rem}
 .gifts h2{font-size:.46rem}
 .gifts p{margin-top:.08rem;font-size:.3rem;line-height:1.5;color:var(--t2)}
+/* 使用声明（credit.js） */
+.nt{display:grid;grid-template-columns:9.6rem minmax(0,1fr);grid-gap:.7rem}
+.nt .told{font-size:.42rem;line-height:1.6}
+.who{display:flex;align-items:center;padding:.24rem;border-radius:.2rem;background:var(--s2)}
+.who img{flex:none;width:2.5rem;height:2.5rem;margin-right:.36rem;border-radius:.12rem;background:#FFF;image-rendering:pixelated}
+.who .b{font-size:.46rem}
+.who p{margin-top:.04rem;font-size:.34rem;line-height:1.55;color:var(--t2)}
+.works>div+div{display:flex;padding:.09rem 0;border-top:1px solid var(--line);font-size:.33rem;line-height:1.4}
+.works>div+div>div{flex:none;width:4.9rem}
+.works p{flex:1;min-width:0;padding-top:.03rem;font-size:.28rem;line-height:1.45;color:var(--t2)}
 .diag{font:400 .27rem/1.55 monospace;white-space:pre-wrap;word-break:break-all;-webkit-user-select:text;user-select:text}
 .ask{display:flex;align-items:center}
 .ask .n{flex:none;font-size:2.4rem;line-height:1.1;letter-spacing:.1rem}
@@ -563,6 +596,27 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .para+*{margin-top:.24rem}
 .para.big{display:flex;align-items:center;color:var(--t1);font-size:.4rem}
 .para.big svg{flex:none;width:1.1rem;height:1.1rem;margin-right:.36rem;color:#FFC53D}
+
+/* 自动播放：两格一行，左边什么时候，右边放什么。内容长时按钮贴在底边 */
+.au{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-gap:.18rem .5rem;margin-top:.1rem}
+.au .all{grid-column:1/3}
+.au .seg,.au .seek,.au .span{height:1.05rem}
+.au .line{min-height:1.05rem;padding:0;border:0}
+.au .all .line{padding:.1rem 0}
+#sheet .au+.foot{position:sticky;bottom:-.5rem;margin:.1rem -.6rem -.5rem;padding:.24rem .6rem .5rem;background:var(--s1)}
+.seek{display:flex}
+.seek .field{flex:1;width:auto;min-width:0;height:100%;font-size:.36rem}
+.seek .btn{flex:none;height:100%;min-width:2.6rem;margin-left:.2rem}
+#sheet .seg+.seek{height:1.1rem;margin:.24rem 0 .1rem}
+.span{display:flex;align-items:center}
+.span>span{flex:none;width:.9rem;text-align:center;color:var(--t2);font-size:.36rem}
+.step{flex:1;height:100%;display:flex;align-items:center;background:var(--s2);border-radius:.18rem}
+.step button{flex:none;width:1.3rem;height:100%;display:flex;align-items:center;justify-content:center}
+.step button:active{opacity:.6}
+.step svg{width:.46rem;height:.46rem}
+.step .n{flex:1;text-align:center;font-size:.6rem}
+.line .btn+.sw{margin-left:.4rem}
+.line+.para{margin-top:.24rem}
 
 .ver{font-size:.64rem;line-height:1.3;margin-bottom:.16rem}
 .notes{font-size:.36rem;line-height:1.7;white-space:pre-line;max-height:2.9rem;overflow-y:auto}

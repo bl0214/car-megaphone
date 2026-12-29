@@ -138,9 +138,25 @@ public class BoardActivity extends Activity {
         runOnUiThread(new Runnable() { @Override public void run() { tapped = true; askPermissions(); } });
     }
 
+    /** 自动播放要看到没到地点，点了「去允许」 */
+    void askPlace() {
+        runOnUiThread(new Runnable() { @Override public void run() { tapped = true; requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM); } });
+    }
+
+    /** 装着的那一版没有定位权限：把正在用的这一版重新安装一次 */
+    void again() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() {
+                String why = host.update().again(BoardActivity.this);
+                if (why != null) host.notice(why);
+            }
+        });
+    }
+
     @Override public void onRequestPermissionsResult(int code, String[] perms, int[] grants) {
         super.onRequestPermissionsResult(code, perms, grants);
         VehicleMonitor.retry();
+        AutoPlay.get(this).locate();
         evalJs("window.refresh && refresh()");
         checkStore();
         /* 选过「不再询问」后系统不再弹窗，点了没反应；带去应用信息页，在那里打开 */

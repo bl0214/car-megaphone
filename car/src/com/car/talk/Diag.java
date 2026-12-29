@@ -57,6 +57,7 @@ final class Diag {
         } catch (Throwable ignore) { }
         s.append("权限：麦克风").append(has(c, android.Manifest.permission.RECORD_AUDIO)).append(" 存储").append(has(c, android.Manifest.permission.WRITE_EXTERNAL_STORAGE))
                 .append(" 悬浮窗").append(Settings.canDrawOverlays(c) ? "有" : "没有").append('\n');
+        s.append("能解的音频：").append(AudioDecoder.knows()).append('\n');
         s.append("局域网地址：").append(UploadServer.nics()).append("，二维码用 ").append(UploadServer.ips(c)).append('\n');
 
         s.append("\n== 车外系统 ").append(ChannelConfig.host()).append(':').append(ChannelConfig.port()).append('\n');
@@ -99,7 +100,7 @@ final class Diag {
         try (Cursor q = c.getContentResolver().query(Uri.parse("content://settings/" + table), new String[]{"name", "value"}, null, null, null)) {
             while (q != null && q.moveToNext()) {
                 String n = q.getString(0), v = q.getString(1);
-                if (n != null && VEHICLE.matcher(n).find() && v != null && v.length() <= 60) s.append(table).append('/').append(n).append(" = ").append(v).append('\n');
+                if (n != null && v != null && v.length() <= 60 && VEHICLE.matcher(n).find() && !Mind.whose(n, v)) s.append(table).append('/').append(n).append(" = ").append(v).append('\n');
             }
         } catch (Exception e) { s.append(table).append(" 读不到：").append(e.getMessage()).append('\n'); }
     }

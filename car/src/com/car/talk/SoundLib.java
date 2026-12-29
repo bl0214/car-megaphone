@@ -37,7 +37,7 @@ public class SoundLib {
     private static final int MAX_SEC = 300, CACHE = 24;
     private static final long MAX_FILE = 64L << 20;
     /** 存储卡上的文件名：名字__编号.wav；自己放进去的文件没有编号。编号 v 开头的是说话声，s 开头的是音效 */
-    private static final Pattern MIRROR = Pattern.compile("(?i)(.+?)(?:__([sv]\\d{6,}_\\d+))?\\.(?:wav|mp3|m4a|aac|ogg|flac)");
+    private static final Pattern MIRROR = Pattern.compile("(?i)(.+?)(?:__([sv]\\d{6,}_\\d+))?\\.(?:" + Formats.AUDIO + "|" + Formats.VIDEO + ")");
 
     public static class Sound {
         public String id, name;
@@ -97,8 +97,10 @@ public class SoundLib {
 
     // ---------------------------------------------------------------- 改
 
-    /** 导入一个音频文件（WAV / MP3 / M4A / AAC / OGG / FLAC）。解码可能要几秒，不占着锁 */
+    /** 导入一个音频文件，认哪些见 {@link Formats}。解码可能要几秒，不占着锁 */
     public Sound add(String name, byte[] raw) throws Exception {
+        String no = Formats.locked(name);
+        if (no.length() > 0) throw new Exception(no);
         return add(name, AudioDecoder.decode(ctx, name, raw, false));
     }
 
@@ -272,7 +274,7 @@ public class SoundLib {
     private static String cleanName(String raw) {
         String n = raw == null ? "" : raw.trim();
         n = n.substring(Math.max(n.lastIndexOf('/'), n.lastIndexOf('\\')) + 1);
-        n = n.replaceFirst("(?i)(.+)\\.(wav|mp3|m4a|aac|ogg|flac|amr|3gp|mp4|wma)$", "$1").replaceAll("\\s+", " ").trim();
+        n = Formats.bare(n).replaceAll("\\s+", " ").trim();
         if (n.length() == 0) return "未命名";
         return n.length() > 24 ? n.substring(0, 24) : n;
     }
