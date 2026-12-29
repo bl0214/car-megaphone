@@ -499,11 +499,11 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .gifts p{margin-top:.08rem;font-size:.3rem;line-height:1.5;color:var(--t2)}
 /* 使用声明（credit.js） */
 .nt{display:grid;grid-template-columns:9.6rem minmax(0,1fr);grid-gap:.7rem}
-.nt .told{font-size:.42rem;line-height:1.6}
-.who{display:flex;align-items:center;padding:.24rem;border-radius:.2rem;background:var(--s2)}
-.who img{flex:none;width:2.5rem;height:2.5rem;margin-right:.36rem;border-radius:.12rem;background:#FFF;image-rendering:pixelated}
+.nt .told{font-size:.38rem;line-height:1.5}
+.who{display:flex;align-items:center;padding:.16rem .24rem;border-radius:.2rem;background:var(--s2)}
+.who img{flex:none;width:2.1rem;height:2.1rem;margin-right:.36rem;border-radius:.12rem;background:#FFF;image-rendering:pixelated}
 .who .b{font-size:.46rem}
-.who p{margin-top:.04rem;font-size:.34rem;line-height:1.55;color:var(--t2)}
+.who p{margin-top:.04rem;font-size:.33rem;line-height:1.45;color:var(--t2)}
 .works>div+div{display:flex;padding:.09rem 0;border-top:1px solid var(--line);font-size:.33rem;line-height:1.4}
 .works>div+div>div{flex:none;width:4.9rem}
 .works p{flex:1;min-width:0;padding-top:.03rem;font-size:.28rem;line-height:1.45;color:var(--t2)}

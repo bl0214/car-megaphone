@@ -213,6 +213,8 @@ function since() { return Date.now() - S.at; }
 
 var FX = [[0, '原声'], [1, '大喇叭'], [2, '对讲机'], [3, '低沉'], [4, '混响']];
 var MODES = [['send', '松手播出'], ['live', '实时喊话'], ['rec', '录音试听']];
+/* 这款车的车外喇叭怎么连还没试出来 */
+var NOEXT = '车外喇叭还没适配，声音先在车里放';
 
 function stageState() {
   var t = S.talk;
@@ -240,12 +242,13 @@ V.talk = {
       send: ['正在录', (t.kind === 'hold' ? '松手' : '点一下') + (S.sandbox ? '在车里播放' : '播到车外') + (t.kind === 'hold' ? '，滑开松手取消' : '')],
       wait: ['请讲', '已经在录，车外马上响'],
       air: ['车外正在响', t.leaky ? '有回声，已自动调小。关上车窗或用「松手播出」会更响' : end + (t.kind === 'latch' ? '，25 秒没人说话自动关' : '')],
-      dry: ['演练中', '只在车里响' + (t.on ? '，' + end : '')],
+      dry: S.noext ? ['车里正在响', t.on ? end : '车外喇叭还没适配'] : ['演练中', '只在车里响' + (t.on ? '，' + end : '')],
       recidle: ['按住录音', '录完先在车里听，再播到车外'],
       rec: ['正在录音', latched ? '点一下结束' : '松手结束'],
       ready: ['录好了', '可以换个效果再听'],
       take: ['车外正在响', send ? '按住可以接着说' : '播完自动停']
     }[s];
+    if (S.noext && /idle$/.test(s)) T[1] = NOEXT;
     if (away) T = ['松手取消', '滑回来继续说'];
     if (far) T = [s === 'air' ? '手机在说话' : s === 'send' ? '手机在录' : '手机接通了', '按住换车里说'];
     if (st.dataset.s !== s) { st.dataset.s = s; V.talk.ink = getComputedStyle(st).color; }
@@ -415,7 +418,7 @@ V.song = {
     put($('.keys'), '<button data-do="song:-1">' + svg('prev') + '</button><button class="main" data-do="songToggle">' + svg(busy ? 'pause' : 'play')
       + '</button><button data-do="song:1">' + svg('next') + '</button>' + (out ? btn('align', '人声对齐') : ''));
     put($('.times .st'), M.error ? esc(M.error) : M.out === 'error' ? esc(M.out_error) : M.out === 'on' ? '车外同步播放，晚 ' + secs(M.lag) + ' 秒'
-      : M.out === 'opening' ? '正在接通车外' : M.out === 'sandbox' && M.playing ? '演练中，只在车里播放' : '');
+      : M.out === 'opening' ? '正在接通车外' : M.out === 'sandbox' && M.playing ? (S.noext ? '车外喇叭还没适配' : '演练中') + '，只在车里播放' : '');
     put($('.desk'), out ? '<button id="mic" data-do="sing">' + WV + '<div class="key">' + svg('mic') + '</div><div class="b"></div><div class="sub"></div><div class="n"></div></button><div class="lvls"></div>' : '<div class="crew"></div><div class="lvls"></div>');
     if (out) V.song.outside(busy); else V.song.crew();
     put($('.songs header'), btn('phone:in', '手机传歌', '', 'phone') + btn('scan', M.scanning ? '正在找' : '重新找歌'));
@@ -655,6 +658,10 @@ var P = {
   },
   horn: function () {
     var ok = S.link === 'ok';
+    if (S.noext) return line('还没适配', '「' + esc(U.model.name) + '」的车外喇叭没有连上，声音先在车里放', btn('horn', '再试一次', 'hi', 'horn'))
+      + (U.tell ? line('提交报告', '把这台车的信息发给作者，帮助适配', btn('bug', '上报', 'hi')) : '')
+      + line('诊断', '只读取，不改动车辆', btn('diag', '开始检查'))
+      + line('连接参数', '地址不一样的车，可以自动搜索', btn('link', '查看'));
     return line(ok ? '已接通' : S.link ? '接不通' : '还没连接', ok ? '' : S.link ? esc(S.link) : '点右边测试', btn('horn', '车外响一声', 'hi', 'horn'))
       + line('喇叭预热', '防止车外听不到开头', btn('wake', U.wake.ms ? '提前 ' + sec(U.wake.ms) + ' 秒' : '未开启'))
       + line('演练模式', '声音只在车里响', sw('mode', S.sandbox))
@@ -722,14 +729,14 @@ function pullCars(b) { return api('cars', b).then(function (d) { if (d.cars) CS 
 /** 在线列表里的一行说明 */
 function carFrom(x) { return esc([x.fits ? '适合这台车' : '', x.author, x.note].filter(Boolean).join('，')); }
 function carNow() { return CS.list.filter(function (x) { return x.id === CS.now; })[0] || CS.list[0]; }
-function carKnows(x) { return (x.fits ? '适合这台车。' : '') + (x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'); }
+function carKnows(x) { return (x.fits ? '适合这台车。' : '') + (x.ready === false ? '车外喇叭连不上时，声音先在车里放。' : '') + (x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'); }
 /** 现在这份适合这台车，要换的那份不适合：换之前说清楚 */
-function carLose(x) { return CS && carNow().fits && !x.fits ? '<p class="para">这台车适合用「' + esc(carNow().name) + '」。换了以后，锁车、解锁、倒车可能不响。</p>' : ''; }
+function carLose(x) { return CS && carNow().fits && carNow().ready !== false && !x.fits ? '<p class="para">这台车适合用「' + esc(carNow().name) + '」。换了以后，锁车、解锁、倒车可能不响。</p>' : ''; }
 /** 换上之前先看一眼。text = 还没导入的那份文件的内容 */
 function carSheet(x, text) {
   sheet(text ? '导入配置' : '使用这份配置？', function () {
     return '<h1 class="ver">' + esc(x.name) + '</h1>' + (x.author ? '<p class="para">作者：' + esc(x.author) + '</p>' : '') + (x.note ? '<p class="para">' + esc(x.note) + '</p>' : '')
-      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + esc(x.speaker) + (x.locked ? '，要另外填密码' : '') + '</p>' + carLose(x) + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
+      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + (x.ready === false ? '还没适配，先试 ' : '') + esc(x.speaker) + (x.locked ? '，要另外填密码' : '') + '</p>' + carLose(x) + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
       + '<p class="para">使用后软件会重启。识别过的信号按车型分开保存，换回来还在。</p>'
       + '<div class="foot">' + btn('close', '取消') + (text ? btn('carAdd', '只保存') + btn('carAdd:use', '保存并使用', 'hi') : btn('carUse:' + x.id, '使用', 'hi')) + '</div>';
   });
@@ -762,7 +769,7 @@ function carOutSheet() {
 function credit(t, d, url) { return line(t, d + (url ? '<br>' + url : '')); }
 function noticePage() {
   function small(t, d, url) { return '<div><div>' + t + '</div><p>' + d + (url ? '<br>' + url : '') + '</p></div>'; }
-  return '<div class="nt"><div><p class="para told">' + NOTICE + '</p><div class="who"><img src="author.png"><div><div class="b">' + AUTHOR.name + '</div><p>原作者<br>' + AUTHOR.web + '<br>' + AUTHOR.mail + '</p></div></div>'
+  return '<div class="nt"><div><p class="para told">' + NOTICE + '</p><p class="para told">' + invite('设置 → 通用 → 上报问题') + '</p><div class="who"><img src="author.png"><div><div class="b">' + AUTHOR.name + '</div><p>原作者<br>' + AUTHOR.web + '<br>' + AUTHOR.mail + '</p></div></div>'
     + '<div class="foot">' + btn('close', '知道了', 'hi') + '</div></div><div class="works"><div class="sub">参考和用到的项目</div>' + worksRows(small) + peopleRow(small) + '</div></div>';
 }
 function noticeSeen() { api('settings', {noticed: true}).then(refresh); }
@@ -776,15 +783,16 @@ function guideSteps() {
   if (!guideCar && CS) guideCar = CS.now;
   /* 翻到二维码那一页才打开传文件的网页，看完引导再关。热点可能这会儿才打开，隔几秒再问一次 */
   if (GD.at === 3 && Date.now() - guideAt > 3000) { guideAt = Date.now(); api('upload', {on: true}).then(function (d) { up = d; guideDraw(); }); }
-  var web = up || {}, know = CS && carNow().fits;   /* 认得出是哪款车就不让选：选错了，车外没声音、场景不响 */
+  var web = up || {}, know = CS && carNow().fits, raw = know && carNow().ready === false;   /* 认得出是哪款车就不让选：选错了，车外没声音、场景不响。还没适配好的可以换，好几款车的车机型号是同一个 */
   function app(name, icon, file, here) { return '<div class="' + (here ? 'cur' : '') + '">' + svg(icon) + '<div class="b">' + name + '</div><p>' + file + '-版本号.apk</p>' + (here ? '<p class="b">' + (S.wrong ? '你装了这个' : '就是现在这个') + '</p>' : '') + '</div>'; }
   function row(icon, t, d) { return '<div class="gi">' + svg(icon) + '<div><div class="b">' + t + '</div>' + (d ? '<p>' + d + '</p>' : '') + '</div></div>'; }
   return [
     {t: S.wrong ? '装错了，这是车机端' : '车机和手机各装一个', p: S.wrong ? ['这台是手机，请换成手机端。', '车机端要装到车机上。'] : ['车机端必须装，能单独使用。', '手机端可选，用来当话筒和改设置。'],
       pic: '<div class="apps">' + app('车机端', 'car', 'car-megaphone-car', true) + app('手机端', 'phone', 'car-megaphone-phone') + '</div>' + (S.wrong ? '<div class="acts">' + btn('guideGet', '下载手机端', 'hi', 'down') + '</div>' : '')},
-    know ? {t: '车型已识别', p: ['已经在用适合这台车的配置，不用改。', '以后要更换，在「设置 → 车型配置」。'],
+    know && !raw ? {t: '车型已识别', p: ['已经在用适合这台车的配置，不用改。', '以后要更换，在「设置 → 车型配置」。'],
       pic: '<div class="cars"><div class="cur"><div class="b">' + esc(carNow().name) + '</div><p>' + carKnows(carNow()) + '</p></div></div>'}
-    : {t: '选择车型', p: ['车型配置决定怎么连接车外喇叭、怎么读取车门锁和挡位。', '坦克 400 选第一个，选错了锁车、解锁不会响。', '其他车也可以在「设置 → 车型配置」里导入配置。'],
+    : {t: '选择车型', p: raw ? ['按车机型号选了「' + esc(carNow().name) + '」，不对就换一个。', '这款车的声音先在车里放。欢迎测试，在「设置 → 通用 → 上报问题」提交报告。']
+      : ['车型配置决定怎么连接车外喇叭、怎么读取车门锁和挡位。', '坦克 400 选第一个，选错了锁车、解锁不会响。', '没有你的车，选「其他车型」，在「设置 → 通用 → 上报问题」提交报告。'],
       pic: '<div class="cars">' + (CS ? CS.list.map(function (x) { return '<button class="' + (x.id === guideCar ? 'cur' : '') + '" data-do="guideCar:' + x.id + '"><div class="b">' + esc(x.name) + '</div><p>' + carKnows(x) + '</p></button>'; }).join('') : '') + '</div>'},
     {t: '按住说话，车外听到', p: ['点一下可以一直开着，再点一下结束。', '左下角变成橙色，就是车外正在响，点它停止。'],
       pic: row('horn', '松手播出', '说完再播，最响，没有回声') + row('mic', '实时喊话', '边说边播') + row('play', '录音试听', '先在车里听，再播到车外')},
@@ -885,7 +893,7 @@ function hdSheet() {
   hdStep = 0;
   sheet('高清音质', function () {
     if (U.hd.way) return '<p class="para">录音、行车语和音效用高清播放，实时喊话仍是普通音质。</p><div class="foot">' + btn('hdOp:off', '换回普通音质') + btn('hdOp:again', '试听一句', 'hi', 'horn') + '</div>';
-    if (!U.hd.can) return '<p class="para">车外喇叭未接通，或车外系统不支持高清。先在「车外喇叭」里点「车外响一声」，响了再试。</p>';
+    if (!U.hd.can) return '<p class="para">' + (S.noext ? NOEXT + '。' : '车外喇叭未接通，或车外系统不支持高清。先在「车外喇叭」里点「车外响一声」，响了再试。') + '</p>';
     if (hdStep === 3) return '<p class="para">两种方式都没有声音，这台车不支持高清。</p><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
     if (hdStep) return '<p class="para">第 ' + hdStep + ' 种方式。车外有声音吗？请到车外或开窗听。</p>'
       + '<div class="foot">' + btn('hdOp:no', '没有声音') + btn('hdOp:play', '再放一次') + btn('hdOp:yes', '有声音，打开高清', 'hi') + '</div>';
@@ -916,14 +924,14 @@ function diagSheet() {
 /** 日志里有什么、没有什么，导出和上报时都写明 */
 var LOGS = '日志包含车辆状态和信号、操作记录、设备名称、局域网地址和文件名，不含录音和密钥。';
 /** 上报问题：选一个最像的就发，车机上不用打字。想多说几句，在手机端报 */
-var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '别的'], bug = null;
+var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '适配新车型', '别的'], bug = null;
 function bugSheet() {
   bug = {};
   sheet('上报问题', function () {
     if (bug.no) return '<h1 class="ver">编号 ' + esc(bug.no) + '</h1><p class="para">已发给作者，询问进展时请提供编号。</p><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
     if (bug.bad) return '<p class="para">发送失败：' + esc(bug.bad) + '。</p><p class="para">车机不能上网时，可以用手机端「设置 → 上报问题」。</p><div class="foot">' + btn('close', '取消') + btn('bugGo:' + bug.i, '重试', 'hi') + '</div>';
     if (bug.i) return '<p class="para">正在收集日志并发送，约半分钟。只读取，不改动车辆。</p>';
-    return '<p class="para">选一个最接近的，连同日志发给作者。要补充说明，请用手机端上报。' + LOGS + '</p><div class="pick">'
+    return '<p class="para">选一个最接近的，连同日志发给作者。要补充说明，请用手机端上报，适配新车型时写上年款和动力。' + LOGS + '</p><div class="pick three">'
       + WHAT.map(function (t, i) { return '<button data-do="bugGo:' + i + '">' + t + '</button>'; }).join('') + '</div>';
   });
 }
@@ -1217,7 +1225,7 @@ var Do = {
   overlay: function () { api('overlay/grant'); },
   dbl: dblSheet,
   setDbl: function (id) { api('settings', {ball_dbl: id}).then(function () { closeSheet(); pullSetup(); }); },
-  horn: function () { api('channel/test').then(refresh); },
+  horn: function () { if (S.noext) toast('正在连接'); api('channel/test').then(refresh); },
   hd: hdSheet, diag: diagSheet, bug: bugSheet,
   bugGo: function (i) {
     var mine = bug = {i: i};
@@ -1453,7 +1461,7 @@ function paint() {
   var t = S.talk, what = t.on ? t.deferred ? '正在录' : t.kind === 'sing' ? '正在唱歌' : t.src === 'phone' ? '手机在说话' : '正在喊话' : S.now ? S.now.label : S.song ? '正在放歌' : S.inside || (S.mics ? 'K 歌话筒开着' : ''), st = $('#stop');
   st.className = !what ? '' : S.sandbox || t.deferred || !(t.on || S.now || S.song && S.music) ? 'live dry' : 'live';
   put(st, what ? svg('stop') + '<div class="b">' + (t.deferred ? '取消' : '停止') + '</div><div class="cut">' + esc(what) + '</div>'
-    : S.sandbox ? '演练模式<br>车外不会响' : S.link === 'ok' ? '车外喇叭<br>已接通' : S.link ? '车外喇叭<br>接不通' : '');
+    : S.noext ? '车外喇叭<br>还没适配' : S.sandbox ? '演练模式<br>车外不会响' : S.link === 'ok' ? '车外喇叭<br>已接通' : S.link ? '车外喇叭<br>接不通' : '');
   V[tab].paint();
 }
 

@@ -144,7 +144,7 @@ public class ExtHarness {
             t.stop();
             check(count() > n, c.name + "：实时喊话，车外听得见");
         }
-        check(all.length == 2 && !new File(play.toFile().getParentFile(), ".inside").exists(), "没有一段放到别的声卡上");
+        check(all.length == 3 && !new File(play.toFile().getParentFile(), ".inside").exists(), "没有一段放到别的声卡上");
     }
 
     /** 一直听着车外的日志：先补上刚才的，再接着听；中间换连接不漏；停了以后车外不留没人听的进程 */

@@ -35,8 +35,9 @@ final class Brief {
         CarFile f = Cars.now(c);
         s.append("车型配置：").append(f.name).append(Cars.built(f.id) ? "，自带的" : "，导入的").append(f.knows().isEmpty() ? "，里面没有信号，都要自己识别" : "，不用识别就认得 " + f.knows()).append('\n');
         String link = ExtPlayer.linkState;
-        s.append("车外喇叭：").append(link.equals("ok") ? "已接通" : link.length() == 0 ? "这次打开还没用过" : "接不通，" + link).append("。演练模式").append(TalkHost.isSandbox() ? "开着，所有声音只在车里响" : "关着")
-                .append("。").append(Outside.wakeMs == 0 ? "喇叭没有预热" : "喇叭提前 " + Outside.wakeMs + " 毫秒预热").append(sp.contains("wake_said") ? "，测量过" : "，没有测量").append('\n');
+        if (!ChannelConfig.ready()) s.append("车外喇叭：这款车还没适配，没有连上车外系统，所有声音只在车里响。演练模式不用管");
+        else s.append("车外喇叭：").append(link.equals("ok") ? "已接通" : link.length() == 0 ? "这次打开还没用过" : "接不通，" + link).append("。演练模式").append(TalkHost.isSandbox() ? "开着，所有声音只在车里响" : "关着");
+        s.append("。").append(Outside.wakeMs == 0 ? "喇叭没有预热" : "喇叭提前 " + Outside.wakeMs + " 毫秒预热").append(sp.contains("wake_said") ? "，测量过" : "，没有测量").append('\n');
         String way = h.shoutMode();
         s.append("喊话方式：").append(way.equals("live") ? "实时喊话" : way.equals("rec") ? "录音试听" : "松手播出").append("。喊话音量 ").append(WavUtil.volumeLevel).append("，音效音量 ").append(WavUtil.sfxVolumeLevel).append("，都是满分 10\n");
         s.append("高清音质").append(on(ExtPlayer.hdWay > 0)).append("，喊话时降噪").append(on(sp.getBoolean("nr", false)))

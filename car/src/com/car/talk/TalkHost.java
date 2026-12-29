@@ -143,6 +143,14 @@ public class TalkHost {
                 return true;
             }
         };
+        ChannelConfig.found = new Runnable() {
+            @Override public void run() {
+                ChannelStore.found(app);
+                notice("车外喇叭已接通");
+                standby();
+                repaint();
+            }
+        };
         if (sp.getBoolean("upload_on", false)) uploader.start();
         findSounds();
         HardKeyBinderMonitor.early(app);
@@ -177,9 +185,31 @@ public class TalkHost {
 
     // ---------------------------------------------------------------- 进程内其它部分用
 
+    /** 声音只在车里放：开着演练模式，或者这款车的车外喇叭还没适配 */
     static boolean isSandbox() {
         TalkHost h = I;
-        return h != null && SAND.equals(h.mode);
+        return !ChannelConfig.ready() || h != null && SAND.equals(h.mode);
+    }
+
+    /** 为什么声音只在车里放 */
+    static String dry() { return ChannelConfig.ready() ? "演练中" : "车外喇叭还没适配"; }
+    /** 要到车外听的事现在做不了，为什么 */
+    static String muted() { return ChannelConfig.ready() ? "正在演练，请先关闭演练模式" : "车外喇叭还没适配"; }
+
+    private int knocks;
+    private long knockAt;
+    /** 车外喇叭还没适配的车，隔一阵试着连一次，连上了就能用。刚打开时勤一点，车外系统可能还没起来；以后十分钟一次 */
+    private void knock() {
+        long now = SystemClock.elapsedRealtime();
+        if (ChannelConfig.ready() || SAND.equals(mode) || knocks > 0 && now - knockAt < (knocks < 4 ? 40000 : 600000)) return;
+        knocks++;
+        knockAt = now;
+        try { tryOutside(); } catch (IOException e) { Log.i(TAG, "车外喇叭还没适配，这次也没连上: " + e.getMessage()); }
+    }
+    /** 登录一次车外系统，连得上 {@link ChannelConfig#worked} 会记下来 */
+    private static void tryOutside() throws IOException {
+        QnxClient q = new QnxClient();
+        try { q.connect(); } finally { q.close(); }
     }
 
     SoundLib lib() { return lib; }
@@ -239,6 +269,7 @@ public class TalkHost {
                             if (ui == null && !FloatBallService.alive()) { keeper = null; return; }
                             again = false;
                         }
+                        knock();
                         if (!isSandbox() && !BallTalk.isLive() && !music.claims()) {
                             LiveTalk.warmup();
                             if (ExtPlayer.get().keepAlive()) Scenes.get(app).prepareAll();
@@ -786,6 +817,12 @@ public class TalkHost {
                 channelChanged();
                 return sync(ok());
             case "/api/channel/test":
+                if (!ChannelConfig.ready()) return async(new Task() {          // 没适配过的：真去连一次，连不上就说原因
+                    @Override public JSONObject run() throws Exception {
+                        try { tryOutside(); } catch (IOException e) { return errObj(e.getMessage()); }
+                        return playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.test());
+                    }
+                }, id);
                 return sync(playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.test()));
             case "/api/hd": return sync(hd(b));
             case "/api/wake": return sync(wake(b));
@@ -913,7 +950,7 @@ public class TalkHost {
             standby();
             return ok();
         }
-        if (isSandbox()) return errObj("正在演练，请先关闭演练模式");
+        if (isSandbox()) return errObj(muted());
         if (way > 0 && !ExtPlayer.get().canPull()) return errObj("车外系统不支持高清音质");
         Clip c = Phrases.clip(app, "demo");
         if (c == null) return errObj("试听声音读取失败");
@@ -1242,6 +1279,7 @@ public class TalkHost {
 
     private void channelChanged() {
         stopAll();
+        knocks = 0;          // 换了地址，马上试一次
         ExtPlayer.get().reset();
         music.channelChanged();
         standby();
@@ -1295,7 +1333,7 @@ public class TalkHost {
         o.put("notice", new JSONObject().put("seq", noticeSeq).put("text", noticeText).put("warn", noticeWarn));
         o.put("mic", granted(android.Manifest.permission.RECORD_AUDIO));
         o.put("store", granted(android.Manifest.permission.READ_EXTERNAL_STORAGE));
-        o.put("sandbox", isSandbox());
+        o.put("sandbox", isSandbox()).put("noext", !ChannelConfig.ready());
         o.put("link", ExtPlayer.linkState);
         o.put("theme", sp.getString("theme", "auto"));
         o.put("dark", dark());

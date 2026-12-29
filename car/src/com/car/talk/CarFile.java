@@ -42,6 +42,8 @@ final class CarFile {
     final boolean hiss;
     /** 登录车外系统要密码。密码不写在文件里，导入的人自己填 */
     final boolean locked;
+    /** false = 车外喇叭怎么连还没在这款车上试通过，写的地址是猜的：连得上就用，连不上时声音在车里放 */
+    final boolean ready;
 
     /** 方向盘语音键：长城的按键服务，和键的编号。0 = 这款车不接 */
     final int wheel;
@@ -89,6 +91,7 @@ final class CarFile {
         hd = number(k, "hd", 0, 2, 0);
         hiss = k.optBoolean("hiss");
         locked = k.optBoolean("locked");
+        ready = k.optBoolean("ready", true);
 
         k = o.optJSONObject("wheel");
         wheel = k == null || !"gwm".equals(k.optString("type")) ? 0 : number(k, "key", 1, 99999, 1005);
@@ -146,6 +149,7 @@ final class CarFile {
             if (hd > 0) k.put("hd", hd);
             if (hiss) k.put("hiss", true);
             if (locked) k.put("locked", true);
+            if (!ready) k.put("ready", false);
             o.put("speaker", k);
             if (wheel > 0) o.put("wheel", new JSONObject().put("type", "gwm").put("key", wheel));
             o.put("timing", new JSONObject().put("dark", dark).put("hazard", hazard).put("ask", ask).put("flash", flash).put("ajar", ajar));

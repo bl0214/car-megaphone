@@ -14,10 +14,14 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,7 +39,7 @@ import java.util.concurrent.Future;
  *  - root 可能需要密码
  *
  * 所以这里不做「猜一个固定 IP」，而是：
- *  1. 读 /proc/net/route 拿到本机实际可达的内网网段
+ *  1. 读 /proc/net/route 拿到本机实际可达的内网网段；安卓 10 起不让读，改看网卡上的地址
  *  2. 在每个网段里扫 23 端口（并发，短超时）
  *  3. 对能连上的地址做 telnet 登录探测，判断能否拿到 root shell
  *
@@ -53,11 +57,11 @@ public final class ChannelProbe {
     public static JSONObject scan(Context ctx, JSONArray out) {
         JSONObject result = new JSONObject();
         long t0 = System.currentTimeMillis();
-        List<String> nets = localSubnets();
+        List<String> nets = localSubnets(), near = nets.isEmpty() ? nearby() : nets;
 
         /* 两级扫描：先试每段的常见地址（多数车型 1 秒内出结果），
            全都没响应再全段扫，避免每次探测都等 20 秒。 */
-        List<String> quick = quickCandidates(nets);
+        List<String> quick = quickCandidates(near);
         List<String> open = tcpScan(quick);
         int scanned = quick.size();
         if (open.isEmpty()) {
@@ -155,6 +159,18 @@ public final class ChannelProbe {
             if (i > 0) only24.add(n.substring(0, i));
         }
         return only24;
+    }
+
+    /** 车里几台机器之间的网接在 eth 上。从网卡上的地址知道有哪几段：这几段只试常见地址，不逐个扫 */
+    private static List<String> nearby() {
+        Set<String> out = new LinkedHashSet<>();
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || !n.getName().startsWith("eth")) continue;
+                for (InetAddress a : Collections.list(n.getInetAddresses())) if (a instanceof Inet4Address) out.add(a.getHostAddress().replaceFirst("\\.\\d+$", ""));
+            }
+        } catch (IOException | RuntimeException e) { Log.w(TAG, "读网卡失败: " + e); }
+        return new ArrayList<>(out);
     }
 
     private static void addNet(List<String> nets, long ip, int prefix) {

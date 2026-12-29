@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -23,7 +24,7 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * 排查问题用的一包，手机来取、上报问题时才现做：
- * 车上各处的状态、车辆信号的流水、车外系统的日志、软件的操作记录和运行记录、检查结果、车型配置、信号记忆库、黑匣子。
+ * 车上各处的状态、车辆信号的流水、车外系统的日志、软件的操作记录和运行记录、检查结果、车机情况、车型配置、信号记忆库、黑匣子。
  */
 final class LogPack {
     /** 上报最多收 8 MB，手机还要加上它自己的。黑匣子从新到旧放，放到这么大为止 */
@@ -46,6 +47,8 @@ final class LogPack {
             z.putNextEntry(new ZipEntry("车机/运行记录.txt"));
             Log.copy(z);
             put(z, "车机/检查结果.txt", Diag.text(c));
+            put(z, "车机/车机情况.txt", HeadUnit.text(c));
+            for (Map.Entry<String, String> e : HeadUnit.sounds().entrySet()) put(z, "车机/声音配置/" + e.getKey(), e.getValue());
             z.putNextEntry(new ZipEntry("车机/车辆信号记录.txt"));
             CarState.copyFlow(z);
             try { put(z, "车机/车外系统日志.txt", dump.get()); }

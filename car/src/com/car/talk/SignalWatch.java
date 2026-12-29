@@ -33,6 +33,7 @@ final class SignalWatch {
     private final Context app;
     private final String[] only;
     private final Sink sink;
+    private boolean props = true;
     private volatile boolean on;
     private HandlerThread ht;
     private ContentObserver obs;
@@ -45,9 +46,16 @@ final class SignalWatch {
         this.sink = sink;
     }
 
+    /** 只等系统设置和广播来报，不去一遍遍问车辆属性：能一直开着 */
+    static SignalWatch quiet(Context c, Sink sink) {
+        SignalWatch w = new SignalWatch(c, null, sink);
+        w.props = false;
+        return w;
+    }
+
     void start() {
         on = true;
-        if (wants("prop:") || wants("screen")) new Thread(new Runnable() {
+        if (props && (wants("prop:") || wants("screen"))) new Thread(new Runnable() {
             @Override public void run() { pollProps(); }
         }, "sig-prop").start();
         if (wants("set:")) watchSettings();

@@ -826,8 +826,10 @@ const STEPS = {
     await go(base + '&notice=1&guide=1&new=1', '#sheet .nt'); await sleep(300); await shot('notice');
     const s = await body();
     check(/免费分享的开源软件，严禁一切商业盈利行为。如有任何收费均为侵权行为/.test(s) && await js(`document.querySelector('#sheet .body').textContent.indexOf(AUTHOR.web)>0&&document.querySelector('#sheet .body').textContent.indexOf(AUTHOR.mail)>0`), '写着免费、不许收费，还有作者的主页和邮箱');
+    check(/欢迎不同车型的车友测试，在「设置 → 通用 → 上报问题」提交报告/.test(s), '请其他车型的车友测试、提交报告');
     check(await js(`WORKS.every(function(x){return document.querySelector('#sheet .works').textContent.indexOf(x[0]+x[1])>=0})&&PEOPLE.every(function(p){return document.querySelector('#sheet .works').textContent.indexOf(p)>0})`), '参考的项目和贡献者都列出来');
-    check(await js(`(function(){var s=document.querySelector('#sheet').getBoundingClientRect(),b=document.querySelector('#sheet .body'),i=document.querySelector('.who img');return s.top>=0&&s.bottom<=innerHeight&&b.scrollHeight<=b.clientHeight+1&&i.naturalWidth===264&&i.offsetWidth>200&&[].every.call(document.querySelectorAll('.who p,.nt .told'),function(e){return e.scrollWidth<=e.clientWidth+1})})()`), '一屏放得下，二维码清楚，邮箱没切掉');
+    const fit = await js(`(function(){var s=document.querySelector('#sheet').getBoundingClientRect(),b=document.querySelector('#sheet .body'),i=document.querySelector('.who img');return s.top>=0&&s.bottom<=innerHeight&&b.scrollHeight<=b.clientHeight+1&&i.naturalWidth===264&&i.offsetWidth>200&&[].every.call(document.querySelectorAll('.who p,.nt .told'),function(e){return e.scrollWidth<=e.clientWidth+1})?'':[s.top,s.bottom,innerHeight,b.scrollHeight,b.clientHeight,i.naturalWidth,i.offsetWidth].join(' ')})()`);
+    check(!fit, '一屏放得下，二维码清楚，邮箱没切掉 ' + fit);
     check(!await js('GD.on'), '引导先等着');
     await js(`askWas=S.phone.ask;__mock.d.phone.ask={id:'x1',name:'小米 14',code:'1234'};refresh()`); await sleep(300);
     check(await kind() === 'ask' && !await js('__mock.d.noticed'), '正看着，来了手机配对：先答那个，不算看过');
@@ -901,6 +903,16 @@ const STEPS = {
     await tap(doing('guide:end'));
     await sleep(300);
     check(await js('__mock.d.guided') && await js('__mock.api.cars({}).cars.now') === 'stock' && await js('__mock.d.again'), '跳过也算看过，挑好的车型照样换上');
+    await go(base + '&guide=1&car=tank300-2025', '#guide.show');
+    await sleep(400);
+    await tap(next);
+    await sleep(200);
+    check(await text('.cars .cur .b') === '坦克 300（2025 款，适配中）' && /按车机型号选了「坦克 300（2025 款，适配中）」，不对就换一个/.test(await text('#guide')) && /声音先在车里放。欢迎测试，在「设置 → 通用 → 上报问题」提交报告/.test(await text('#guide')) && await js(`document.querySelectorAll('.cars button').length`) === 3, '还没适配好的车：说清楚，也让换');
+    check(!await fits(), '三份都放得下 ' + await fits());
+    await shot('guide-raw');
+    await tap(doing('guide:end'));
+    await sleep(300);
+    check(!await js('__mock.d.again'), '没换就不重启');
     await go(base, '#stage');
     await js(`__mock.d.did=[]`);
     await tap('[data-tab=setup]');
@@ -916,7 +928,7 @@ const STEPS = {
     await tap('[data-tab=setup]');
     await tap(doing('page:cars'));
     await sleep(300);
-    check(/坦克 400 Hi4-T（2024 款）正在使用。适合这台车/.test(await page()) && /其他车型没有自带信号/.test(await page()) && !/原厂/.test(await page()), '自带两份，坦克 400 的正用着');
+    check(/坦克 400 Hi4-T（2024 款）正在使用。适合这台车/.test(await page()) && /坦克 300（2025 款，适配中）车外喇叭连不上时，声音先在车里放。没有自带信号/.test(await page()) && /其他车型车外喇叭连不上时/.test(await page()) && !/原厂/.test(await page()), '自带三份，坦克 400 的正用着');
     check(await js(`(function(){var l=document.querySelector('.list');return l.scrollHeight<=l.clientHeight+1&&l.children.length===10})()`), '左边十页一眼看全');
     await shot('cars');
     await tap(doing('carPick'));
@@ -929,7 +941,7 @@ const STEPS = {
     await shot('cars-look');
     await tap(doing('carAdd'));
     await sleep(300);
-    check(await n() === 3 && await now() === 'tank400-hi4t-2024' && !await js('sheetPaint') && /坦克 300/.test(await page()), '只保存，不换');
+    check(await n() === 4 && await now() === 'tank400-hi4t-2024' && !await js('sheetPaint') && /坦克 300（2023 款）/.test(await page()), '只保存，不换');
     await tap(doing('carShop'));
     await sleep(500);
     check(/适合这台车/.test(await body()) && /坦克 300/.test(await body()), '网上的配置，适合这台车的有标记');
@@ -952,11 +964,11 @@ const STEPS = {
     await sleep(200);
     await tap(doing('carDrop:tank300-2023-ab12'));
     await sleep(300);
-    check(await n() === 3 && /确定删除「坦克 300/.test(await body()), '删除前先确认');
+    check(await n() === 4 && /确定删除「坦克 300（2023/.test(await body()), '删除前先确认');
     await tap(doing('carDropGo:tank300-2023-ab12'));
     await sleep(300);
-    check(await n() === 2 && !await js('sheetPaint'), '导入的能删');
-    check(!await js(`document.querySelector('[data-do="carDrop:tank400-hi4t-2024"]')`), '自带的没有删除');
+    check(await n() === 3 && !await js('sheetPaint'), '导入的能删');
+    check(!await js(`document.querySelector('[data-do^="carDrop:"]')`), '自带的没有删除');
     await tap(doing('carOut'));
     check(await js(`document.querySelector('#carName').value`) === '其他车型', '导出时先写上车型');
     await shot('cars-out');
@@ -969,6 +981,26 @@ const STEPS = {
     check(/手机端/.test(await body()), '车机没网，提示可以在手机上弄');
     await tap(doing('close'));
     await js(`__mock.d.offline=false;Do.carUse('tank400-hi4t-2024');closeSheet();page='ball'`);
+    /* 车外喇叭还没适配的车：哪里都写明声音在车里，能再试、能上报 */
+    await go('http://127.0.0.1:' + HTTP + '/?bg=0&car=tank300-2025', '#stage');
+    await js(`__mock.d.tell=true;pullSetup()`);
+    await sleep(300);
+    check(await text('#stage .txt') === '按住说话车外喇叭还没适配，声音先在车里放' && await text('#stop') === '车外喇叭还没适配', '首页写明声音在车里');
+    await shot('raw-home');
+    await tap('[data-tab=setup]');
+    await tap(doing('page:horn'));
+    await sleep(200);
+    check(/还没适配「坦克 300（2025 款，适配中）」的车外喇叭没有连上，声音先在车里放/.test(await page()) && !/演练模式|喇叭预热|放歌/.test(await page()), '设置里：用不上的开关不放');
+    await shot('raw-horn');
+    await tap(doing('horn'));
+    check(await till(`/车外系统拒绝连接/.test(document.querySelector('#toast').textContent)`), '再试一次，连不上就说原因');
+    await tap(doing('bug'));
+    check(await js(`WHAT.indexOf('适配新车型')`) === 7 && await js(`document.querySelectorAll('#sheet .pick button').length`) === 9 && /适配新车型时写上年款和动力/.test(await body()), '上报时能选「适配新车型」');
+    await shot('raw-bug');
+    await js('goBack()');
+    await js('__mock.d.reach=true');
+    await tap(doing('horn'));
+    check(await till(`/已接通/.test(document.querySelector('.detail .scroll').textContent)`) && /演练模式/.test(await page()), '连上了：和适配好的车一样');
   },
   async learn() {
     await tap('[data-tab=scene]');
@@ -1343,7 +1375,7 @@ const STEPS = {
     await sleep(200);
     await tap(doing('bug'));
     await shot('sheet-say');
-    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 8 && !await js('__mock.d.told'), '上报问题：先选哪里不对，没点之前什么都不发');
+    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 9 && !await js('__mock.d.told'), '上报问题：先选哪里不对，没点之前什么都不发');
     await tap(doing('bugGo:1'));
     await sleep(60);
     check(/约半分钟/.test(await js(`document.querySelector('#sheet').textContent`)), '点了写着正在打包');
@@ -1358,7 +1390,7 @@ const STEPS = {
     check(/发送失败：连接失败/.test(await js(`document.querySelector('#sheet').textContent`)) && await js(`!!document.querySelector('[data-do="bugGo:0"]')`), '没发出去：说原因，能再试');
     await js('goBack();__mock.d.offline=false;__mock.d.told="";HELP.report()');
     await sleep(100);
-    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 8 && await js(`mindLabel('report','')`) === '上报问题' && !await js('__mock.d.told'), 'AI 助手给的「上报问题」，点了也是先选哪里不对');
+    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 9 && await js(`mindLabel('report','')`) === '上报问题' && !await js('__mock.d.told'), 'AI 助手给的「上报问题」，点了也是先选哪里不对');
     await js('goBack()');
     await tap(doing('quit'));
     await shot('sheet-quit');

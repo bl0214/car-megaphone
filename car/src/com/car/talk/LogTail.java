@@ -130,6 +130,11 @@ final class LogTail {
 
     private void listen(boolean gap) {
         final long[] handed = {0};
+        /* 还没适配的车，连上过车外系统才开始听，不在这里一遍遍地试 */
+        for (long t = ms(); live() && !ChannelConfig.ready(); ) {
+            if (sink == null && ms() - t > EARLY_MS) on = false;
+            try { Thread.sleep(300); } catch (InterruptedException e) { return; }
+        }
         while (live() && handed[0] == 0) {
             final long t0 = ms(), drift = System.currentTimeMillis() - t0;
             QnxClient q = new QnxClient();

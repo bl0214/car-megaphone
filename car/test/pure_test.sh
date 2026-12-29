@@ -8,7 +8,7 @@ JB="$(cygpath -u "$JAVA_HOME")/bin"
 T="$(cygpath -m "$(mktemp -d)")"; trap 'rm -rf "$T"' EXIT
 S=src/com/car/talk
 "$JB/javac" -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -cp "$JAR" -d "$T/obj" test/android/util/Log.java \
-  $S/{AlignFinder,AudioDecoder,PcmFile,Formats,Clip,RateStream,Rates,Loud,LiveLoud,Render,ExtPlayer,ExtStream,PieceOut,MusicOut,Feed,MixTrack,SceneLogic,LockRule,LogTail,SignalMatch,SignalAsk,Sig,Topic,CarFile,CarLog,CarTrace,CarDump,Sweep,StreamDsp,StreamEnhancer,EchoCancel,WavUtil,LiveTalk,QnxClient,ChannelConfig,VoiceFx,BuiltinSounds,QrCode,Mic,PhoneMic,TooLong,Outside,Fuse,AutoOff,Often,Lan,Talking,LiveGain,EchoPath,TuneCalc,Spoken,AutoRule,Radio,SingIn,SingFx}.java ../shared/src/com/car/talk/link/*.java \
+  $S/{AlignFinder,AudioDecoder,PcmFile,Formats,Clip,RateStream,Rates,Loud,LiveLoud,Render,ExtPlayer,ExtStream,PieceOut,MusicOut,Feed,MixTrack,SceneLogic,LockRule,LogTail,SignalMatch,SignalAsk,Sig,Topic,CarFile,CarLog,CarTrace,CarDump,HeadUnit,Sweep,StreamDsp,StreamEnhancer,EchoCancel,WavUtil,LiveTalk,QnxClient,ChannelConfig,VoiceFx,BuiltinSounds,QrCode,Mic,PhoneMic,TooLong,Outside,Fuse,AutoOff,Often,Lan,Talking,LiveGain,EchoPath,TuneCalc,Spoken,AutoRule,Radio,SingIn,SingFx}.java ../shared/src/com/car/talk/link/*.java \
   test/PureCheck.java test/MindCheck.java test/FileCheck.java test/AiCheck.java test/TellCheck.java test/LoopCheck.java test/OfflineCheck.java test/AutoCheck.java test/SingCheck.java
 [ $# -gt 0 ] || set -- align down loud scene signal file dsp wav cmd link log runs long fit said fuse book ask ai tell voice loop auto sing
 pids=()

@@ -17,6 +17,9 @@ public final class ChannelConfig {
 
     private static volatile String host = host0, user = user0, pass = "", device = device0, shareDir = dir0, hint = "";
     private static volatile int port = port0, hwVol = vol0, frag = frag0;
+    private static volatile boolean ready0 = true, ready = true;
+    /** 没适配过的车第一次连上车外系统时叫它 */
+    static volatile Runnable found;
 
     private ChannelConfig() { }
 
@@ -31,6 +34,17 @@ public final class ChannelConfig {
     public static String shareDir() { return shareDir; }
     public static String hint() { return hint; }
     public static String address() { return host + ":" + port; }
+    /** 知道车外喇叭怎么连。不知道的话声音都在车里放，见 {@link TalkHost#isSandbox} */
+    public static boolean ready() { return ready; }
+    static void ready(boolean yes) { ready = yes; }
+
+    /** 登录进车外系统了：这个地址是对的 */
+    static void worked() {
+        if (ready) return;
+        ready = true;
+        Runnable r = found;
+        if (r != null) new Thread(r, "car-found").start();          // 叫的人可能拿着锁
+    }
 
     /**
      * /bin/wave 的播放参数。-f 是一个周期多少字节，wave 没有文档，是在坦克 400 上试出来的：
@@ -50,6 +64,7 @@ public final class ChannelConfig {
         vol0 = f.vol;
         frag0 = f.frag;
         dir0 = f.dir.endsWith("/") ? f.dir : f.dir + "/";
+        ready0 = f.ready;
         reset();
     }
 
@@ -62,6 +77,7 @@ public final class ChannelConfig {
         hwVol = vol0;
         frag = frag0;
         shareDir = dir0;
+        ready = ready0;
     }
 
     static void set(String h, int p, String u, String pw) {

@@ -29,10 +29,10 @@ import java.util.zip.CRC32;
  * 识别到的信号、改过的连接参数这些是跟着车走的：换一份就收起来，换回来还在。场景开关、声音、音量不动。
  */
 final class Cars {
-    private static final String TAG = "Cars", KEY = "car_file", MENDED = "car_mended";
-    /** 没选过的用它；没有适配过的车用 OTHER */
+    private static final String TAG = "Cars", KEY = "car_file", MENDED = "car_mended", FITTED = "car_fitted";
+    /** 没选过的用它，车机型号对得上别的，第一次打开时换过去，见 {@link #mend}；没有适配过的车用 OTHER */
     private static final String FIRST = CarFile.FIRST, OTHER = "stock";
-    private static final String[] BUILT = {FIRST, OTHER};
+    private static final String[] BUILT = {FIRST, "tank300-2025", OTHER};
     private static final int MOST = 30;
 
     private static volatile CarFile now;
@@ -65,6 +65,11 @@ final class Cars {
         catch (IOException e) { throw new IllegalStateException(e); }
     }
     private static String id(Context c) { return prefs(c).getString(KEY, FIRST); }
+    /** 自带的里面，车机型号对得上的那一份。没有就是空 */
+    private static String fit(Context c) {
+        for (String id : BUILT) try { if (load(c, id).fits(Build.MODEL)) return id; } catch (IOException e) { Log.w(TAG, id + " 读不出来: " + e); }
+        return "";
+    }
 
     static boolean built(String id) { return Arrays.asList(BUILT).contains(id); }
     private static File dir(Context c) { return new File(c.getFilesDir(), "cars"); }
@@ -106,7 +111,7 @@ final class Cars {
     /** 给人看的几项。文件是别人写的，页面上要当普通的字来放 */
     private static JSONObject card(CarFile f) throws JSONException {
         return new JSONObject().put("id", f.id).put("name", f.name).put("author", f.author).put("note", f.note).put("rev", f.rev).put("built", built(f.id)).put("fits", f.fits(Build.MODEL))
-                .put("knows", new JSONArray(f.knows())).put("speaker", f.host + ":" + f.port + (f.device.length() > 0 ? "，声卡 " + f.device : "")).put("locked", f.locked).put("wheel", f.wheel > 0);
+                .put("knows", new JSONArray(f.knows())).put("speaker", f.host + ":" + f.port + (f.device.length() > 0 ? "，声卡 " + f.device : "")).put("ready", f.ready).put("locked", f.locked).put("wheel", f.wheel > 0);
     }
 
     /** 导入以前先看看里面是什么。@return have 手上已经有一份同样编号的，导入会换掉它 */
@@ -177,20 +182,33 @@ final class Cars {
 
     private static volatile String back = "";
     /**
-     * 1.9.1 里「其他车型」叫「原厂通用」，第一次打开又要人选，坦克 400 的车主也选了它：车外没声音，锁车、解锁也不响。
-     * 认得出是坦克 400 的换回去：车机型号对得上，或者以前用那份配置听到过这台车的信号。只换一次，以后自己再选就不动了。
+     * 用着的不是这台车该用的那一份，换过去。每一份只换一次，以后自己再选就不动了。
+     *
+     * 坦克 400：1.9.1 里「其他车型」叫「原厂通用」，第一次打开又要人选，有的车主选了它，车外没声音，锁车、解锁也不响。
+     * 车机型号对得上，或者以前用坦克 400 那份听到过信号的，换回去。
+     * 有自己那一份的车：新装的直接用上；以前只能用别的，那份又没派上过用场，也换成自己的。派上过用场的不动，好几款车的车机型号是同一个。
      */
     private static void mend(Context c) {
         SharedPreferences sp = prefs(c);
-        if (sp.getBoolean(MENDED, false)) return;
-        if (OTHER.equals(id(c))) try {
-            CarFile f = load(c, FIRST);
-            if (f.fits(Build.MODEL) || shelf(c, FIRST).getString("log_heard", "").length() > 0) {
+        String was = id(c), to = fit(c);
+        try {
+            if (!sp.getBoolean(MENDED, false) && OTHER.equals(was) && (to.equals(FIRST) || to.length() == 0 && shelf(c, FIRST).getString("log_heard", "").length() > 0)) {
+                CarFile f = load(c, FIRST);
                 move(c, OTHER, FIRST, f.name);
                 back = "车型配置已换回「" + f.name + "」";
+            } else if (to.length() > 0 && !to.equals(FIRST) && !to.equals(was) && !to.equals(sp.getString(FITTED, "")) && !used(sp, load(c, was))) {
+                CarFile f = load(c, to);
+                move(c, was, to, f.name);
+                if (sp.getBoolean("guided", false)) back = "车型配置已换成「" + f.name + "」";          // 新装的，引导里会说
             }
-        } catch (IOException e) { Log.w(TAG, "换不回去: " + e); }
-        sp.edit().putBoolean(MENDED, true).commit();
+        } catch (IOException e) { Log.w(TAG, "换不过去: " + e); }
+        if (!sp.getBoolean(MENDED, false) || !to.equals(sp.getString(FITTED, ""))) sp.edit().putBoolean(MENDED, true).putString(FITTED, to).commit();
+    }
+    /** 用着的 f 适合这台车，或者派上过用场：连上过车外、换过连接的地址、听到过信号、识别过 */
+    private static boolean used(SharedPreferences sp, CarFile f) {
+        if (f.fits(Build.MODEL) || ChannelStore.changed(sp, f) || sp.getBoolean(ChannelStore.K_OK, false) || sp.getString("log_heard", "").length() > 0) return true;
+        for (String k : CarState.kept()) if (k.endsWith("_key") && sp.getString(k, "").length() > 0) return true;
+        return false;
     }
     /** 这次启动自动换过配置，要告诉用户的一句话。只说一次，没有就是空 */
     static String mended() {
@@ -207,7 +225,7 @@ final class Cars {
     }
 
     /** 恢复默认设置时要留着的 */
-    static final String[] KEYS = {KEY, MENDED};
+    static final String[] KEYS = {KEY, MENDED, FITTED};
 
     // ---------------------------------------------------------------- 导出
 
@@ -221,7 +239,7 @@ final class Cars {
         if (name.length() == 0) throw new IOException("请填写车型");
         JSONObject speaker = new JSONObject().put("host", ChannelConfig.host()).put("port", ChannelConfig.port()).put("user", ChannelConfig.user()).put("device", ChannelConfig.device())
                 .put("vol", ChannelConfig.hwVol()).put("frag", ChannelConfig.frag()).put("dir", ChannelConfig.shareDir()).put("wake", Outside.wakeMs).put("hd", ExtPlayer.hdWay).put("hiss", Outside.hiss)
-                .put("locked", ChannelConfig.pass().length() > 0);
+                .put("locked", ChannelConfig.pass().length() > 0).put("ready", ChannelConfig.ready());
         String id = f.id.replaceFirst("(-[0-9a-f]{4})+$", "").replaceFirst("^(.{42}).*", "$1") + "-" + mark(PhoneLink.get(c).id() + name);
         return f.with(id, name, Integer.parseInt(new SimpleDateFormat("yyyyMMdd", Locale.US).format(new Date())), Build.MODEL, speaker, learned);
     }

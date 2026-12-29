@@ -6,6 +6,8 @@
  *   noticeSeen()   看过了，记下来。记的是版本号，所以更新以后会再弹一次
  */
 var NOTICE = '此为免费分享的开源软件，严禁一切商业盈利行为。如有任何收费均为侵权行为，欢迎向原作者反映，协助索赔。';
+/** 请大家帮着适配别的车型。path = 上报在哪一页，两边不一样 */
+function invite(path) { return '欢迎不同车型的车友测试，在「' + path + '」提交报告，帮助更快适配更多车型。'; }
 var AUTHOR = {name: 'shimmerjordan', web: 'github.com/shimmerjordan', repo: 'github.com/shimmerjordan/car-megaphone', mail: 'shimmerjordan@foxmail.com'};
 /* 参考和用到的项目：名字、说明、网址 */
 var WORKS = [

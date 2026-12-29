@@ -140,6 +140,14 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         VehicleMonitor.getShared(app).start();
         look();                 // 先记下现在的样子；不然什么都读不到时，第一次熄屏会被当成「初始状态」漏掉
         bind();
+        /* 还没适配的车听不到车外日志：系统设置、系统广播有变化就记进流水账，也许哪一项就是车门锁、挡位 */
+        if (!ChannelConfig.ready()) SignalWatch.quiet(app, new SignalWatch.Sink() {
+            @Override public void on(String key, String val) {
+                long t = System.currentTimeMillis();
+                String s = trace.take(key, val, t);
+                if (s.length() > 0) flow.put(t, s);
+            }
+        }).start();
         /* 1.7 以前学会的只在设置里，也记进记忆库：手机上能留一份，换了车机带得过去 */
         for (Sig x : sigs.values()) if (book.get(x.topic, x.key) == null) jot(x.topic, "learn");
         clock.scheduleWithFixedDelay(new Runnable() {

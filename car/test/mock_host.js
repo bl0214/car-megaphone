@@ -136,16 +136,17 @@
       shout_mode: d.mode, fx: d.fx,
       rec: {state: r.state, ms: r.state === 'rec' ? now() - r.at : 0, max: 60000, dur: r.dur, take: r.take, error: r.error, preview: !!r.preview, preview_ms: r.preview ? now() - r.preview : 0, outline: r.outline},
       now: j && {kind: j.kind, id: j.id, label: j.label, sounding: now() > j.at, loop: j.loop, round: j.round, dur: j.dur, ms: Math.max(0, now() - j.at), outline: j.kind === 'take' ? envelope(120, 3) : undefined},
-      cabin: d.cabin, inside: d.inside || (auto.now ? auto.now.title : ''), news: up.skip || up.fell ? '' : up.ver, ask: up.ask, song: d.music.playing, music: d.set.music_on, sing: true, mics: d.sing.mics.length, vol: Object.assign({scene: scene.level}, d.vol), sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox, link: d.link, theme: d.theme,
+      cabin: d.cabin, inside: d.inside || (auto.now ? auto.now.title : ''), news: up.skip || up.fell ? '' : up.ver, ask: up.ask, song: d.music.playing, music: d.set.music_on, sing: true, mics: d.sing.mics.length, vol: Object.assign({scene: scene.level}, d.vol), sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox || !!d.noext, noext: !!d.noext, link: d.noext ? '' : d.link, theme: d.theme,
       home: d.home, quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
       phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask}, takes: takes.length, bg: {on: back.on, seq: backSeq, frame: back.frame},
       noticed: d.noticed, guided: d.guided, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
   }
-  /* 车型配置，规矩和 Cars.java 一样。?car=stock 用着「其他车型」的，?fits=0 认不出是哪款车 */
+  /* 车型配置，规矩和 Cars.java 一样。?car=stock 用着「其他车型」的，?car=tank300-2025 坦克 300，车外喇叭还没适配，?fits=0 认不出是哪款车 */
   function file(id, name, more) { return Object.assign({id: id, name: name, author: '', note: '', rev: 20261228, built: false, fits: false, knows: [], speaker: '193.18.1.200:23', locked: false, wheel: true}, more); }
-  var KNOWS = ['车门锁', '电源', '挡位', '转向灯', '车速', '安全带', '车门', '电量'], cars = {now: q.get('car') || 'tank400-hi4t-2024', model: 'noch sa8155_v35_p02', list: [
-    file('tank400-hi4t-2024', '坦克 400 Hi4-T（2024 款）', {note: '按两台实车的日志适配。', built: true, fits: q.get('fits') !== '0', knows: KNOWS, speaker: '193.18.1.200:23，声卡 0:4'}),
-    file('stock', '其他车型', {note: '用来适配其他车型，不带车辆信号。锁车、解锁、倒车等要先逐个识别，才会自动响。', built: true, speaker: '193.18.1.200:23，声卡 0:4'})]};
+  var KNOWS = ['车门锁', '电源', '挡位', '转向灯', '车速', '安全带', '车门', '电量'], T300 = q.get('car') === 'tank300-2025', cars = {now: q.get('car') || 'tank400-hi4t-2024', model: T300 ? 'TANK' : 'noch sa8155_v35_p02', list: [
+    file('tank400-hi4t-2024', '坦克 400 Hi4-T（2024 款）', {note: '按两台实车的日志适配。', built: true, fits: q.get('fits') !== '0' && !T300, knows: KNOWS, speaker: '193.18.1.200:23，声卡 0:4', ready: true}),
+    file('tank300-2025', '坦克 300（2025 款，适配中）', {note: '按一台实车的报告整理，还在适配。车外喇叭没有连上，声音先在车里放。没有车辆信号。', built: true, fits: T300, speaker: '193.18.1.200:23，声卡 0:4', ready: false}),
+    file('stock', '其他车型', {note: '用来适配其他车型。车外喇叭连不上时，声音先在车里放。不带车辆信号，锁车、解锁、倒车等要先逐个识别，才会自动响。', built: true, speaker: '193.18.1.200:23，声卡 0:4', ready: false})]};
   var OTHER = file('tank300-2023-ab12', '坦克 300（2023 款）', {author: '老<b>张', note: '锁车和挡位在实车上试过。', knows: ['车门锁', '挡位'], locked: true});
   /* 信号记忆库，样子和 Book.java 存的一样 */
   var CAR = 'noch sa8155_v35_p02', T400 = '坦克 400 Hi4-T 2024', LOG = 'log:avasSvr slog # [signalAdapter][#]';
@@ -436,7 +437,7 @@
       var s = d.set;
       return {version: up.now, tell: !!d.tell, up: up, ball: {on: s.ball, showing: true, allowed: q.get('ball') !== '0', size: s.ball_sz, tap: s.ball_tap, dbl: s.ball_dbl, dbl_name: s.ball_dbl ? find(s.ball_dbl).name : '', form: s.ball_form, op: s.ball_op, pic: s.ball_pic},
         loud: 1, vol_one: true, hd: {way: s.hd, can: true}, wake: {ms: d.wake.ms, step: d.wake.step, said: d.wake.said}, ext_play: s.ext_play, phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, list: d.phone.list}, autostart: s.autostart, nr: s.nr, vb: s.vb,
-        model: {id: cars.now, name: cars.list.filter(function (x) { return x.id === cars.now; })[0].name, short: '坦克 400', wheel: cars.now !== 'stock'},
+        model: {id: cars.now, name: cars.list.filter(function (x) { return x.id === cars.now; })[0].name, short: {stock: '我的车', 'tank300-2025': '坦克 300'}[cars.now] || '坦克 400', wheel: cars.now !== 'stock'},
         vrkey: s.vrkey, vrkey_link: d.key || 'direct', iccoa: true,
         channel: {host: '193.18.1.200', port: 23, user: 'root', has_pass: false, device: '0:4', hw_vol: 100, frag: 768, share_dir: '/usr/nfs_share/common/', car: '坦克 400', wave_args: '', hint: '', is_default: true},
         upload: api.upload({on: d.up.on}), auto: true};
@@ -444,9 +445,10 @@
     permission: function () { d.store = true; scene.list.forEach(function (x) { if (x.sig === 'ask') { x.sig = 'ok'; x.sig_text = '能读取电量，当前 63%'; } }); }, 'overlay/grant': function () { },
     'channel/probe': function () { return {results: [{host: '193.18.1.200', port: 23, state: 'root', hint: ''}]}; },
     'channel/set': function () { }, 'channel/reset': function () { },
-    'channel/test': function () { sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
+    'channel/test': function () { if (d.noext && !d.reach) return {ok: false, error: '车外系统拒绝连接（193.18.1.200:23）'}; d.noext = false; sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
   };
   d.wake = {ms: 1000, step: '', said: ''};
+  d.noext = T300;
   var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'report', 'bg/list', 'bg/pick', 'mind?look', 'cars?online', 'cars?fetch', 'cars?files', 'auto?find', 'auto?here'], QR = '';
   window.__mock = {d: d, api: api, scene: scene, auto: auto, of: function (k) { return scene.list.filter(function (x) { return x.key === k; })[0]; }, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, ownBack: ownBack, join: join, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
   window.CarTalkHost = {

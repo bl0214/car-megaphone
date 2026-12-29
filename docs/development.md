@@ -148,9 +148,11 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 | `SignalAsk` | 让 AI 从候选里选，再用记录核对 |
 | `Past`、`Trial`、`BlackBox` | 最近 40 次识别结果、试车、保存日志 |
 | `CarTrace`、`CarDump` | 行驶中持续记录车辆信号、导出时读取完整日志 |
+| `HeadUnit` | 上报时附带的车机情况：声音出口、车内网络、原厂软件、系统属性。只读，用来适配新车型 |
 
 - 锁车、解锁要车门锁和防盗一致才响。只看车门锁会误判：行车自动落锁、停车自动开锁都会变化。充电时可能不设防，改看转向灯是否同时闪。读不到防盗的车，看是否断电
 - 断电后读到的挡位一律不用（`SceneLogic.trust`）
+- 车外喇叭还没适配的车（配置里 `ready` 为 `false`）：`ChannelConfig.ready()` 为假，`TalkHost.isSandbox()` 为真，声音都在车里放，也不读车外日志，只记录系统设置和广播的变化。`TalkHost.knock` 隔一段时间连一次，`QnxClient` 第一次登录成功后转为正常使用，并记住
 - 没关好：锁车时有车门、后备箱、引擎盖开着，先不放锁车音，过 `timing.ajar` 再看一遍，还开着就触发 `ajar`；只有车窗、天窗开着的，锁车音照常响，8 秒后再提醒（升窗要几秒）
 - 车机启动比车外系统晚二十多秒。`BootReceiver` 收到开机广播后，`LogTail.ahead` 先登录读取，再交给 `CarState`
 - 增加一种可识别的信号：在 `Topic` 里加一行，在 `tools/make-phrases.py` 里写提示语并生成声音，在 `learn.js` 里写说明
@@ -215,7 +217,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 
 - 用 `com.car.talk.link.Log`，不要用 `android.util.Log`，后者无法导出。用户的操作用 `Log.did` 记录
 - 不要记录用户打的字、密码和 AI 密钥。写进日志包的内容都要经过 `Mind.noId`，去掉蓝牙地址和车架号
-- 日志包由 `LogPack`（车机）和 `Report`（手机）生成，包括车辆状态、操作记录、运行记录、检查结果、车辆信号记录、车外系统日志、车型配置、信号记忆库
+- 日志包由 `LogPack`（车机）和 `Report`（手机）生成，包括车辆状态、操作记录、运行记录、检查结果、车机情况、车辆信号记录、车外系统日志、车型配置、信号记忆库
 
 ## AI 助手
 

@@ -114,7 +114,8 @@ renew() {   # 截图名 car|phone 新包 新包的代号 新包的版本 self|sy
     for ((i = 0; i < 10; i++)); do adb shell am start -W -n "$p/${UI[$w]}" > /dev/null; sleep 2; screen | grep -q "${SEE[$w]}" && break; done
     [ $i -lt 10 ]; say $? "$n：装完能打开"
   fi
-  press '知道了' 8; say $? "$n：更新以后第一次打开，有使用声明"
+  # 「装好了」的框这时才盖上来的话，也再打开一次
+  press '知道了' 8 || { adb shell am start -W -n "$p/${UI[$w]}" > /dev/null; press '知道了' 8; }; say $? "$n：更新以后第一次打开，有使用声明"
   adb exec-out screencap -p > "$OUT/$n.png"
   well "$n" "$w"
   net enable

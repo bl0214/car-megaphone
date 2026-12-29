@@ -260,6 +260,9 @@ V.talk = {
       T = ['调整常用句', '拖动排序<br>左上角替换，右上角删除'];
     } else T = sing ? (open ? ['点一下开麦', '跟着唱，车外是人声加伴奏'] : ['按住唱', '跟着唱，车外是人声加伴奏'])
       : open ? ['点一下打开', '说话就播到车外，锁屏也能用'] : ['按住说话', Q.defer ? '松手后播到车外，最响' : '边说边播，松手停'];
+    /* 演练、车外喇叭还没适配：声音在车里 */
+    if (on() && S.sandbox && !mine) T = T.map(function (x) { return x.replace('车外', '车里'); });
+    if (on() && S.noext && s === 'idle' && !JIG.on) T[1] = '车外喇叭还没适配，声音先在车里放';
     if (on() && !Q.mic && !mine) { T = ['没有麦克风权限', '允许后手机才能当话筒']; more = btn('mic', '允许麦克风', 'hi'); }
     if (s === 'air' && !Q.always && !held()) more = '';
     var no = s === 'off' || on() && !Q.mic && !mine;
@@ -280,7 +283,7 @@ V.talk = {
         var playing = S.now && S.now.id === x.ref;
         return jigCell(x.ref, '<button class="chip ' + (playing ? 'play' : '') + '" data-do="say:' + esc(x.ref) + '">' + (playing ? '<i></i>' : '') + '<span class="cut">' + esc(x.name) + '</span></button>');
       }).join('') + (S.quick.length < JIG_MOST ? '<button class="add' + (S.quick.length ? '' : ' bare') + '" data-do="jigAdd">' + svg('plus') + '<span>添加</span></button>' : ''));
-      put($('.ctl', home), JIG.on ? btn('jigEnd', '完成', 'hi') : seg('mode', Q.mode, [['hold', '按住说'], ['open', '一直开着']]) + lvl('talk', '车外音量', S.vol.talk));
+      put($('.ctl', home), JIG.on ? btn('jigEnd', '完成', 'hi') : seg('mode', Q.mode, [['hold', '按住说'], ['open', '一直开着']]) + lvl('talk', S.sandbox ? '喊话音量' : '车外音量', S.vol.talk));
     }
     /* 状态栏跟着上半屏变色 */
     var top = s === 'air' ? css('--air') : s === 'ear' || s === 'rec' || s === 'code' ? css('--on') : css('--stage');
@@ -503,8 +506,12 @@ window.__picked = function (list, shared) {
       return '<p class="para">' + esc(many) + '放到哪里？</p><div class="stack">' + (on() ? (film ? btn('send:sound', '取出声音，存为音效', '', 'sound') : '') + btn('send:file', '存到车机的 Download', '', 'file') + (pic ? btn('send:pic', '用作悬浮球图片', '', 'mic') : '') + (S.bg ? btn('back:car:' + list[0].name, '用作车机背景', '', 'pic') : '') : '')
         + btn('back:me:' + list[0].name, '用作手机端背景', '', 'pic') + '</div>';
     });
-  } else if (list.length === 1 && U && U.model && /\.json$/i.test(list[0].name)) {
-    sheet('传到车机', function () { return '<p class="para">' + esc(many) + '</p><div class="stack">' + btn('carOpen', '导入为车型配置', '', 'car') + btn('send:file', '存到车机的 Download', '', 'file') + '</div>'; });
+  } else if (list.length === 1 && /\.json$/i.test(list[0].name)) {
+    /* 从别的软件分享过来时才刚打开，可能还没问过车机有没有车型配置 */
+    (U ? Promise.resolve() : pullSetup()).then(function () {
+      if (!U || !U.model) return send('file');
+      sheet('传到车机', function () { return '<p class="para">' + esc(many) + '</p><div class="stack">' + btn('carOpen', '导入为车型配置', '', 'car') + btn('send:file', '存到车机的 Download', '', 'file') + '</div>'; });
+    });
   } else send('file');
 };
 function send(where) { closeSheet(); api('me/send', {kind: where}).then(function () { if (where !== 'pic') go('file'); pull(); }); }
@@ -625,8 +632,8 @@ var P = {
       + set('点一下', '按住始终是喊话', seg('car.ball_tap', b.tap, [['open', '打开界面'], ['talk', '直接开麦']])) + row('球面图片', b.pic ? '自己的图片' : '默认话筒图标', b.pic ? '更换' : '选图片', 'ballPic');
   },
   look: function () {
-    return set('车机外观', '', seg('car.theme', S.theme, [['auto', '自动'], ['dark', '深色'], ['light', '浅色']])) + row('演练模式', '声音只在车里响', sw('sandbox', S.sandbox))
-      + (S.music == null ? '' : row('车外放歌和唱歌', S.music ? '在「声音 → 歌曲」里，不要长时间大音量播放' : '长时间播放可能损坏车外喇叭，默认关闭', sw('music', S.music)))
+    return set('车机外观', '', seg('car.theme', S.theme, [['auto', '自动'], ['dark', '深色'], ['light', '浅色']])) + (S.noext ? row('车外喇叭', '还没适配，声音先在车里放', '', 'page:cars') : row('演练模式', '声音只在车里响', sw('sandbox', S.sandbox)))
+      + (S.music == null || S.noext ? '' : row('车外放歌和唱歌', S.music ? '在「声音 → 歌曲」里，不要长时间大音量播放' : '长时间播放可能损坏车外喇叭，默认关闭', sw('music', S.music)))
       + row('开机自动运行', '悬浮球和场景音效需要', sw('car.autostart', U.autostart)) + row('允许其他软件触发', '广播 com.car.talk.PLAY，参数 name 或 scene', sw('car.ext_play', U.ext_play));
   },
   /* 换哪份、核对对不对由车机来，手机只管把文件拿来、发出去 */
@@ -698,15 +705,15 @@ function pullCars(b) { return api('car/cars', b).then(function (d) { if (d.cars)
 /** 在线列表里的一行说明 */
 function carFrom(x) { return esc([x.fits ? '适合这台车' : '', x.author, x.note].filter(Boolean).join('，')); }
 function carNow() { return CS.list.filter(function (x) { return x.id === CS.now; })[0] || CS.list[0]; }
-function carKnows(x) { return (x.fits ? '适合这台车。' : '') + (x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'); }
+function carKnows(x) { return (x.fits ? '适合这台车。' : '') + (x.ready === false ? '车外喇叭连不上时，声音先在车里放。' : '') + (x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'); }
 /** 现在这份适合这台车，要换的那份不适合：换之前说清楚 */
-function carLose(x) { return CS && carNow().fits && !x.fits ? '<p class="para">这台车适合用「' + esc(carNow().name) + '」。换了以后，锁车、解锁、倒车可能不响。</p>' : ''; }
+function carLose(x) { return CS && carNow().fits && carNow().ready !== false && !x.fits ? '<p class="para">这台车适合用「' + esc(carNow().name) + '」。换了以后，锁车、解锁、倒车可能不响。</p>' : ''; }
 /** 换上之前先看一眼。text = 还没导入的那份文件的内容 */
 function carSheet(x, text) {
   var sure = false;
   sheet(text ? '导入配置' : '使用这份配置？', function () {
     return '<h1 class="ver">' + esc(x.name) + '</h1>' + (x.author ? '<p class="para">作者：' + esc(x.author) + '</p>' : '') + (x.note ? '<p class="para">' + esc(x.note) + '</p>' : '')
-      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + esc(x.speaker) + (x.locked ? '，要在车机上另外填密码' : '') + '</p>' + carLose(x) + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
+      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + (x.ready === false ? '还没适配，先试 ' : '') + esc(x.speaker) + (x.locked ? '，要在车机上另外填密码' : '') + '</p>' + carLose(x) + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
       + '<p class="para">使用后车机端会重启。识别过的信号按车型分开保存，换回来还在。</p>'
       + '<div class="foot">' + (text ? btn('carAdd', '只保存') + btn('carAdd:use', '保存并使用', 'hi') : (x.built ? btn('close', '取消') : btn('carDrop:' + x.id, sure ? '确定删除' : '删除', sure ? 'go' : '')) + btn('carUse:' + x.id, '使用', 'hi')) + '</div>';
   });
@@ -735,7 +742,7 @@ function carOutSheet() {
 
 function credit(t, d, url) { return row(t, d, '', url ? 'web:https://' + url : ''); }
 function noticePage() {
-  return '<div class="nt"><p class="para told">' + NOTICE + '</p>' + row('作者主页', AUTHOR.web, '', 'web:https://' + AUTHOR.web) + row('作者邮箱', AUTHOR.mail, '复制', 'mail') + peopleRow(credit)
+  return '<div class="nt"><p class="para told">' + NOTICE + '</p><p class="para told">' + invite('设置 → 上报问题') + '</p>' + row('作者主页', AUTHOR.web, '', 'web:https://' + AUTHOR.web) + row('作者邮箱', AUTHOR.mail, '复制', 'mail') + peopleRow(credit)
     + '<div class="sub"><span>参考和用到的项目</span></div>' + worksRows(credit) + '</div><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
 }
 function noticeSeen() { api('me/set', {noticed: true}).then(pull); }
@@ -867,7 +874,7 @@ function quitSheet() {
  * 作者那边没开通时，打好包由人自己发出去
  */
 var LOGS = '日志包含车辆状态和信号、操作记录、设备名称、局域网地址和文件名，不含录音和密钥。';
-var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '别的'], bug = {what: '', text: '', reach: '', go: false};
+var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '适配新车型', '别的'], bug = {what: '', text: '', reach: '', go: false};
 /** 重画之前先把写了一半的收好 */
 function bugKeep() { ['text', 'reach'].forEach(function (k) { var e = $('#bug_' + k); if (e) bug[k] = e.value; }); }
 function logJob() { return Q.jobs.filter(function (x) { return x.kind === 'log'; }).pop(); }
@@ -877,7 +884,7 @@ function bugSheet() {
   sheet('上报问题', function () {
     var j = logJob(), run = !j || j.state === 'wait' || j.state === 'run';
     if (!bug.go) return '<div class="pick">' + WHAT.map(function (t, i) { return '<button class="' + (t === bug.what ? 'cur' : '') + '" data-do="bugWhat:' + i + '">' + t + '</button>'; }).join('') + '</div><div style="height:.1rem"></div>'
-      + '<textarea class="field" id="bug_text" maxlength="500" placeholder="时间、操作、听到什么（可不填）">' + esc(bug.text) + '</textarea><div style="height:.1rem"></div>'
+      + '<textarea class="field" id="bug_text" maxlength="500" placeholder="' + (bug.what === '适配新车型' ? '车型、年款、动力，原车车外有没有喇叭' : '时间、操作、听到什么（可不填）') + '">' + esc(bug.text) + '</textarea><div style="height:.1rem"></div>'
       + '<input class="field" id="bug_reach" maxlength="60" autocomplete="off" placeholder="联系方式（可不填）" value="' + esc(bug.reach) + '">'
       + '<p class="para">' + (Q.tell ? '只发给作者。' : '') + LOGS + (on() ? '' : '现在没连车机，只有手机的日志。') + '</p>'
       + '<div class="foot">' + btn('close', '取消') + btn('bugGo', Q.tell ? '发给作者' : '打包', 'hi') + '</div>';

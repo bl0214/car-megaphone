@@ -19,10 +19,14 @@ public class FileCheck {
     public static void main(String[] a) throws Exception {
         Path root = Paths.get(a[0]).toAbsolutePath().normalize();
         String tank = text(root.resolve("car/assets/cars/tank400-hi4t-2024.json")), stock = text(root.resolve("car/assets/cars/stock.json"));
+        CarFile raw = CarFile.read(text(root.resolve("car/assets/cars/tank300-2025.json")));
         built(CarFile.read(tank), CarFile.read(stock));
+        ready(CarFile.read(tank), raw, CarFile.read(stock));
+        unit();
         lines();
         logs(CarFile.read(tank), CarFile.read(stock));
         trace();
+        settings();
         other();
         bad(tank);
         fuzz(tank);
@@ -70,6 +74,38 @@ public class FileCheck {
         ChannelConfig.setAudio("0:2; reboot", 100, 768, "/tmp/$(reboot)");
         check(ChannelConfig.isDefault(), "页面上乱填的声卡、目录不收，还用配置里的");
         ChannelConfig.reset();
+    }
+
+    /** 车外喇叭还没适配的车：声音先在车里放，哪天连上了就当适配好的用 */
+    static void ready(CarFile t, CarFile r, CarFile s) throws Exception {
+        System.out.println("== 还没适配的车");
+        check(r.id.equals("tank300-2025") && r.brief.equals("坦克 300") && r.fits("TANK") && !r.fits("noch sa8155_v35_p02") && !t.fits("TANK") && r.name.contains("适配中"), "坦克 300：" + r.name);
+        check(!r.ready && !s.ready && t.ready && r.rules.isEmpty() && r.signals.length() == 0 && r.wheel == 1005 && r.host.equals(t.host) && r.port == t.port && r.device.equals(t.device) && r.frag == t.frag && r.dir.equals(t.dir), "没有信号，车外喇叭先按坦克 400 的试");
+        check(same(r, CarFile.read(r.json().toString())) && !CarFile.read(r.json().toString()).ready && !t.json().toString().contains("ready") && r.json().optInt("format") == 1, "没适配好的写出去也写明");
+        final int[] n = {0};
+        ChannelConfig.found = new Runnable() { @Override public void run() { synchronized (n) { n[0]++; n.notifyAll(); } } };
+        ChannelConfig.base(t);
+        ChannelConfig.worked();
+        check(ChannelConfig.ready(), "坦克 400 本来就能用");
+        ChannelConfig.base(r);
+        boolean was = ChannelConfig.ready();
+        ChannelConfig.worked();
+        ChannelConfig.worked();
+        synchronized (n) { if (n[0] == 0) n.wait(3000); }
+        Thread.sleep(50);
+        check(!was && ChannelConfig.ready() && n[0] == 1, "第一次连上就能用了，只说一次");
+        ChannelConfig.reset();
+        check(!ChannelConfig.ready(), "恢复默认就回到没适配");
+        ChannelConfig.found = null;
+        ChannelConfig.base(t);
+    }
+
+    /** 上报时带的车机情况：和车、声音有关的属性才要，看得出是哪一台、是谁的不要 */
+    static void unit() {
+        System.out.println("== 车机情况");
+        String s = HeadUnit.props("[ro.product.model]: [TANK]\r\n[ro.build.display.id]: [R11]\n[ro.serialno]: [abc123]\n[ro.boot.product.hardware.sku]: [x1]\n[persist.vendor.gwm.vin]: [LTEST4A50NF123456]\n[vendor.gwm.cfg.audio.speaker.type]: [3]\n"
+                + "[persist.gwm.account]: [x]\n[gsm.operator.alpha]: [中国移动]\n[vendor.audio.car.name]: [小王]\n[dhcp.wlan0.gateway]: [192.168.1.1]\n[persist.gwm.car.id]: [123456789012345]\n[ro.gwm.device_id]: [12]\n[ro.build.version.release]: [11]\n");
+        check(s.equals("ro.product.model = TANK\nro.build.display.id = R11\nvendor.gwm.cfg.audio.speaker.type = 3\nro.build.version.release = 11\n"), "挑出来的：" + s.replace('\n', ' '));
     }
 
     static String read(String form, String s) throws Exception { String[] v = new CarFile.Line(form).read(s); return v == null ? "-" : String.join(",", v[0], String.valueOf(v[1]), String.valueOf(v[2]), String.valueOf(v[3])).replace(",null", ""); }
@@ -139,6 +175,13 @@ public class FileCheck {
         for (String s : new String[]{"BT phone number 13812345678", "HMI incoming_call", "HMI dial 10086", "SMS from 10086", "HMI song name", "Media title x", "NAVI next road", "HMI poi_name x", "gps 116.397128 39.916527", "loc 116.3971281,39.9165279", "wifi ssid home", "TSP token 123", "vin LTEST7A50"}) if (!CarTrace.clean(s).isEmpty()) keep += s + " | ";
         check(lost.isEmpty() && keep.isEmpty(), "车的行一字不差留下，电话、短信、歌曲、导航、位置、账号的整行不要" + (lost.isEmpty() ? "" : "；多去掉了 " + lost) + (keep.isEmpty() ? "" : "；没去掉 " + keep));
         check(CarTrace.clean("HMI show 你好吗 num 13812345678 raw 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d end").equals("HMI show … num … raw …end") && CarTrace.clean("LTEST7A58PH123456 speed 3").contains("speed 3") && !CarTrace.clean("LTEST7A58PH123456 speed 3").contains("PH123456"), "混在行里的字、手机号、车架号、长串字节打掉：" + CarTrace.clean("LTEST7A58PH123456 speed 3"));
+    }
+
+    /** 听不到车外日志的车，系统设置、系统广播的变化也记 */
+    static void settings() {
+        CarTrace t = new CarTrace();
+        check(t.take("set:global/car.door", "1", 1000).equals("set:global/car.door = 1") && t.take("set:global/car.door", "1", 1100).isEmpty() && t.take("set:global/car.door", "0", 1200).equals("set:global/car.door = 0")
+                && t.take("set:system/gwm_login_id", "abc", 1300).isEmpty() && t.take("set:system/seat_memory_1", "小王", 1400).isEmpty(), "系统设置变了也记，看得出是谁的不记");
     }
 
     /** 编一款别的车：程序名、写法、数字都不一样 */

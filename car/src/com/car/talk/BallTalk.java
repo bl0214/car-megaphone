@@ -293,7 +293,7 @@ final class BallTalk {
                 live = s;
             }
             started = true;
-            listener.onTalkState(true, local != null ? "演练中，只在车里响" : "车外正在响");
+            listener.onTalkState(true, local != null ? TalkHost.dry() + "，只在车里响" : "车外正在响");
             return true;
         } catch (Exception e) {
             Log.w(TAG, "实时通道不可用: " + e.getMessage());
@@ -569,7 +569,7 @@ final class BallTalk {
                 joinQuiet(pipeThread, 20000);
                 LiveTalk s = live;
                 String tail = s != null ? "已播" + s.playedCount() + "片 · 首片起播" + s.firstPlayMs() + "ms"
-                        : local != null ? "车内演练" : fail.length() > 0 ? fail : "叠在歌上";
+                        : local != null ? "只在车里响" : fail.length() > 0 ? fail : "叠在歌上";
                 disconnect();
                 Log.w(TAG, "喊话结束 " + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + "s · "
                         + tail + (why == AutoOff.NO ? "" : " · 自动关麦"));

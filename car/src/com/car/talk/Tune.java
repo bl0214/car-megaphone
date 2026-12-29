@@ -39,7 +39,7 @@ final class Tune {
 
     static synchronized String start(final Context app, final SharedPreferences sp) {
         if (step.length() > 0) return "";
-        if (TalkHost.isSandbox()) return "正在演练，请先关闭演练模式";
+        if (TalkHost.isSandbox()) return TalkHost.muted();
         if (BallTalk.isLive() || ExtPlayer.get().busy()) return "正在播放其他声音，请稍候";
         stop = false;
         said = "";

@@ -65,6 +65,7 @@ public class QnxClient {
             close();
             try {
                 connectOnce();
+                if (current()) ChannelConfig.worked();
                 return;
             } catch (IOException e) {
                 last = e;
@@ -79,7 +80,7 @@ public class QnxClient {
             }
         }
         /* 这句话会直接给用户看，系统给的英文原因只留在日志里 */
-        throw new IOException(!reached() ? "车外系统没有应答（" + host + ":" + port + "）"
+        throw new IOException(!reached() ? "车外系统" + (String.valueOf(last.getMessage()).matches("(?is).*refused.*") ? "拒绝连接" : "没有应答") + "（" + host + ":" + port + "）"
                 : "连上了车外系统，但登录不进去：" + last.getMessage());
     }
 

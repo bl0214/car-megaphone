@@ -8,7 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 车辆信号的流水账：车外日志里数字变过的行都记，认不认得都算。
+ * 车辆信号的流水账：车外日志里数字变过的行都记，认不认得都算。还没适配的车没有日志，记系统设置和广播的变化。
  * 转速、能耗这些还没找到是哪一行，适配新车、查哪里认错了，都靠它。
  * 这里只管挑哪些要记、去掉个人信息，不碰系统，可以单独测试。
  */
@@ -27,7 +27,13 @@ final class CarTrace {
     /** @return 要记下来的字，空 = 不用记 */
     synchronized String take(String s, long now) {
         if (SignalMatch.noise(s) || s.contains(RAW)) return "";
-        String body = body(s), kind = kind(body);
+        String body = body(s);
+        return keep(kind(body), body, now);
+    }
+    /** 系统设置、系统广播变了。看得出车主是谁的不要 */
+    synchronized String take(String key, String val, long now) { return Mind.whose(key, val) ? "" : keep(key, key + " = " + val, now); }
+
+    private String keep(String kind, String body, long now) {
         One o = seen.get(kind);
         if (o == null) seen.put(kind, o = new One());
         if (o.said.equals(body)) return "";
