@@ -508,7 +508,7 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .gb .acts{display:flex;margin-top:.3rem}
 .gb .acts .btn{flex:1;height:1.4rem}
 .cars{max-height:6.4rem;overflow-y:auto}
-.cars button{display:block;width:100%;padding:.4rem .5rem;border-radius:.24rem;background:var(--s2);text-align:left}
+.cars button,.cars>div{display:block;width:100%;padding:.4rem .5rem;border-radius:.24rem;background:var(--s2);text-align:left}
 .cars button+button{margin-top:.24rem}
 .cars .cur{background:var(--on);color:var(--onT)}
 .cars .cur p{color:var(--onT)}

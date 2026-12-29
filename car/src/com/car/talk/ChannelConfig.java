@@ -5,11 +5,15 @@ package com.car.talk;
  * 存盘在 ChannelStore。这里只放纯值，离线自检不用装安卓的桩。
  */
 public final class ChannelConfig {
-    /** 装好配置之前先用坦克 400 的 */
-    static final String HOST = "193.18.1.200";
+    /**
+     * 坦克 400 的接法，在实车上试过。装好配置之前、配置里没写的项，都用它。
+     * 声卡一定要写明：不写，wave 就放到车外系统默认的声卡上，不报错，可是车外没有声音
+     */
+    static final String HOST = "193.18.1.200", DEVICE = "0:4", DIR = "/usr/nfs_share/common/";
+    static final int FRAG = 768;
 
-    private static volatile String host0 = HOST, user0 = "root", device0 = "0:4", dir0 = "/usr/nfs_share/common/";
-    private static volatile int port0 = 23, vol0 = 100, frag0 = 768;
+    private static volatile String host0 = HOST, user0 = "root", device0 = DEVICE, dir0 = DIR;
+    private static volatile int port0 = 23, vol0 = 100, frag0 = FRAG;
 
     private static volatile String host = host0, user = user0, pass = "", device = device0, shareDir = dir0, hint = "";
     private static volatile int port = port0, hwVol = vol0, frag = frag0;
@@ -20,7 +24,6 @@ public final class ChannelConfig {
     public static int port() { return port; }
     public static String user() { return user; }
     public static String pass() { return pass; }
-    /** 空 = 不指定，用车外系统默认的声卡 */
     public static String device() { return device; }
     public static int hwVol() { return hwVol; }
     /** 0 = 不指定 */
@@ -35,7 +38,7 @@ public final class ChannelConfig {
      * 768 = 48 毫秒，是声卡允许的最小值。试过 384，配声卡反而更慢。
      */
     public static String waveArgs() {
-        return (device.length() > 0 ? "-a" + device + " " : "") + "-p" + hwVol + (frag > 0 ? " -f " + frag : "");
+        return "-a" + device + " -p" + hwVol + (frag > 0 ? " -f " + frag : "");
     }
 
     /** 换成这款车的，改过的都不要了 */

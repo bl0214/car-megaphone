@@ -25,7 +25,7 @@ channel() {   # 第几份 一共几份
   bash test/ext_test.sh --build "$OBJ" 2>&1 | grep -v "Picked up"
   # 跑一个场景：端口 场景 假系统的参数。ExtHarness 四分钟会自己停，这里再兜一层，免得别的程序卡住时一直等下去
   one() { LOG=1 PORT=$1 FAKE_ARGS="$3" timeout -k 10 300 bash test/ext_test.sh "$2" > "$T/$1.txt" 2>&1 || { case $? in 124|137) sleep 2; printf '\n  失败  5 分钟还没跑完，停掉了\n' >> "$T/$1.txt";; esac; return 1; }; }
-  for x in clip kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
+  for x in clip card kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
            "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2" wake "wake|--no-ftp" fuse fuselive log dump quit; do
     [ $((i++ % $2)) = $(($1 - 1)) ] || continue

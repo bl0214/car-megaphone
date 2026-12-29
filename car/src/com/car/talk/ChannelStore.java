@@ -28,7 +28,9 @@ public final class ChannelStore {
         ChannelConfig.base(Cars.now(c));
         SharedPreferences sp = prefs(c);
         ChannelConfig.set(sp.getString(K_HOST, ""), sp.getInt(K_PORT, 0), sp.getString(K_USER, ""), sp.getString(K_PASS, ""));
-        ChannelConfig.setAudio(sp.getString(K_DEV, ""), sp.getInt(K_VOL, ChannelConfig.hwVol()), sp.getInt(K_FRAG, ChannelConfig.frag()), sp.getString(K_DIR, ""));
+        /* 声卡存成空的，是 1.9.1 的「原厂通用」存下的，跟着存的周期也是 0：都当没存过 */
+        int frag = "".equals(sp.getString(K_DEV, null)) ? ChannelConfig.frag() : sp.getInt(K_FRAG, ChannelConfig.frag());
+        ChannelConfig.setAudio(sp.getString(K_DEV, ""), sp.getInt(K_VOL, ChannelConfig.hwVol()), frag, sp.getString(K_DIR, ""));
     }
 
     public static void save(Context c, String host, int port, String user, String pass, String device, int frag, String dir) {

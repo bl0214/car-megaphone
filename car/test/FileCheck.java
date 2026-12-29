@@ -45,12 +45,23 @@ public class FileCheck {
         boolean all = true;
         for (String k : "lock belt reverse drive neutral left right hazard door power low".split(" ")) all &= t.covers(k);
         check(all && !t.covers("charge") && !s.covers("lock"), "哪些场景不用识别：只差充电枪");
-        check(s.rules.isEmpty() && s.signals.length() == 0 && s.sources.isEmpty() && s.device.isEmpty() && s.frag == 0 && s.knows().isEmpty(), "原厂通用：什么车的信号都不带");
+        check(s.name.equals("其他车型") && s.rules.isEmpty() && s.signals.length() == 0 && s.sources.isEmpty() && s.knows().isEmpty(), "其他车型：什么车的信号都不带");
+        check(s.host.equals(t.host) && s.port == t.port && s.user.equals(t.user) && s.device.equals(t.device) && s.vol == t.vol && s.frag == t.frag && s.dir.equals(t.dir) && s.wake == t.wake, "其他车型：车外喇叭先按坦克 400 的接，选错了也有声音");
         for (CarFile f : new CarFile[]{t, s}) check(same(f, CarFile.read(f.json().toString())), f.name + "：写出去再读回来，一样");
         ChannelConfig.base(s);
         String w = ChannelConfig.waveArgs();
         ChannelConfig.base(t);
-        check(w.equals("-p100") && ChannelConfig.waveArgs().equals("-a0:4 -p100 -f 768") && ChannelConfig.isDefault() && ChannelConfig.shareDir().equals("/usr/nfs_share/common/"), "播放参数跟着配置走：" + w + " / " + ChannelConfig.waveArgs());
+        check(w.equals("-a0:4 -p100 -f 768") && ChannelConfig.waveArgs().equals(w) && ChannelConfig.isDefault() && ChannelConfig.shareDir().equals("/usr/nfs_share/common/"), "两份都写明放到哪个声卡：" + w);
+        /* 不写声卡，wave 不报错，可是车外没声音 */
+        String no = "";
+        for (String k : new String[]{"", ",\"speaker\":{}", ",\"speaker\":{\"device\":\"\"}", ",\"speaker\":{\"device\":\" \",\"dir\":\"/tmp/\"}"}) {
+            ChannelConfig.base(CarFile.read("{\"format\":1,\"id\":\"abc\",\"name\":\"n\"" + k + "}"));
+            if (!ChannelConfig.waveArgs().equals(w)) no += k + " → " + ChannelConfig.waveArgs() + "\n";
+        }
+        check(no.isEmpty(), "配置里没写声卡、写成空的，用坦克 400 的声卡 " + no);
+        ChannelConfig.base(CarFile.read("{\"format\":1,\"id\":\"abc\",\"name\":\"n\",\"speaker\":{\"device\":\"0:2\",\"frag\":0,\"vol\":80,\"dir\":\"/tmp\"}}"));
+        check(ChannelConfig.waveArgs().equals("-a0:2 -p80") && ChannelConfig.shareDir().equals("/tmp/"), "别的车写了就照写的来：" + ChannelConfig.waveArgs());
+        ChannelConfig.base(t);
         ChannelConfig.setAudio("0:2; reboot", 100, 768, "/tmp/$(reboot)");
         check(ChannelConfig.isDefault(), "页面上乱填的声卡、目录不收，还用配置里的");
         ChannelConfig.reset();
@@ -94,7 +105,7 @@ public class FileCheck {
         check(CarFile.neat("0.500000", 1).equals("0.5") && CarFile.neat("100", 1).equals("100") && CarFile.neat("100", 0.1).equals("10") && CarFile.neat("-0.001", 1).equals("0") && CarFile.neat("300", 10).equals("3000"), "给人看的数最多两位小数");
         check(!c.line(raw("OTHER.9", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 7000) && c.locked == null, "同样的字，别的程序打的不算");
         CarLog n = new CarLog(stock);
-        check(!n.line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1) && n.heard.isEmpty() && n.shown().isEmpty() && n.lever().isEmpty(), "原厂通用什么都不认");
+        check(!n.line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1) && n.heard.isEmpty() && n.shown().isEmpty() && n.lever().isEmpty(), "其他车型什么都不认");
         check("off".equals(tank.says("belt", "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@3", "1")) && tank.says("belt", "log:X HMI # doorWarn=# seatWarn=#@2", "1") == null
                 && "R".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]TCU#_TGS_LEVER value:#@3", "7")), "识别出来的和规则是同一行，看得出来");
     }
@@ -133,7 +144,7 @@ public class FileCheck {
         System.out.println("== 换一款车");
         CarFile f = CarFile.read(OTHER);
         CarLog c = new CarLog(f);
-        check(f.sources.equals("bcmd,tcu,obc,bms") && f.brief.equals("某款车") && f.port == 23 && f.dir.equals("/tmp/") && f.wheel == 0, "没写的用一般的值；没写方向盘键的就不接");
+        check(f.sources.equals("bcmd,tcu,obc,bms") && f.brief.equals("某款车") && f.port == 23 && f.dir.equals("/usr/nfs_share/common/") && f.frag == 768 && f.wheel == 0, "没写的用一般的值；没写方向盘键的就不接");
         c.line(raw("bcmd.5", "central lock state=2;"), 1);
         boolean open = Boolean.FALSE.equals(c.locked);
         c.line(raw("bcmd.5", "central lock state=0;"), 2);
@@ -245,7 +256,7 @@ public class FileCheck {
         check(s.size() == f.signals.length() && s.get("lock").getString("key").startsWith("log:bcmd") && s.get("left").getInt("hold") == 900 && s.get("low").getDouble("scale") == 0.1 && s.containsKey("door"), "识别到的带上了，一种一条");
         check(!f.covers("lock") && f.covers("belt") && f.note.contains("坦克 400") && f.brief.equals("另一款车") && same(f, CarFile.read(f.json().toString(1))), "别人导入以后，锁车照识别的来");
         f = stock.with("stock-1a2b", "我的车", 20270101, "m", sp, mine.put(new JSONObject().put("topic", "reverse").put("key", "log:tcu t # gear=#@1").put("on", "2").put("off", "1")));
-        check(f.rules.isEmpty() && f.signals.length() == 4 && f.knows().toString().equals("[车门锁, 转向灯, 电量, 挡位]"), "从原厂通用开始的车：" + f.knows());
+        check(f.rules.isEmpty() && f.signals.length() == 4 && f.knows().toString().equals("[车门锁, 转向灯, 电量, 挡位]"), "从「其他车型」开始适配的车：" + f.knows());
         check(tank.with("tank-1a2b", tank.name, 1, "m", sp, new JSONArray().put(new JSONObject().put("topic", "reverse").put("key", "log:tcu t # gear=#@1").put("on", "2").put("off", "1"))).rules.stream().noneMatch(r -> r.what.equals("gear")), "识别过倒挡的，挡位的规则都不带");
     }
 

@@ -164,7 +164,7 @@ def serve(c, peer):
                     if asks or b"; awk '/^CTEND" in line:
                         rows, lose, jam = 1, False, False
                         go.clear()
-                    line = line.replace(b"/bin/wave", b"fakewave").replace(b"/usr/nfs_share/common/", posix(SHARE).encode() + b"/").replace(b"/etc/nobo_audio/", posix(SHARE).encode() + b"/nobo/")
+                    line = line.replace(b"/bin/wave", b"fakewave").replace(b"/tmp/ct_", posix(SHARE).encode() + b"/ct_").replace(b"/usr/nfs_share/common/", posix(SHARE).encode() + b"/").replace(b"/etc/nobo_audio/", posix(SHARE).encode() + b"/nobo/")
                     if a.no_go:
                         line = line.replace(b'print g>"/dev/stderr"', b"")
                     if a.slow_go and asks:

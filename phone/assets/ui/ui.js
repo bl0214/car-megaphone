@@ -607,7 +607,7 @@ var P = {
   /* 换哪份、核对对不对由车机来，手机只管把文件拿来、发出去 */
   cars: function () {
     if (!CS) { pullCars(); return '<div class="note">正在读取</div>'; }
-    var now = CS.list.filter(function (x) { return x.id === CS.now; })[0] || CS.list[0];
+    var now = carNow();
     return set(esc(now.name), '正在使用。' + carKnows(now), btn('carOut', '导出')) + row('导入配置', '从手机里选 .json 文件', '', 'carPick') + row('在线配置', '其他车友分享的', '', 'carShop')
       + '<div class="sub"><span>其他配置</span></div>' + CS.list.filter(function (x) { return x !== now; }).map(function (x) { return row(esc(x.name), carKnows(x), '', 'carSee:' + x.id); }).join('');
   },
@@ -670,13 +670,16 @@ var CS = null;
 function pullCars(b) { return api('car/cars', b).then(function (d) { if (d.cars) CS = d.cars; if (tab === 'setup' && page === 'cars') V.setup.paint(); return d; }); }
 /** 在线列表里的一行说明 */
 function carFrom(x) { return esc([x.fits ? '适合这台车' : '', x.author, x.note].filter(Boolean).join('，')); }
-function carKnows(x) { return x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'; }
+function carNow() { return CS.list.filter(function (x) { return x.id === CS.now; })[0] || CS.list[0]; }
+function carKnows(x) { return (x.fits ? '适合这台车。' : '') + (x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'); }
+/** 现在这份适合这台车，要换的那份不适合：换之前说清楚 */
+function carLose(x) { return CS && carNow().fits && !x.fits ? '<p class="para">这台车适合用「' + esc(carNow().name) + '」。换了以后，锁车、解锁、倒车可能不响。</p>' : ''; }
 /** 换上之前先看一眼。text = 还没导入的那份文件的内容 */
 function carSheet(x, text) {
   var sure = false;
   sheet(text ? '导入配置' : '使用这份配置？', function () {
     return '<h1 class="ver">' + esc(x.name) + '</h1>' + (x.author ? '<p class="para">作者：' + esc(x.author) + '</p>' : '') + (x.note ? '<p class="para">' + esc(x.note) + '</p>' : '')
-      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + esc(x.speaker) + (x.locked ? '，要在车机上另外填密码' : '') + '</p>' + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
+      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + esc(x.speaker) + (x.locked ? '，要在车机上另外填密码' : '') + '</p>' + carLose(x) + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
       + '<p class="para">使用后车机端会重启。识别过的信号按车型分开保存，换回来还在。</p>'
       + '<div class="foot">' + (text ? btn('carAdd', '只保存') + btn('carAdd:use', '保存并使用', 'hi') : (x.built ? btn('close', '取消') : btn('carDrop:' + x.id, sure ? '确定删除' : '删除', sure ? 'go' : '')) + btn('carUse:' + x.id, '使用', 'hi')) + '</div>';
   });

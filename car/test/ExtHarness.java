@@ -7,7 +7,7 @@ import java.util.*;
 /**
  * 车外播放的端到端测试：真实的 App 代码 + test/fakeqnx 里的假车外系统。
  * 用法: java -cp <classes> com.car.talk.ExtHarness <共享目录> <端口> <场景...>
- * 场景: clip pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake fuse fuselive
+ * 场景: clip card pull nopull hang jam stream stall crowd again overlay piece selftest long kill full late wake fuse fuselive
  */
 public class ExtHarness {
     static Path play;
@@ -90,6 +90,7 @@ public class ExtHarness {
     static void scene(String s) throws Exception {
         switch (s) {
             case "clip": clip(); break;
+            case "card": card(); break;
             case "kill": kill(); break;
             case "pull": pull(); break;
             case "nopull": nopull(); break;
@@ -114,6 +115,36 @@ public class ExtHarness {
             case "selftest-stale": self(false); break;
             default: throw new IllegalArgumentException(s);
         }
+    }
+
+    /**
+     * 自带的每一份配置，放出来都要在车外听得见。没写声卡的 wave 也照样放完、不报错，软件这边看不出来：
+     * 1.9.1 的「原厂通用」就是这样，车主选了它，车外没声音
+     */
+    static void card() throws Exception {
+        int port = ChannelConfig.port();
+        byte[] pcm = tone(500, 700, 12000);
+        LiveTalk.warmup();
+        Thread.sleep(1500);
+        File[] all = new File("assets/cars").listFiles((d, n) -> n.endsWith(".json"));
+        Arrays.sort(all);
+        for (File f : all) {
+            CarFile c = CarFile.read(new String(Files.readAllBytes(f.toPath()), "UTF-8"));
+            ChannelConfig.base(c);
+            ChannelConfig.set("127.0.0.1", port, "root", "");
+            ExtPlayer.get().reset();
+            int n = count();
+            ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "a", "测试"), src(pcm));
+            check(count() == n + 1 && Arrays.equals((byte[]) last(0)[0], pcm), c.name + "：松手播出，车外听得见（" + ChannelConfig.waveArgs() + "）");
+            n = count();
+            LiveTalk t = new LiveTalk();
+            t.start();
+            for (int i = 0; i < 3; i++) { t.push(tone(480, 500, 9000)); Thread.sleep(480); }
+            Thread.sleep(600);
+            t.stop();
+            check(count() > n, c.name + "：实时喊话，车外听得见");
+        }
+        check(all.length == 2 && !new File(play.toFile().getParentFile(), ".inside").exists(), "没有一段放到别的声卡上");
     }
 
     /** 一直听着车外的日志：先补上刚才的，再接着听；中间换连接不漏；停了以后车外不留没人听的进程 */
@@ -342,18 +373,21 @@ public class ExtHarness {
         j.rounds = 0;
         j.gapMs = 100;
         final long[] over = {0};
-        Thread t = new Thread(() -> { try { ExtPlayer.get().play(j, src(tone(2500, 440, 20000))); } catch (IOException e) { } over[0] = System.currentTimeMillis(); });
+        Thread t = new Thread(() -> { try { ExtPlayer.get().play(j, src(tone(4000, 440, 20000))); } catch (IOException e) { } over[0] = System.currentTimeMillis(); });
         t.start();
         LogTail l = new LogTail(CAR.sources, "", 0, true, new LogTail.Sink() {
             @Override public void line(String s, long age) { }
             @Override public void lost() { }
         });
         l.start();
-        Thread.sleep(5000);
+        Thread.sleep(2500);
 
         QnxClient q = new QnxClient();
         q.connect();
         q.drainInput();
+        /* 等新的一遍刚开始放，下面几步都在这一遍里做完；赶上两遍之间的空当，就看不到我们的 */
+        int c = count();
+        while (count() == c) Thread.sleep(20);
         q.run("/bin/wave -a0:4 -p100 /etc/nobo_audio/shut.wav > /dev/null 2>&1 &", 3000);
         Thread.sleep(900);
         String was = q.run("pidin -p wave arg", 3000);

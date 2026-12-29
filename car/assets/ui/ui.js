@@ -643,7 +643,7 @@ var P = {
   },
   cars: function () {
     if (!CS) { pullCars(); return '<p class="para">正在读取</p>'; }
-    var now = CS.list.filter(function (x) { return x.id === CS.now; })[0] || CS.list[0], rest = CS.list.filter(function (x) { return x !== now; });
+    var now = carNow(), rest = CS.list.filter(function (x) { return x !== now; });
     return line(esc(now.name), '正在使用。' + carKnows(now), btn('carOut', '导出'))
       + line('导入配置', '从 U 盘或车机的 Download 里选', btn('carPick', '选文件')) + line('在线配置', '其他车友分享的', btn('carShop', '查看'))
       + '<div class="sub">其他配置</div>' + rest.map(function (x) { return line(esc(x.name), carKnows(x), (x.built ? '' : btn('carDrop:' + x.id, '删除')) + btn('carSee:' + x.id, '使用')); }).join('');
@@ -686,12 +686,15 @@ var CS = null;
 function pullCars(b) { return api('cars', b).then(function (d) { if (d.cars) CS = d.cars; if (tab === 'setup' && page === 'cars') V.setup.paint(); return d; }); }
 /** 在线列表里的一行说明 */
 function carFrom(x) { return esc([x.fits ? '适合这台车' : '', x.author, x.note].filter(Boolean).join('，')); }
-function carKnows(x) { return x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'; }
+function carNow() { return CS.list.filter(function (x) { return x.id === CS.now; })[0] || CS.list[0]; }
+function carKnows(x) { return (x.fits ? '适合这台车。' : '') + (x.knows.length ? '自带信号：' + esc(x.knows.join('、')) : '没有自带信号，要逐个识别'); }
+/** 现在这份适合这台车，要换的那份不适合：换之前说清楚 */
+function carLose(x) { return CS && carNow().fits && !x.fits ? '<p class="para">这台车适合用「' + esc(carNow().name) + '」。换了以后，锁车、解锁、倒车可能不响。</p>' : ''; }
 /** 换上之前先看一眼。text = 还没导入的那份文件的内容 */
 function carSheet(x, text) {
   sheet(text ? '导入配置' : '使用这份配置？', function () {
     return '<h1 class="ver">' + esc(x.name) + '</h1>' + (x.author ? '<p class="para">作者：' + esc(x.author) + '</p>' : '') + (x.note ? '<p class="para">' + esc(x.note) + '</p>' : '')
-      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + esc(x.speaker) + (x.locked ? '，要另外填密码' : '') + '</p>' + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
+      + '<p class="para">' + carKnows(x) + '<br>车外喇叭：' + esc(x.speaker) + (x.locked ? '，要另外填密码' : '') + '</p>' + carLose(x) + (x.have ? '<p class="para">会覆盖已有的同一份配置。</p>' : '')
       + '<p class="para">使用后软件会重启。识别过的信号按车型分开保存，换回来还在。</p>'
       + '<div class="foot">' + btn('close', '取消') + (text ? btn('carAdd', '只保存') + btn('carAdd:use', '保存并使用', 'hi') : btn('carUse:' + x.id, '使用', 'hi')) + '</div>';
   });
@@ -728,13 +731,15 @@ function guideSteps() {
   if (!guideCar && CS) guideCar = CS.now;
   /* 翻到二维码那一页才打开传文件的网页，看完引导再关。热点可能这会儿才打开，隔几秒再问一次 */
   if (GD.at === 3 && Date.now() - guideAt > 3000) { guideAt = Date.now(); api('upload', {on: true}).then(function (d) { up = d; guideDraw(); }); }
-  var web = up || {};
+  var web = up || {}, know = CS && carNow().fits;   /* 认得出是哪款车就不让选：选错了，车外没声音、场景不响 */
   function app(name, icon, file, here) { return '<div class="' + (here ? 'cur' : '') + '">' + svg(icon) + '<div class="b">' + name + '</div><p>' + file + '-版本号.apk</p>' + (here ? '<p class="b">' + (S.wrong ? '你装了这个' : '就是现在这个') + '</p>' : '') + '</div>'; }
   function row(icon, t, d) { return '<div class="gi">' + svg(icon) + '<div><div class="b">' + t + '</div>' + (d ? '<p>' + d + '</p>' : '') + '</div></div>'; }
   return [
     {t: S.wrong ? '装错了，这是车机端' : '车机和手机各装一个', p: S.wrong ? ['这台是手机，请换成手机端。', '车机端要装到车机上。'] : ['车机端必须装，能单独使用。', '手机端可选，用来当话筒和改设置。'],
       pic: '<div class="apps">' + app('车机端', 'car', 'car-megaphone-car', true) + app('手机端', 'phone', 'car-megaphone-phone') + '</div>' + (S.wrong ? '<div class="acts">' + btn('guideGet', '下载手机端', 'hi', 'down') + '</div>' : '')},
-    {t: '选择车型', p: ['车型配置决定怎么连接车外喇叭、怎么读取车门锁和挡位。', '别的车选「原厂通用」，或在「设置 → 车型配置」里导入。'],
+    know ? {t: '车型已识别', p: ['已经在用适合这台车的配置，不用改。', '以后要更换，在「设置 → 车型配置」。'],
+      pic: '<div class="cars"><div class="cur"><div class="b">' + esc(carNow().name) + '</div><p>' + carKnows(carNow()) + '</p></div></div>'}
+    : {t: '选择车型', p: ['车型配置决定怎么连接车外喇叭、怎么读取车门锁和挡位。', '坦克 400 选第一个，选错了锁车、解锁不会响。', '其他车也可以在「设置 → 车型配置」里导入配置。'],
       pic: '<div class="cars">' + (CS ? CS.list.map(function (x) { return '<button class="' + (x.id === guideCar ? 'cur' : '') + '" data-do="guideCar:' + x.id + '"><div class="b">' + esc(x.name) + '</div><p>' + carKnows(x) + '</p></button>'; }).join('') : '') + '</div>'},
     {t: '按住说话，车外听到', p: ['点一下可以一直开着，再点一下结束。', '左下角变成橙色，就是车外正在响，点它停止。'],
       pic: row('horn', '松手播出', '说完再播，最响，没有回声') + row('mic', '实时喊话', '边说边播') + row('play', '录音试听', '先在车里听，再播到车外')},

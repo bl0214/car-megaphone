@@ -764,7 +764,7 @@ const STEPS = {
       const f = await fits();
       if (f || await step() !== i) bad.push(i + ' ' + f);
       await shot('guide-' + i);
-      if (i === 2) { await tap(doing('guideCar:stock')); check(await js('guideCar') === 'stock' && await js('__mock.api.cars({}).cars.now') === 'tank400-hi4t-2024', '挑了车型先记着，看完再换'); await tap(doing('guideCar:tank400-hi4t-2024')); }
+      if (i === 2) check(/坦克 400 Hi4-T（2024 款）适合这台车/.test(await text('#guide')) && !await js(`!!document.querySelector('[data-do^="guideCar"]')`), '认得出是坦克 400，不让选车型：选错了车外没声音');
       if (i === 4) check(await js('__mock.d.up.on'), '翻到二维码那一页才打开传文件的网页');
       if (i === 5) check(/深度睡眠/.test(await text('#guide')) && /原车没有解锁音效/.test(await text('#guide')), '讲清楚解锁音什么时候不响');
       if (i < 6) await tap(next);
@@ -777,7 +777,16 @@ const STEPS = {
     await sleep(300);
     check(await step() === 0 && await js('__mock.d.guided') && !await js('__mock.d.up.on') && !await js('__mock.d.again'), '看完记下来，网页关掉，没换车型就不重启');
     check(await till(`sheetKind==='update'`), '看完才问要不要更新');
-    await go(base + '&guide=1&wrong=1&theme=light', '#guide.show');
+    await go(base + '&guide=1&car=stock', '#guide.show');
+    await sleep(400);
+    await tap(next);
+    check(/坦克 400 Hi4-T（2024 款）适合这台车/.test(await text('.cars button')) && await text('.cars .cur .b') === '其他车型', '正用着「其他车型」的，标出哪份适合这台车');
+    await shot('guide-pick');
+    await tap(doing('guideCar:tank400-hi4t-2024'));
+    await tap(doing('guide:end'));
+    await sleep(300);
+    check(await js('__mock.api.cars({}).cars.now') === 'tank400-hi4t-2024' && await js('__mock.d.again'), '点一下就能换回来');
+    await go(base + '&guide=1&wrong=1&fits=0&theme=light', '#guide.show');
     await sleep(400);
     check(/装错了/.test(await text('#guide h1')), '车机端装到手机上：直接说装错了');
     await shot('guide-wrong');
@@ -785,7 +794,10 @@ const STEPS = {
     check(await js('__mock.d.got'), '点一下去下载手机端');
     await tap(next);
     await sleep(200);
+    const both = await text('#guide');
+    check(/坦克 400 选第一个/.test(both) && /其他车型/.test(both) && !/适合这台车/.test(both), '认不出是哪款车才让选');
     await tap(doing('guideCar:stock'));
+    check(await js('guideCar') === 'stock' && await js('__mock.api.cars({}).cars.now') === 'tank400-hi4t-2024', '挑了车型先记着，看完再换');
     await tap(doing('guide:end'));
     await sleep(300);
     check(await js('__mock.d.guided') && await js('__mock.api.cars({}).cars.now') === 'stock' && await js('__mock.d.again'), '跳过也算看过，挑好的车型照样换上');
@@ -804,7 +816,7 @@ const STEPS = {
     await tap('[data-tab=setup]');
     await tap(doing('page:cars'));
     await sleep(300);
-    check(/坦克 400 Hi4-T（2024 款）正在使用/.test(await page()) && /原厂通用/.test(await page()), '自带两份，坦克 400 的正用着');
+    check(/坦克 400 Hi4-T（2024 款）正在使用。适合这台车/.test(await page()) && /其他车型没有自带信号/.test(await page()) && !/原厂/.test(await page()), '自带两份，坦克 400 的正用着');
     check(await js(`(function(){var l=document.querySelector('.list');return l.scrollHeight<=l.clientHeight+1&&l.children.length===10})()`), '左边十页一眼看全');
     await shot('cars');
     await tap(doing('carPick'));
@@ -827,7 +839,7 @@ const STEPS = {
     check(/会覆盖/.test(await body()), '已经有的，说明会覆盖');
     await tap(doing('close'));
     await tap(doing('carSee:stock'));
-    check(/没有自带信号/.test(await body()) && /重启/.test(await body()) && await now() === 'tank400-hi4t-2024', '换之前先说清楚');
+    check(/没有自带信号/.test(await body()) && /这台车适合用「坦克 400 Hi4-T（2024 款）」。换了以后，锁车、解锁、倒车可能不响/.test(await body()) && /重启/.test(await body()) && await now() === 'tank400-hi4t-2024', '换之前先说清楚');
     await shot('cars-use');
     await tap(doing('carUse:stock'));
     await sleep(300);
@@ -846,7 +858,7 @@ const STEPS = {
     check(await n() === 2 && !await js('sheetPaint'), '导入的能删');
     check(!await js(`document.querySelector('[data-do="carDrop:tank400-hi4t-2024"]')`), '自带的没有删除');
     await tap(doing('carOut'));
-    check(await js(`document.querySelector('#carName').value`) === '原厂通用', '导出时先写上车型');
+    check(await js(`document.querySelector('#carName').value`) === '其他车型', '导出时先写上车型');
     await shot('cars-out');
     await tap(doing('carSave'));
     await sleep(300);

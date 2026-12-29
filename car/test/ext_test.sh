@@ -13,7 +13,7 @@ T="$(cygpath -m "$(mktemp -d)")"; mkdir -p "$T/share"
 [ -n "${OBJ:-}" ] || { OBJ="$T/obj"; build "$OBJ"; }
 PORT=${PORT:-2323}
 # 实车喇叭允许前后两片短暂重叠（分片喊话就是这么放的），测分片时照这个来
-case " $* " in *" piece "*|*" full "*|*" again "*|*" quit "*) export FAKE_MIX=1;; esac
+case " $* " in *" card "*|*" piece "*|*" full "*|*" again "*|*" quit "*) export FAKE_MIX=1;; esac
 FAKE_DEV=$((PORT+30000)) python -I test/fakeqnx/fake_qnx.py --port $PORT --dir "$T/share" ${FAKE_ARGS:-} > "$T/fake.log" 2>&1 &
 FP=$!
 trap 'kill $FP 2>/dev/null; rm -rf "$T" 2>/dev/null || true' EXIT       # 假喇叭还没放完的文件 Windows 不让删，不算没过

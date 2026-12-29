@@ -462,7 +462,7 @@ const STEPS = {
   async cars() {
     const now = () => js('__mock.api.cars({}).cars.now'), n = () => js('__mock.api.cars({}).cars.list.length'), S1 = () => text('#sheet .body'), page = () => text('.scroll');
     await tap('[data-tab=setup]'); await sleep(300); check(/车型配置坦克 400/.test(await page()), '设置里写着现在用哪一份'); await tap(doing('page:cars')); await sleep(300); await shot('cars');
-    check(/坦克 400 Hi4-T（2024 款）正在使用/.test(await page()) && /原厂通用/.test(await page()), '车机上有哪几份');
+    check(/坦克 400 Hi4-T（2024 款）正在使用。适合这台车/.test(await page()) && /其他车型没有自带信号/.test(await page()) && !/原厂/.test(await page()), '车机上有哪几份');
     await js(`__pickNext=[{id:3,name:'坦克300.json',size:2100,type:'application/json'}]`); await tap(doing('carPick')); await sleep(600);
     check(/坦克 300（2023 款）/.test(await S1()) && /老<b>张/.test(await S1()) && !await js(`document.querySelector('#sheet .body p b')`), '导入前先看是什么、谁写的，写了代码也只当字'); await shot('cars-look');
     check(/要在车机上另外填密码/.test(await S1()) && /车门锁、挡位/.test(await S1()), '自带哪些信号、要不要密码');
@@ -470,10 +470,10 @@ const STEPS = {
     await tap(doing('carShop')); await sleep(500); await shot('cars-shop'); check(/适合这台车/.test(await S1()) && /坦克 300/.test(await S1()), '网上的配置由手机去取');
     await tap('#sheet .row', 1); await sleep(600); check(/会覆盖/.test(await S1()), '已经有的，说明会覆盖'); await tap(doing('close'));
     await tap(doing('carSee:tank300-2023-ab12')); await tap(doing('carDrop:tank300-2023-ab12')); check(await n() === 3 && /确定删除/.test(await S1()), '删除要点两下'); await tap(doing('carDrop:tank300-2023-ab12')); await sleep(400); check(await n() === 2 && !await js('sheetPaint'), '第二下才删');
-    await tap(doing('carSee:stock')); check(/没有自带信号/.test(await S1()) && /重启/.test(await S1()) && !await js(`!!document.querySelector('[data-do^="carDrop"]')`), '换之前先说清楚，自带的不能删');
+    await tap(doing('carSee:stock')); check(/没有自带信号/.test(await S1()) && /这台车适合用「坦克 400 Hi4-T（2024 款）」。换了以后，锁车、解锁、倒车可能不响/.test(await S1()) && /重启/.test(await S1()) && !await js(`!!document.querySelector('[data-do^="carDrop"]')`), '换之前先说清楚，自带的不能删');
     await tap(doing('carUse:stock')); await sleep(400); check(await now() === 'stock' && /车机正在重启/.test(await text('#toast')), '点「使用」就换上');
-    await js(`Do.page('cars');pullCars()`); await sleep(300); await tap(doing('carOut')); await shot('cars-out'); check(await js(`document.querySelector('#carName').value`) === '原厂通用', '导出时先写上车型');
-    await tap(doing('carSave:save')); await sleep(300); check(await js('__phone.cfg.op') === 'save' && /车型配置_原厂通用/.test(await js('__phone.cfg.name')) && /已存到/.test(await text('#toast')), '存到手机');
+    await js(`Do.page('cars');pullCars()`); await sleep(300); await tap(doing('carOut')); await shot('cars-out'); check(await js(`document.querySelector('#carName').value`) === '其他车型', '导出时先写上车型');
+    await tap(doing('carSave:save')); await sleep(300); check(await js('__phone.cfg.op') === 'save' && /车型配置_其他车型/.test(await js('__phone.cfg.name')) && /已存到/.test(await text('#toast')), '存到手机');
     await tap(doing('carOut')); await tap(doing('carSave:share')); await sleep(300); check(await js('__phone.cfg.op') === 'share' && !await js('sheetPaint'), '也能发给别人');
     /* 从微信分享过来的 */
     await js(`__picked([{id:4,name:'坦克300.json',size:2100,type:'application/octet-stream'}],true)`); await sleep(200); await shot('cars-shared'); check(await js(`[].map.call(document.querySelectorAll('#sheet .stack button'),function(e){return e.textContent}).join()`) === '导入为车型配置,存到车机的 Download', '分享来的 .json，能直接导入');

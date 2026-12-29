@@ -78,10 +78,11 @@ final class CarFile {
         if (!inside(host)) throw new IOException("车外系统的地址 " + host + " 不是车内地址");
         port = number(k, "port", 1, 65535, 23);
         user = safe(k, "user", "[\\w.-]{1,32}", "root", "登录名");
-        device = safe(k, "device", "[0-9A-Za-z:_-]{0,24}", "", "播放设备");
+        /* 1.9.1 导出的可能是空的，当没写 */
+        device = k.optString("device").trim().length() == 0 ? ChannelConfig.DEVICE : safe(k, "device", "[0-9A-Za-z:_-]{1,24}", null, "播放设备");
         vol = number(k, "vol", 10, 100, 100);
-        frag = number(k, "frag", 0, 4096, 0);
-        dir = safe(k, "dir", "/(?:tmp|var|mnt|data|fs|dev/shmem|usr/nfs_share)(?:/[\\w.-]+)*/?", "/tmp/", "共享目录");
+        frag = number(k, "frag", 0, 4096, ChannelConfig.FRAG);
+        dir = safe(k, "dir", "/(?:tmp|var|mnt|data|fs|dev/shmem|usr/nfs_share)(?:/[\\w.-]+)*/?", ChannelConfig.DIR, "共享目录");
         if (dir.contains("..") || dir.length() > 60) throw new IOException("共享目录格式不对");
         wake = number(k, "wake", 0, 2500, 1000);
         hd = number(k, "hd", 0, 2, 0);

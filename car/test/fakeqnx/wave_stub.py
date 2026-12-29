@@ -4,13 +4,14 @@
   · 打开时核对 WAV 头里的长度，比文件大就报错退出；
   · 先读满声卡缓冲才出声，之后一边播一边往前读（默认缓冲约 2.7 秒，-n 可以限制）；
   · 喇叭同一时刻只能被一个进程占用，占用时直接失败退出。
-记录: <共享目录>/.play/<开始毫秒>_<pid>.pcm 与同名 .txt（每次启动一行摘要）
+和实车一致的一点：车外喇叭是声卡 0:4。没写 -a、写成别的，照样放完、不报错，只是车外没有声音。
+记录: <共享目录>/.play/<开始毫秒>_<pid>.pcm 与同名 .txt（每次启动一行摘要）。没放到车外喇叭的记在 .inside
 """
 import os, socket, struct, sys, time
 
 t_open = time.time()
 share, args = sys.argv[1], sys.argv[2:]
-frag, frags, path, i = 768, 56, None, 0
+frag, frags, path, card, i = 768, 56, None, "", 0
 while i < len(args):
     x = args[i]
     if x == "-f": frag = int(args[i + 1]); i += 2
@@ -18,12 +19,13 @@ while i < len(args):
         if os.environ.get("FAKE_NO_N"):
             print("wave: unknown option -- n"); sys.exit(1)
         frags = int(args[i + 1]) - 1; i += 2
+    elif x.startswith("-a"): card = x[2:]; i += 1
     elif x.startswith("-"): i += 1
     else: path = x; i += 1
 if path.startswith("/"):
     path = path[1].upper() + ":" + path[2:]
 
-play, run = os.path.join(share, ".play"), os.path.join(share, ".run")
+play, run = os.path.join(share, ".play" if card == "0:4" else ".inside"), os.path.join(share, ".run")
 os.makedirs(play, exist_ok=True); os.makedirs(run, exist_ok=True)
 stamp = "%d_%d" % (int(t_open * 1000), os.getpid())
 log = open(os.path.join(play, stamp + ".txt"), "w", encoding="utf-8")

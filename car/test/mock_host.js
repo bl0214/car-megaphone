@@ -130,11 +130,11 @@
       phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask}, takes: takes.length, bg: {on: back.on, seq: backSeq, frame: back.frame},
       guided: d.guided, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
   }
-  /* 车型配置，规矩和 Cars.java 一样。?car=stock 用着原厂通用的 */
+  /* 车型配置，规矩和 Cars.java 一样。?car=stock 用着「其他车型」的，?fits=0 认不出是哪款车 */
   function file(id, name, more) { return Object.assign({id: id, name: name, author: '', note: '', rev: 20261228, built: false, fits: false, knows: [], speaker: '193.18.1.200:23', locked: false, wheel: true}, more); }
   var KNOWS = ['车门锁', '电源', '挡位', '转向灯', '车速', '安全带', '车门', '电量'], cars = {now: q.get('car') || 'tank400-hi4t-2024', model: 'noch sa8155_v35_p02', list: [
-    file('tank400-hi4t-2024', '坦克 400 Hi4-T（2024 款）', {note: '按两台实车的日志适配。', built: true, fits: true, knows: KNOWS, speaker: '193.18.1.200:23，声卡 0:4'}),
-    file('stock', '原厂通用', {note: '不带信号，只读取安卓车机的标准接口，用来适配其他车型。', built: true})]};
+    file('tank400-hi4t-2024', '坦克 400 Hi4-T（2024 款）', {note: '按两台实车的日志适配。', built: true, fits: q.get('fits') !== '0', knows: KNOWS, speaker: '193.18.1.200:23，声卡 0:4'}),
+    file('stock', '其他车型', {note: '用来适配其他车型，不带车辆信号。锁车、解锁、倒车等要先逐个识别，才会自动响。', built: true, speaker: '193.18.1.200:23，声卡 0:4'})]};
   var OTHER = file('tank300-2023-ab12', '坦克 300（2023 款）', {author: '老<b>张', note: '锁车和挡位在实车上试过。', knows: ['车门锁', '挡位'], locked: true});
   /* 信号记忆库，样子和 Book.java 存的一样 */
   var CAR = 'noch sa8155_v35_p02', T400 = '坦克 400 Hi4-T 2024', LOG = 'log:avasSvr slog # [signalAdapter][#]';

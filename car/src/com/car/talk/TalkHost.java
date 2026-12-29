@@ -1088,7 +1088,11 @@ public class TalkHost {
             case "cancel": update.cancel(); break;
             case "later": update.later(); break;
             case "skip": update.skip(); break;
-            case "shown": notice(update.shown()); break;
+            case "shown": {
+                String s = update.shown(), m = Cars.mended();
+                notice(s + (s.length() > 0 && m.length() > 0 ? "，" : "") + m);
+                break;
+            }
             case "now":
                 stopAll();
                 Again.now(swap);
@@ -1133,7 +1137,8 @@ public class TalkHost {
     static java.util.Set<String> kept() {
         java.util.Set<String> keep = new java.util.HashSet<String>(CarState.kept());
         java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "lock_turned", "log_heard", "log_prnd", "saw_off", "boot_seen", "low_seen",
-                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said", "vol_6", "guided", Cars.key());
+                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said", "vol_6", "guided");
+        java.util.Collections.addAll(keep, Cars.KEYS);
         java.util.Collections.addAll(keep, ChannelStore.KEYS);
         return keep;
     }

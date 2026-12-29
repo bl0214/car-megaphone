@@ -29,10 +29,10 @@ import java.util.zip.CRC32;
  * 识别到的信号、改过的连接参数这些是跟着车走的：换一份就收起来，换回来还在。场景开关、声音、音量不动。
  */
 final class Cars {
-    private static final String TAG = "Cars", KEY = "car_file";
-    /** 没选过的用它 */
-    private static final String FIRST = CarFile.FIRST;
-    private static final String[] BUILT = {FIRST, "stock"};
+    private static final String TAG = "Cars", KEY = "car_file", MENDED = "car_mended";
+    /** 没选过的用它；没有适配过的车用 OTHER */
+    private static final String FIRST = CarFile.FIRST, OTHER = "stock";
+    private static final String[] BUILT = {FIRST, OTHER};
     private static final int MOST = 30;
 
     private static volatile CarFile now;
@@ -47,6 +47,7 @@ final class Cars {
         if (f != null) return f;
         synchronized (Cars.class) {
             if (now != null) return now;
+            mend(c);
             String id = id(c);
             try { f = load(c, id); }
             catch (IOException e) {
@@ -60,7 +61,7 @@ final class Cars {
         }
     }
     private static CarFile blank() {
-        try { return CarFile.read("{\"format\":1,\"id\":\"stock\",\"name\":\"原厂通用\"}"); }
+        try { return CarFile.read("{\"format\":1,\"id\":\"" + OTHER + "\",\"name\":\"其他车型\"}"); }
         catch (IOException e) { throw new IllegalStateException(e); }
     }
     private static String id(Context c) { return prefs(c).getString(KEY, FIRST); }
@@ -154,9 +155,9 @@ final class Cars {
     private static SharedPreferences shelf(Context c, String id) { return c.getSharedPreferences("car_" + id, Context.MODE_PRIVATE); }
 
     /** 换成这一份，马上存盘。要重启软件才算数：到处都拿着原来那份 */
-    static synchronized void use(Context c, String id) throws IOException {
-        CarFile to = load(c, id);
-        String was = now(c).id;
+    static synchronized void use(Context c, String id) throws IOException { move(c, now(c).id, id, load(c, id).name); }
+
+    private static void move(Context c, String was, String id, String name) {
         SharedPreferences sp = prefs(c);
         SharedPreferences.Editor e = sp.edit();
         if (!was.equals(id)) {
@@ -170,8 +171,32 @@ final class Cars {
             for (Map.Entry<String, ?> x : back.entrySet()) put(e, x.getKey(), x.getValue());
         }
         e.putString(KEY, id).commit();
-        Log.i(TAG, "换成配置 " + to.name + "，" + id);
+        Log.i(TAG, "换成配置 " + name + "，" + id);
         Log.did("软件", "车型配置换成 " + id);
+    }
+
+    private static volatile String back = "";
+    /**
+     * 1.9.1 里「其他车型」叫「原厂通用」，第一次打开又要人选，坦克 400 的车主也选了它：车外没声音，锁车、解锁也不响。
+     * 认得出是坦克 400 的换回去：车机型号对得上，或者以前用那份配置听到过这台车的信号。只换一次，以后自己再选就不动了。
+     */
+    private static void mend(Context c) {
+        SharedPreferences sp = prefs(c);
+        if (sp.getBoolean(MENDED, false)) return;
+        if (OTHER.equals(id(c))) try {
+            CarFile f = load(c, FIRST);
+            if (f.fits(Build.MODEL) || shelf(c, FIRST).getString("log_heard", "").length() > 0) {
+                move(c, OTHER, FIRST, f.name);
+                back = "车型配置已换回「" + f.name + "」";
+            }
+        } catch (IOException e) { Log.w(TAG, "换不回去: " + e); }
+        sp.edit().putBoolean(MENDED, true).commit();
+    }
+    /** 这次启动自动换过配置，要告诉用户的一句话。只说一次，没有就是空 */
+    static String mended() {
+        String s = back;
+        back = "";
+        return s;
     }
     private static void put(SharedPreferences.Editor e, String k, Object v) {
         if (v instanceof String) e.putString(k, (String) v);
@@ -182,7 +207,7 @@ final class Cars {
     }
 
     /** 恢复默认设置时要留着的 */
-    static String key() { return KEY; }
+    static final String[] KEYS = {KEY, MENDED};
 
     // ---------------------------------------------------------------- 导出
 
