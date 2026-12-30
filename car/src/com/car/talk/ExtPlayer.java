@@ -60,6 +60,8 @@ final class ExtPlayer {
         int busyWaitMs = 900;
         /** 指定用哪种高清参数放（试听高清音质用），0 = 按设置来 */
         int hdWay = 0;
+        /** 闪灯类（双闪、左右转向）：信号在就一直响，靠 Fuse 发热保护控时长，不卡固定总时长；长音效也照样循环 */
+        boolean held;
         Hold hold;
         volatile boolean stop;
         volatile boolean sounding;
@@ -223,7 +225,7 @@ final class ExtPlayer {
                 if (j.rounds == 0 || j.round < j.rounds) {
                     long gap = j.gapMs;
                     if (j.rounds == 0) {
-                        if (j.kind == SCENE && "hazard".equals(j.id) && j.hold != null) {
+                        if (j.held && j.hold != null) {
                             gap = Math.max(Fuse.sceneGap(j.rang, j.durMs, gap), Fuse.rest(j.durMs, Fuse.now()));
                         } else gap = Fuse.gap(j.most, j.rang, Fuse.now() - first, j.durMs, gap);
                     }

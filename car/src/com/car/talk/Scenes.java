@@ -42,8 +42,10 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
             "从 P 挡挂 D 挡时响一次", "挂回 P 挡时响一次", "车通电时响一次", "车断电时响一次",
             "挂入 N 挡时响一次", "打开双闪时响，关闭即停", "停车开门时响一次，提醒后方来人", "插上充电枪时响一次"
     };
-    /** 条件一直在就可以一直响的；倒车和转向默认一直响，双闪和安全带默认只响一次 */
+    /** 条件一直在就可以一直响的；倒车、转向、双闪默认一直响，安全带默认只响一次 */
     private static final List<String> LASTING = Arrays.asList("reverse", "left", "right", "hazard", "belt"), LOOPED = LASTING.subList(0, 4);
+    /** 闪灯类：左转、右转、双闪。信号在就一直响（和倒车不同，不卡固定总时长），自己传的长音效也照样循环 */
+    private static final List<String> BLINK = Arrays.asList("left", "right", "hazard");
     /** 默认在车里响的 */
     private static final List<String> INSIDE = Arrays.asList("belt", "low", "start", "off");
     /** 默认提示音后面跟一句话的：光叮一声听不出是什么事 */
@@ -288,6 +290,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         if (hold) {
             if (loops(key)) j.rounds = 0;
             j.most = "reverse".equals(key) ? Fuse.REVERSE_MS : Fuse.REPEAT_MS;
+            j.held = BLINK.contains(key);          // 闪灯类长音效也要循环，不卡 REPEAT_MS 上限
             j.hold = new ExtPlayer.Hold() {
                 @Override public boolean ok() {
                     return on(key) && !inside(key) && level() > 0 && logic.holds(key, System.currentTimeMillis());
@@ -380,8 +383,8 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
                     do {
                         LocalSpeaker.playOnce(pcm, c.rate, over);
                         for (int i = 0; again && i < (slow ? 30 : GAP_MS / 100) && !over.isCancelled(); i++) SystemClock.sleep(100);
-                        if (again && "hazard".equals(key) && !over.isCancelled()) {
-                            /* 每次只排一遍，后来的安全带、开门等提示也有机会响。 */
+                        if (again && BLINK.contains(key) && !over.isCancelled()) {
+                            /* 闪灯类每次只排一遍，后来的安全带、开门等提示也有机会响；长音效也照样循环。 */
                             cabin.execute(this);
                             return;
                         }

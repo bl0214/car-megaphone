@@ -350,12 +350,36 @@ public class ExtHarness {
         ExtPlayer.Job hazard = new ExtPlayer.Job(ExtPlayer.SCENE, "hazard", "双闪");
         hazard.rounds = 0;
         hazard.most = 1250;
+        hazard.held = true;
         long start = Fuse.now();
         hazard.hold = () -> Fuse.now() - start < 1950;
         n0 = count();
         ms = until(hazard, src(ding), 5000, null);
         check(ms >= 1900 && ms < 2500 && count() == n0 + 2 && hazard.over.isEmpty(),
                 "上传的双闪音接着放第二遍，歇着时关灯也立即停（" + ms + "ms，放了 " + hazard.round + " 遍）");
+
+        /* 转向灯挑了很长的音效（比上限还长）：和双闪一样，信号在就一直循环，不再只响一遍（R1230-SAHM） */
+        Fuse.reset();
+        ExtPlayer.Job turn = new ExtPlayer.Job(ExtPlayer.SCENE, "left", "左转");
+        turn.rounds = 0;
+        turn.most = 1250;
+        turn.held = true;
+        long ts = Fuse.now();
+        turn.hold = () -> Fuse.now() - ts < 1950;
+        n0 = count();
+        ms = until(turn, src(ding), 5000, null);
+        check(ms >= 1900 && ms < 2500 && count() == n0 + 2 && turn.over.isEmpty(),
+                "转向灯挑了长音效，信号在就一直响（" + ms + "ms，放了 " + turn.round + " 遍）");
+
+        /* 对照修好前：不按闪灯类处理的话，同一段长音效超过上限就只响一遍 */
+        Fuse.reset();
+        ExtPlayer.Job one = new ExtPlayer.Job(ExtPlayer.SCENE, "left", "左转");
+        one.rounds = 0;
+        one.most = 1250;
+        one.hold = () -> true;
+        n0 = count();
+        until(one, src(ding), 5000, null);
+        check(count() == n0 + 1, "长音效若不当闪灯类处理，就只响一遍（对照修好前的毛病）");
         Fuse.reset();
         final byte[] lng = tone(18000, 300, 9000);
         n0 = count();

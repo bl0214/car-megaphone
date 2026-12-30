@@ -1431,13 +1431,15 @@ const STEPS = {
     check(await js('__mock.d.set.hd') === 2, '听清了才打开高清');
     await js('__mock.d.set.hd=0;__mock.d.now=null');
     await tap(doing('page:faq')); await sleep(120);
-    check(await js("document.querySelectorAll('.qa').length") === 4 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
+    check(await js("document.querySelectorAll('.qa').length") === 5 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
     await tap(doing('faqToggle:0'));
     check(/积热/.test(await text('.answer')), '高音量的使用风险');
     await tap(doing('faqToggle:2'));
     check(/车内音效兼容/.test(await text('.answer')) && /已经重装过/.test(await text('.answer')) && /发送日志/.test(await text('.answer')), '车内无声时提供试听、兼容与重装仍无效的处理方法');
     await shot('faq-cabin');
     await tap(doing('faqToggle:3'));
+    check(/信号在就一直循环/.test(await text('.answer')) && /响一段/.test(await text('.answer')), '转向灯、双闪会响多久：信号在就循环，20 秒后留散热间隔');
+    await tap(doing('faqToggle:4'));
     check(/试几次相关场景/.test(await text('.answer')) && /上报问题/.test(await text('.answer')), '先复现再上报');
     for (const p of ['voice', 'phone', 'look', 'gen', 'horn', 'ball', 'key', 'faq', 'gen', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
     check(await js(`[].every.call(document.querySelectorAll('.gifts img'),function(i){return i.naturalWidth>200&&i.offsetWidth>300})&&document.querySelectorAll('.gifts img').length`) === 2 && /自愿打赏/.test(await text('.gifts')) && /提意见/.test(await text('.gifts')) && !/不收费|没有打赏|没有捐赠/.test(await text('.detail')), '致谢：自愿的收款码、提意见的入口都在，看得清');
