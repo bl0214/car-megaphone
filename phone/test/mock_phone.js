@@ -11,18 +11,20 @@
   function old(n) { return !!q.get('oldcar') && +d.version.split('.')[1] < n; }
   /** 1.10.2 以前：车外放歌是车里车外一起响，不能点歌、去原唱 */
   function both() { return old(10) || !!q.get('oldcar') && /^1\.10\.[01]/.test(d.version); }
+  /** 1.10.5 以前没有音色，行车语只有女声、男声 */
+  function plain() { return old(10) || !!q.get('oldcar') && /^1\.10\.[0-4]/.test(d.version); }
   if (d.phase === 'pick') d.found = [{name: '坦克 400', host: '192.168.43.1', port: 18288, known: false}];
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
    * 地址里 ?new=1 一打开就有新版要问，?new=car 只有车机旧，?next=1.8.0+pre1 新版是哪一版；?new=fell 换过、没起来；?sys=1 得走系统安装器；?oldcar=1.4.0 车机是哪一版；?net=0 上不了网
    */
   var NEXT = q.get('next') || '1.9.0', ask = q.get('new');
-  function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false, old: false}; }
+  function app(now) { return {now: now, ver: '', notes: '', at: now ? Date.now() - 5 * 3600000 : 0, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false, old: false, full: 0, big: false, like: false}; }
   d.up = {phone: app(ask === 'car' ? NEXT : '1.8.0'), car: app(q.get('first') ? '' : d.version)};
   d.app = d.up.phone.now;
   d.up.phone.old = q.get('icon') === 'old';
   function found() {
-    [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本'; u.size = x[1]; });
+    [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本'; u.size = x[1]; if (x[0] === 'car' && q.get('full') !== '0') u.full = 39987654; });
   }
   if (q.get('news')) found();
   if (ask) setTimeout(function () { found(); ['phone', 'car'].forEach(function (w) { var u = d.up[w]; if (u.ver) u[ask === 'fell' ? 'fell' : 'ask'] = true; }); me(); }, 400);
@@ -98,8 +100,18 @@
   /* 歌只在车里放时，喊话话筒的声音还是单独往车外送，不混在歌里 */
   function busyNow() { d.song = car.d.music.playing && car.d.set.music_on; d.sing.far = far(); }
 
+  /* 手机替车机下音色，下好当成一个文件传过去；没连着就先存着，连上了再传 */
+  var voiceWant = '', shop = car.fakeShop(function (id) { var use = voiceWant === id; if (use) voiceWant = ''; packed(id, use); }, function () { me(); });
+  function packed(id, use) {
+    var x = (window.__VOICES || []).filter(function (v) { return v.id === id; })[0], j = {id: ++no, up: true, kind: 'pack', name: x ? x.name : '54 个音色', size: x ? x.size : 30457280, done: 0, state: 'hold', why: '', say: '', tap: true, open: false};
+    j.then = function () { car.gotVoice(id); if (use) car.d.set.say_who = id; j.say = '已导入' + (x ? '音色：' + x.name : ' 54 个音色'); };
+    if (d.phase === 'on') { j.state = 'run'; run(j, j.then); } else { d.jobs.push(j); me(); }
+  }
+  setInterval(function () { if (d.phase === 'on') d.jobs.forEach(function (j) { if (j.state === 'hold') { d.jobs = d.jobs.filter(function (x) { return x !== j; }); j.state = 'run'; run(j, j.then); } }); }, 300);
+
   var api = {
-    'me/state': function () { busyNow(); return Object.assign({ms: hold || rec || d.always || d.sing.on ? now() - t0 : 0, bg: brief(), ai: mind.m.on}, d); },
+    'me/voice': function (b) { if (b.op === 'get') { if (b.use) voiceWant = b.id; shop.get(b.id); } if (b.op === 'cancel') { voiceWant = ''; shop.cancel(); } return {list: window.__VOICES || []}; },
+    'me/state': function () { busyNow(); return Object.assign({shop: shop.json(voiceWant), ms: hold || rec || d.always || d.sing.on ? now() - t0 : 0, bg: brief(), ai: mind.m.on}, d); },
     'me/mind': function (b) { if (b.op === 'give') { car.mind.on({url: mind.m.url, model: mind.m.model, tail: mind.m.tail}); gave = mind.m.url + mind.m.model + mind.m.tail; b = {}; } return mind.op(b); },
     'me/at': function (b) { (window.__phone.did = window.__phone.did || []).push(b.at); },
     'me/cars': function (b) {
@@ -137,16 +149,18 @@
     'me/bg/send': function (b) { window.__phone.gave = b; run({id: ++no, up: true, kind: 'bg', name: b.name, size: 2400000, done: 0, state: 'run', why: '', tap: true, open: false}, function () { car.api['bg/pick']({path: '/storage/U/' + last + '/' + b.name}); car.api['bg/set'](Object.assign({}, b)); }); },
     'me/thanks': function () { window.__phone.thanks = true; },
     'me/pick': function (b) { window.__phone.asked = b.type; setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
-    'me/send': function (b) { run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', tap: true, open: false}); },
-    'me/get': function (b) { run({id: ++no, up: false, kind: b.kind, name: b.name, size: 482133, done: 0, state: 'run', why: '', tap: true, open: true}); },
+    'me/send': function (b) { window.__phone.kind = b.kind; if (b.kind === 'pack') return packed('all'); run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', tap: true, open: false}); },
+    'me/get': function (b) { window.__phone.want = b; run({id: ++no, up: false, kind: b.kind, name: b.kind === 'pack' ? '车外喊话_' + (b.id === 'mine' ? '我的声音' : '音色') + '.zip' : b.name, size: 482133, done: 0, state: 'run', why: '', tap: true, open: true}); },
     'me/up': function (b) {
       var u = d.up[b.who];
       if (b.op === 'check') { u.state = 'check'; setTimeout(function () { u.state = q.get('net') === '0' ? 'bad' : ''; u.why = u.state ? '连不上 GitHub，请换个网络' : ''; if (!u.state) found(); me(); }, 700); }
       if (b.op === 'go') {
+        if ('big' in b && u.full) u.big = u.like = b.big;
+        var all = u.big ? u.full : u.size;
         u.state = 'get'; u.ask = u.fell = false; u.done = 0;
         u.t = setInterval(function () {
-          u.done = Math.min(u.size, u.done + u.size / 20);
-          if (u.done < u.size) return;
+          u.done = Math.min(all, u.done + all / 20);
+          if (u.done < all) return;
           clearInterval(u.t);
           u.sys = b.who === 'car' || !!q.get('sys');
           u.state = u.sys ? 'ready' : 'swap';
@@ -161,7 +175,7 @@
       if (b.op === 'shown') window.__phone.shown = true;
       if (b.op === 'install') window.__phone.installed = true;
       if (b.op === 'again') window.__phone.again = true;
-      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + NEXT + '.apk', size: d.up.car.size, done: 0, state: 'run', why: '', tap: old(6), open: false});
+      if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + (d.up.car.big ? 'voices-' : '') + NEXT + '.apk', size: d.up.car.big ? d.up.car.full : d.up.car.size, done: 0, state: 'run', why: '', tap: old(6), open: false});
     },
     'me/logs': function (b) {
       function tell(j) { j.state = 'run'; j.fail = ''; me(); setTimeout(function () { j.state = 'ok'; if (q.get('net') === '0' && !b.again) j.fail = '连接失败，请检查日期时间或换个网络'; else j.no = 'R1228-7KQM'; me(); }, 1500); }
@@ -194,6 +208,9 @@
       var out = Object.assign({ok: true}, f(r.body) || {});
       /* 老的车机端：1.6 以前没有放歌的开关，歌一直能放；1.7 以前没有最近说过的、换背景、车辆信号；1.8 以前只能识别三种，没有 AI 和记忆库 */
       /* 1.10 以前歌只能车里车外一起放，没有 K 歌话筒 */
+      if (r.path === 'car/state' && plain()) delete out.say;
+      if (r.path === 'car/say' && plain()) delete out.voice;
+      if (r.path === 'car/voice' && plain()) out = {ok: false, error: '车机端版本太低，不支持'};
       if (r.path === 'car/state' && both()) delete out.ktv;
       if (r.path === 'car/state' && old(10)) { delete out.sing; delete out.mics; }
       if (r.path === 'car/music' && old(10)) { delete out.sing; if (out.play.out === 'in') out.play = Object.assign({}, out.play, {out: 'off'}); }

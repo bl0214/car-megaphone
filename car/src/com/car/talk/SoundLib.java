@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Environment;
 
 import com.car.talk.link.Log;
+import com.car.talk.link.Pack;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -24,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipFile;
 
 /**
  * 音效库，不限个数。
@@ -126,6 +128,44 @@ public class SoundLib {
         saveIndex();
         Log.w(TAG, "存入音效 " + s.name + String.format(Locale.US, " %.2f 秒，共 %d 个", dur, list.size()));
         return s;
+    }
+
+    /** 收下一个声音包（{@link Pack}）。名字、长度都一样的算已经有了。@return 收了几段 */
+    int take(File zip) throws IOException {
+        int n = 0;
+        String bad = "";
+        try (ZipFile z = new ZipFile(zip)) {
+            JSONArray a = Pack.sounds(z);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.optJSONObject(i);
+                String name = cleanName(o.optString("name"));
+                try {
+                    Clip c = AudioDecoder.decode(ctx, o.optString("file"), Pack.bytes(z, Pack.find(z, o.optString("file")), Pack.CLIP), o.optBoolean("voice"));
+                    synchronized (this) {
+                        boolean had = false;
+                        for (Sound s : list) had |= s.name.equals(name) && s.voice() == c.voice && Math.abs(s.dur - c.ms() / 1000.0) < 0.05;
+                        if (had) continue;
+                        add(name, c);
+                        n++;
+                    }
+                } catch (Exception e) { Log.w(TAG, "声音包里的 " + name + " 没收进来: " + e); bad = "「" + name + "」" + e.getMessage(); }
+            }
+        }
+        if (n == 0 && bad.length() > 0) throw new IOException(bad);
+        return n;
+    }
+
+    /** 全部打成一个声音包。一段一段从文件里读，不留在内存里 */
+    void give(File zip) throws IOException {
+        final List<Sound> a = all();
+        Pack.sounds(new Pack.Tape() {
+            @Override public int count() { return a.size(); }
+            @Override public JSONObject about(int i) throws JSONException { return new JSONObject().put("name", a.get(i).name).put("voice", a.get(i).voice()); }
+            @Override public byte[] wav(int i) {
+                try { return WavUtil.pcmToWav(readAll(new File(dir, a.get(i).id + ".pcm")), a.get(i).rate); }
+                catch (IOException e) { Log.w(TAG, "读不出 " + a.get(i).name + ": " + e); return null; }
+            }
+        }, zip);
     }
 
     public synchronized boolean delete(String id) {

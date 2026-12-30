@@ -57,7 +57,7 @@ final class PhoneLink {
             "state", "setup", "shout_mode", "fx", "say", "play", "stop", "volume",
             "sound/delete", "sound/rename", "sound/builtins", "music", "music/play", "music/toggle",
             "music/step", "music/seek", "music/level", "music/again", "music/cut", "music/way", "music/key", "music/queue", "music/lyrics", "scene", "scene/set", "scene/test", "scene/learn", "scene/trial",
-            "takes", "takes/save", "takes/drop", "listen", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "cars", "auto", "sing", "rev", "quit"));
+            "takes", "takes/save", "takes/drop", "listen", "voice", "settings", "hd", "diag", "bg", "bg/clear", "book", "mind", "cars", "auto", "sing", "rev", "quit"));
     /** 要好几秒的，另开线程，别挡住调音量 */
     private static final Set<String> SLOW = new HashSet<String>(Arrays.asList("sound/builtins", "diag", "mind", "cars", "auto", "quit"));
 

@@ -22,8 +22,10 @@ import com.car.talk.link.CarShop;
 import com.car.talk.link.Log;
 import com.car.talk.link.Mind;
 import com.car.talk.link.Own;
+import com.car.talk.link.Pack;
 import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
+import com.car.talk.link.VoiceShop;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -154,6 +156,12 @@ public class TalkHost {
             }
         };
         if (sp.getBoolean("upload_on", false)) uploader.start();
+        Voices.get(app).ear = new Voices.Ear() {
+            @Override public void changed() { repaint(); }
+            @Override public void ready(String id) {
+                try { useVoice(id); } catch (IOException e) { Log.w(TAG, "换不了音色: " + e); }
+            }
+        };
         findSounds();
         HardKeyBinderMonitor.early(app);
     }
@@ -168,6 +176,7 @@ public class TalkHost {
     private void findSounds() {
         new Thread(new Runnable() {
             @Override public void run() {
+                Voices.get(app).unpack();
                 lib.recover();
                 if (!sp.contains("seeded")) {
                     sp.edit().putBoolean("seeded", true).apply();
@@ -672,11 +681,11 @@ public class TalkHost {
             /* 打的字、密钥、位置都在里面，只记是哪一种操作；光是来看看的不记 */
             SHY = java.util.Arrays.asList("/api/mind", "/api/book", "/api/cars", "/api/auto"),
             TELL = java.util.Arrays.asList("/api/settings", "/api/volume", "/api/play", "/api/stop", "/api/shout_mode", "/api/fx", "/api/hd", "/api/talk/start", "/api/talk/stop",
-                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/scene/trial", "/api/music/level", "/api/music/cut", "/api/music/way", "/api/music/key", "/api/sing", "/api/rev", "/api/update", "/api/wake", "/api/quit", "/api/report");
+                    "/api/scene/set", "/api/scene/test", "/api/scene/learn", "/api/scene/trial", "/api/music/level", "/api/music/cut", "/api/music/way", "/api/music/key", "/api/sing", "/api/rev", "/api/update", "/api/wake", "/api/quit", "/api/report", "/api/voice");
 
     private void trace(String path, JSONObject b) {
         String op = b.optString("op"), more = TELL.contains(path) ? " " + b : "";
-        if (POLL.contains(path) || "/api/update".equals(path) && (b.length() == 0 || op.equals("shown")) || "/api/rev".equals(path) && op.length() == 0) return;
+        if (POLL.contains(path) || "/api/update".equals(path) && (b.length() == 0 || op.equals("shown")) || path.matches("/api/(rev|voice)") && op.length() == 0) return;
         if (SHY.contains(path)) {
             if (op.length() == 0 || inline.get() != null && op.matches("facts|sync|merge")) return;
             more = " " + op;
@@ -742,7 +751,9 @@ public class TalkHost {
             case "/api/takes/drop": Takes.get(app).drop(b.optString("id")); return sync(ok());
 
             /* ---- 行车语、音效 ---- */
-            case "/api/say": return sync(ok().put("list", Phrases.list(app)).put("who", Phrases.who));
+            /* who 只有 f、m：1.10.4 和更早的手机端只认这两个 */
+            case "/api/say": return sync(ok().put("list", Phrases.list(app)).put("who", Voices.get(app).sex(Phrases.who)).put("voice", Voices.get(app).json()));
+            case "/api/voice": return b.optString("op").equals("export") ? async(new Task() { @Override public JSONObject run() throws Exception { return exported(b.optString("what")); } }, id) : sync(voice(b));
             case "/api/play": return sync(play(b.optString("ref"), b.optBoolean("loop")));
             case "/api/stop":
                 if (b.optBoolean("sound")) stopSound(); else stopAll();
@@ -774,6 +785,7 @@ public class TalkHost {
                 @Override public JSONObject run() throws Exception {
                     File f = new File(b.optString("path"));
                     if (!f.isFile()) return errObj("文件不存在，U 盘可能已拔出");
+                    if (UploadServer.PACK.ok(f.getName())) return packed(f, "");
                     return added(lib.add(f.getName(), UploadServer.readFile(f)));
                 }
             }, id);
@@ -856,7 +868,7 @@ public class TalkHost {
             case "/api/permission":
                 if (ui != null) ui.requestPermission();
                 return sync(ok());
-            case "/api/update": return b.optString("op").equals("keep") ? async(new Task() { @Override public JSONObject run() throws Exception { return keepApk(update.ready()); } }, id) : sync(update(b.optString("op")));
+            case "/api/update": return b.optString("op").equals("keep") ? async(new Task() { @Override public JSONObject run() throws Exception { return keepApk(update.ready()); } }, id) : sync(update(b));
             case "/api/logs": PhoneLink.get(app).logs(); return sync(ok());
             case "/api/overlay/grant": return sync(grantOverlay());
             case "/api/channel/probe": return async(new Task() { @Override public JSONObject run() { return ChannelProbe.scan(app, null); } }, id);
@@ -951,6 +963,50 @@ public class TalkHost {
             n++;
         }
         return ok().put("added", n);
+    }
+
+    // ---------------------------------------------------------------- 音色，导入、导出
+
+    /**
+     * op: 空 = 有哪些 / use 换成 id，还没有就先下 / get 下 id，all 是全部 / cancel 不下了 / drop 删掉 id
+     *     export 把 what 存到 Download：一个音色的编号 / all 手上全部的音色 / mine 自己的行车语和音效。导入走 /api/import
+     */
+    private JSONObject voice(JSONObject b) throws Exception {
+        Voices v = Voices.get(app);
+        String id = b.optString("id");
+        try {
+            switch (b.optString("op")) {
+                case "use": useVoice(id); break;
+                case "get": v.fetch(id); break;
+                case "cancel": v.cancel(); break;
+                case "drop": v.drop(id); FloatBallService.restyle(); break;
+            }
+        } catch (IOException e) { return errObj(e.getMessage()); }
+        return ok().put("voice", v.json());
+    }
+
+    /** 换上以后在车里说一句，听听像不像 */
+    private void useVoice(String id) throws IOException {
+        if (Voices.get(app).use(id)) return;
+        FloatBallService.restyle();
+        repaint();
+        Clip c = Phrases.clip(app, "after_you");
+        if (c == null || BallTalk.isLive() || rec.recording()) return;
+        stopCabin();
+        cabin("voice:" + id, c);
+    }
+
+    /** 收下一个音色包、声音包。@param use 收下以后换成这个音色，空 = 不换 */
+    JSONObject packed(File f, String use) throws Exception {
+        String text = Voices.get(app).take(f, lib);
+        if (Voices.get(app).has(use)) useVoice(use); else repaint();
+        return ok().put("text", text);
+    }
+
+    private JSONObject exported(String what) throws Exception {
+        if (inline.get() != null) return errObj("手机上不能用这个功能");
+        if (!granted(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)) return errObj("没有存储权限，无法存到 Download");
+        return ok().put("file", Voices.get(app).give(what, lib, PhoneFiles.downloads()).getPath());
     }
 
     private String ttsText = "";
@@ -1180,13 +1236,16 @@ public class TalkHost {
     };
 
     /**
-     * @param op check 查一次 / go 更新 / cancel 不下了 / later 忽略 / skip 忽略此版本 / now 不等了，马上换 / install 走系统安装器 /
-     *           shown 界面画出来了 / 空 = 只看现在的情况
+     * op: check 查一次 / go 更新，big = 要带全部音色的 / cancel 不下了 / later 忽略 / skip 忽略此版本 / now 不等了，马上换 / install 走系统安装器 /
+     *     shown 界面画出来了 / 空 = 只看现在的情况
      */
-    private JSONObject update(String op) throws Exception {
-        switch (op) {
+    private JSONObject update(JSONObject b) throws Exception {
+        switch (b.optString("op")) {
             case "check": update.check(); break;
-            case "go": update.go(); break;
+            case "go":
+                if (b.has("big")) update.want(b.optBoolean("big"));
+                update.go();
+                break;
             case "cancel": update.cancel(); break;
             case "later": update.later(); break;
             case "skip": update.skip(); break;
@@ -1240,7 +1299,7 @@ public class TalkHost {
     static java.util.Set<String> kept() {
         java.util.Set<String> keep = new java.util.HashSet<String>(CarState.kept());
         java.util.Collections.addAll(keep, "seeded", "adopted", "vol_v2_migrated", "scene_v2", "scene_v3", "scene_v4", "scene_v5", "lock_turned", "log_heard", "log_prnd", "saw_off", "boot_seen", "low_seen",
-                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said", "vol_6", "vol_7", "guided", "noticed", "flow_ok", "sing_room", "rev_room");
+                "music_last", "music_lag_auto", "music_lag_phone", "music_lead_extra", "aec_delay", "factory_back", "mic_voice", "wake_ms", "wake_hiss", "wake_said", "vol_6", "vol_7", "guided", "noticed", "flow_ok", "sing_room", "rev_room", "voices_from");
         java.util.Collections.addAll(keep, Cars.KEYS);
         java.util.Collections.addAll(keep, ChannelStore.KEYS);
         return keep;
@@ -1270,12 +1329,25 @@ public class TalkHost {
         if (a != null) a.applyTheme();
     }
 
-    /** U 盘和车机里能导入的音频 */
+    /** U 盘和车机里能导入的：音频，音色包、声音包。qr 是音色包在网上的地址 */
     private JSONObject files() throws Exception {
         JSONObject o = ok();
         o.put("usb", UploadServer.scanUsb(3));
         o.put("local", UploadServer.scanLocalAudio());
-        return o;
+        return o.put("packs", packs()).put("qr", qr(VoiceShop.PAGE));
+    }
+
+    /** U 盘和 Download 里的音色包、声音包。别的 zip 不列 */
+    private static JSONArray packs() throws Exception {
+        JSONArray a = new JSONArray(), r = new JSONArray();
+        UploadServer.scanUsb(2, a, UploadServer.PACK);
+        UploadServer.walk(PhoneFiles.downloads(), 0, 1, a, UploadServer.PACK);
+        for (int i = 0; i < a.length() && i < 200; i++) {
+            JSONObject o = a.getJSONObject(i);
+            String text = Pack.look(new File(o.getString("path"))).text();
+            if (text.length() > 0) r.put(o.put("text", text));
+        }
+        return r;
     }
 
     /** 歌在车外放，不然在车里放，只响一边。长时间放可能损坏车外喇叭，所以默认在车里，用户看过提醒、确认了才换 */
@@ -1288,11 +1360,11 @@ public class TalkHost {
         String[] flags = {"autostart", "nr", "vb", "phone", "ext_play", "guided", "said_rev", "said_song"};          // said_…：换到车外前的提醒，选了不再提示
         for (String f : flags) if (b.has(f)) e.putBoolean(f, b.optBoolean(f));
         if (b.optBoolean("noticed")) e.putInt("noticed", AppVersion.CODE);          // 使用声明看过了。记的是哪一版，更新以后再看一次
-        String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl", "ball_form", "say_who", "quick"};
+        String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl", "ball_form", "quick"};
         for (String t : texts) if (b.has(t)) e.putString(t, b.optString(t));
         /* 首页的卡片怎么摆（home.js），空的 = 默认布局。只存不看，读的时候页面自己会核对 */
         if (b.has("home")) { if (b.optString("home").length() > 0 && b.optString("home").length() < 4000) e.putString("home", b.optString("home")); else e.remove("home"); }
-        if (b.has("say_who")) Phrases.who = "m".equals(b.optString("say_who")) ? "m" : "f";
+        if (b.has("say_who")) Voices.get(app).use(Voices.get(app).sure(b.optString("say_who")));
         if (b.has("ball")) e.putBoolean("ball", b.optBoolean("ball"));
         if (b.has("ball_op")) e.putInt("ball_op", clamp(b.optInt("ball_op"), 3, 10));
         if (b.has("mode")) {
@@ -1374,7 +1446,7 @@ public class TalkHost {
                     .put("wave", s.wave == null ? new JSONArray() : s.wave));
         }
         o.put("sounds", a);
-        o.put("quick", quick());
+        o.put("quick", quick()).put("say", Voices.get(app).mark());
         o.put("home", sp.getString("home", ""));
         o.put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onPhone())
                 .put("said", new JSONObject().put("rev", sp.getBoolean("said_rev", false)).put("song", sp.getBoolean("said_song", false)));
@@ -1548,7 +1620,7 @@ public class TalkHost {
         ExtPlayer.hdWay = clamp(sp.getInt("hd", f.hd), 0, 2);
         Outside.wakeMs = clamp(sp.getInt("wake_ms", f.wake), 0, Outside.WAKE_MAX);
         Outside.hiss = sp.getBoolean("wake_hiss", f.hiss);
-        Phrases.who = "m".equals(sp.getString("say_who", "f")) ? "m" : "f";
+        Phrases.who = Voices.get(app).sure(sp.getString("say_who", "f"));
     }
 
     // ---------------------------------------------------------------- 音频工具

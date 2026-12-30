@@ -365,6 +365,9 @@ public class UploadServer {
     static final Want SOUND = new Want() { @Override public boolean ok(String n) { return Formats.song(n); } };
     static final Want PICTURE = new Want() { @Override public boolean ok(String n) { return n.toLowerCase().matches(".+\\.(jpe?g|png|webp|bmp|gif)"); } };
 
+    /** 音色包、声音包都是 zip，是不是真的要打开看 */
+    static final Want PACK = new Want() { @Override public boolean ok(String n) { return n.toLowerCase().endsWith(".zip"); } };
+
     public static JSONArray scanUsb(int maxDepth) {
         JSONArray out = new JSONArray();
         scanUsb(maxDepth, out, SOUND);

@@ -247,6 +247,26 @@ h1,h2,.b{font-family:H,sans-serif;font-weight:700}
 .adds button{height:1.8rem;background:var(--s2);border-radius:.18rem;font-size:.34rem;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .adds svg{width:.56rem;height:.56rem;margin-bottom:.14rem}
 .adds button:active{opacity:.6}
+/* 音色页：一地一格，格子里女声、男声。没下载的是虚线框 */
+.vtop{display:flex;align-items:center;padding-bottom:.26rem}
+.vtop>div{flex:1;min-width:0;padding-right:.3rem}
+.vtop .t{font-size:.4rem}
+.vtop .d{font-size:.3rem;color:var(--t2);margin-top:.04rem}
+.vtop .btn{margin-left:.16rem}
+.voxes{display:grid;grid-template-columns:repeat(4,1fr);grid-gap:.16rem .4rem}
+.vox{display:flex;align-items:center;min-width:0}
+.vox b{flex:none;width:1.5rem;font-size:.34rem}
+.vox button{position:relative;flex:1;min-width:0;height:1.05rem;margin-left:.12rem;border-radius:.16rem;background:var(--s2);font-size:.32rem;overflow:hidden}
+.vox button span{position:relative}
+.vox button i{position:absolute;left:0;top:0;bottom:0;background:var(--s3)}
+.vox .far{background:none;border:.03rem dashed var(--s3);color:var(--t2)}
+.vox .soon{border-style:solid;border-color:var(--t2);color:var(--t1)}
+.vox .cur{background:var(--on);color:var(--onT);font-family:H,sans-serif;font-weight:700}
+.vox button:active{opacity:.6}
+.halves{display:flex}
+.halves>div{flex:1;min-width:0}
+.halves>div+div{margin-left:.6rem}
+.halves .line .btn{margin-left:.16rem;padding:0 .36rem}
 .empty{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:var(--t2);font-size:.36rem}
 .empty .b{color:var(--t1);font-size:.6rem;margin-bottom:.1rem}
 .empty .btn{margin-top:.5rem;color:var(--t1)}
@@ -785,6 +805,11 @@ body.show{background:none}
 .ver{font-size:.64rem;line-height:1.3;margin-bottom:.16rem}
 .notes{font-size:.36rem;line-height:1.7;white-space:pre-line;max-height:2.9rem;overflow-y:auto}
 .notes+.para{margin-top:.2rem}
+/* 更新有两个可挑时多一行按钮，更新内容留矮一点，不用滚就看得到按钮 */
+.notes.few{max-height:2.1rem}
+.notes.few+.para{margin-top:.12rem;font-size:.29rem}
+#sheet .foot+.foot{margin-top:.16rem}
+#sheet .foot+.foot .btn{height:1rem}
 .notes::-webkit-scrollbar{width:.08rem}
 .notes::-webkit-scrollbar-thumb{background:var(--s3)}
 .prog{height:.3rem;border-radius:.06rem;background:var(--s3);overflow:hidden;margin:.1rem 0 .2rem}

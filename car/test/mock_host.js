@@ -23,6 +23,42 @@
     set: {ball: true, ball_sz: 'm', ball_tap: 'open', ball_dbl: '', ball_form: 'one', ball_op: 10, ball_pic: '', hd: 0, say_who: 'f', ext_play: false, autostart: true, nr: false, vb: false, vrkey: true, music_on: false},
     noticed: !q.get('notice'), guided: !q.get('guide'), said: {rev: false, song: false}, up: {on: false, keep: false}, store: q.get('store') !== '0', seq: 0, wave: []
   };
+  /*
+   * 音色，规矩和 Voices.java、VoiceShop.java 一样：没有的点了就去下，下好换上。正在用的是 d.set.say_who。
+   * 地址里 ?voice=cq-f 正在用哪个，?voices=0 一个都没有、all 全都有，不写就是有三个；?net=0 下不了
+   */
+  var VOX = window.__VOICES || [], have = {}, voiceWant = '';
+  if (q.get('voice')) d.set.say_who = q.get('voice');
+  VOX.forEach(function (x, i) { have[x.id] = q.get('voices') === 'all' || q.get('voices') !== '0' && i % 20 === 3 || x.id === d.set.say_who; });
+  /** 假的下载：一个半秒，全部两秒。got(编号) 下好了，changed() 有了结果 */
+  function fakeShop(got, changed) {
+    var s = {id: '', done: 0, size: 0, why: '', bad: ''}, line = [], t = 0;
+    function next() {
+      s.id = line.shift() || '';
+      s.done = 0;
+      if (!s.id) return changed();
+      s.size = s.id === 'all' ? VOX.reduce(function (a, x) { return a + x.size; }, 0) : VOX.filter(function (x) { return x.id === s.id; })[0].size;
+      t = setInterval(function () {
+        s.done = Math.min(s.size, s.done + s.size / (s.id === 'all' ? 20 : 5));
+        if (q.get('net') === '0' && s.done > s.size / 3) { clearInterval(t); s.bad = s.id; s.why = '连不上 GitHub，请换个网络'; s.id = ''; line = []; return changed(); }
+        if (s.done < s.size) return;
+        clearInterval(t);
+        got(s.id);
+        next();
+      }, 100);
+    }
+    return {
+      get: function (id) { s.why = s.bad = ''; if (s.id === id || s.id === 'all') return; if (id === 'all') line = []; if (line.indexOf(id) < 0) line.push(id); if (!s.id) next(); },
+      cancel: function () { clearInterval(t); line = []; s.id = s.why = s.bad = ''; },
+      json: function (want) { return Object.assign({}, s, {wait: line.slice(), want: s.id ? want : ''}); }
+    };
+  }
+  /** 收下一个或者全部 */
+  function gotVoice(id) { VOX.forEach(function (x) { if (id === 'all' || id === x.id) have[x.id] = true; }); if (have[voiceWant]) { useVoice(voiceWant); voiceWant = ''; } }
+  function useVoice(id) { d.set.say_who = id; d.cabin = 'voice:' + id; setTimeout(function () { d.cabin = ''; }, 1500); }
+  var shop = fakeShop(gotVoice, function () { if (window.refresh) window.refresh(); });
+  function voices() { return {list: VOX.map(function (x) { return Object.assign({have: !!have[x.id]}, x); }), now: d.set.say_who, shop: shop.json(voiceWant)}; }
+
   /* 最近说过的 10 句 */
   var takes = [[3, '', 3200], [9, '小米 14', 2100], [14, '小米 14', 4700], [31, '', 1800], [47, '', 6400], [66, '小米 14', 2600]].map(function (x, i) {
     return {id: 't' + i, at: now() - x[0] * 60000, dur: x[2], from: x[1], name: i === 3 ? '孩子录的' : '', wave: envelope(64, i + 11)};
@@ -95,8 +131,8 @@
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
    * 地址里 ?new=1 一打开就有新版要问，?next=1.8.0+pre1 新版是哪一版；?new=fell 换过、没起来；?sys=1 得走系统安装器；?net=0 上不了网
    */
-  var NOTES = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本', up = {now: '1.8.0', ver: '', notes: '', at: now() - 5 * 3600000, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false, old: q.get('icon') === 'old'};
-  function found() { Object.assign(up, {ver: q.get('next') || '1.9.0', notes: NOTES, size: 7987654, at: now()}); }
+  var NOTES = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本', up = {now: '1.8.0', ver: '', notes: '', at: now() - 5 * 3600000, state: '', why: '', size: 0, done: 0, ask: false, skip: false, fell: false, sys: false, old: q.get('icon') === 'old', full: 0, big: false, like: q.get('like') === '1'};
+  function found() { Object.assign(up, {ver: q.get('next') || '1.9.0', notes: NOTES, size: 7987654, full: q.get('full') === '0' ? 0 : 39987654, at: now()}); }
   if (q.get('new')) setTimeout(function () { found(); up[q.get('new') === 'fell' ? 'fell' : 'ask'] = true; if (window.refresh) window.refresh(); }, 400);          // 机器慢，页面可能还没读完
   /* 手上没事了就换：真的会重新打开，这里只是换个版本号 */
   function swap() {
@@ -143,7 +179,7 @@
       rec: {state: r.state, ms: r.state === 'rec' ? now() - r.at : 0, max: 60000, dur: r.dur, take: r.take, error: r.error, preview: !!r.preview, preview_ms: r.preview ? now() - r.preview : 0, outline: r.outline},
       now: j && {kind: j.kind, id: j.id, label: j.label, sounding: now() > j.at, loop: j.loop, round: j.round, dur: j.dur, ms: Math.max(0, now() - j.at), outline: j.kind === 'take' ? envelope(120, 3) : undefined},
       cabin: d.cabin, inside: d.inside || (auto.now ? auto.now.title : ''), news: up.skip || up.fell ? '' : up.ver, ask: up.ask, song: d.music.playing, music: d.set.music_on, sing: true, ktv: true, mics: d.sing.mics.length, rev: {on: W.state > 0, out: W.state > 0 && W.out, follow: W.mode === 3, name: motor().name}, vol: Object.assign({scene: scene.level}, d.vol), sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox || !!d.noext, noext: !!d.noext, link: d.noext ? '' : d.link, theme: d.theme,
-      home: d.home, quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
+      home: d.home, say: d.set.say_who + ' ' + VOX.filter(function (x) { return have[x.id]; }).length, quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
       phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask}, takes: takes.length, bg: {on: back.on, seq: backSeq, frame: back.frame},
       noticed: d.noticed, guided: d.guided, said: d.said, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
   }
@@ -283,7 +319,15 @@
       if (b.op === 'stop') { clearTimeout(w.t); w.step = ''; }
       return {wake: w};
     },
-    say: function () { return {list: SAY, who: d.set.say_who}; },
+    say: function () { var x = VOX.filter(function (v) { return v.id === d.set.say_who; })[0]; return {list: SAY, who: x ? x.sex : d.set.say_who, voice: voices()}; },
+    voice: function (b) {
+      if (b.op === 'export') return {file: '/storage/emulated/0/Download/车外喊话_' + (b.what === 'mine' ? '我的声音' : b.what === 'all' ? '音色' : VOX.filter(function (x) { return x.id === b.what; })[0].name.replace(' ', '')) + '.zip'};
+      if (b.op === 'use') { voiceWant = ''; if (/^[fm]$/.test(b.id) || have[b.id]) useVoice(b.id); else { voiceWant = b.id; shop.get(b.id); } }
+      if (b.op === 'get') shop.get(b.id);
+      if (b.op === 'cancel') { voiceWant = ''; shop.cancel(); }
+      if (b.op === 'drop') { have[b.id] = false; if (d.set.say_who === b.id) d.set.say_who = VOX.filter(function (x) { return x.id === b.id; })[0].sex; }
+      return {voice: voices()};
+    },
     play: function (b) { var s = find(b.ref); sound('clip', b.ref, s.name, s.dur, b.loop); },
     stop: function (b) { d.now = null; if (b.sound) return; W.state = 0; d.talk.on = false; d.music.pos = pos(); d.music.playing = false; d.sing.mics = []; },
     volume: function (b) { Object.assign(d.vol, b); },
@@ -303,8 +347,9 @@
     report: function (b) { d.told = b.what; return d.offline ? {ok: false, error: '连接失败，请检查日期时间或换个网络'} : {no: 'R1228-7KQM'}; },
     reset: function () { d.vol = {talk: 7, sfx: 7}; scene.level = 7; }, quit: function (b) { d.quit = b; }, ball_pic: function (b) { d.set.ball_pic = b.path ? '../b.png' : ''; },
     hd: function (b) { if (b.set) d.set.hd = b.way; else sound('clip', 'hd' + b.way, b.way ? '高清音质' : '普通音质', 2600); },
-    files: function (b) { if (b.pic) return {pics: [{path: '/sdcard/Download/猫.jpg', name: '猫.jpg', dir: 'Download'}]}; return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}]}; },
-    'import': function (b) { return {name: b.path.split('/').pop()}; },
+    files: function (b) { if (b.pic) return {pics: [{path: '/sdcard/Download/猫.jpg', name: '猫.jpg', dir: 'Download'}]}; return {usb: [{path: '/storage/U/鸣笛.mp3', name: '鸣笛.mp3', dir: 'U', size: 88213}], local: [{path: '/sdcard/Download/欢迎光临.wav', name: '欢迎光临.wav', dir: 'Download', size: 312044}],
+      packs: q.get('packs') === '0' ? [] : [{path: '/storage/U/车外喊话_音色.zip', name: '车外喊话_音色.zip', dir: 'U', size: 30457280, text: '54 个音色'}, {path: '/sdcard/Download/车外喊话_我的声音.zip', name: '车外喊话_我的声音.zip', dir: 'Download', size: 2457280, text: '12 段声音'}], qr: QR}; },
+    'import': function (b) { if (!/\.zip$/.test(b.path)) return {name: b.path.split('/').pop()}; if (/音色/.test(b.path)) { gotVoice('all'); return {text: '已导入 ' + VOX.length + ' 个音色'}; } return {text: '已导入 12 段声音'}; },
     upload: function (b) { d.up.on = b.on !== false; if ('keep' in b) d.up.keep = b.keep; if (b.next) d.up.way = (d.up.way || 0) + 1; return {on: d.up.on, url: q.get('lan') === '0' ? '' : 'http://' + ['192.168.43.1', '172.16.11.99'][(d.up.way || 0) % 2] + ':8088', ways: 2, qr: QR, get: q.get('lan') === '0' ? '' : QR, web: QR, ver: '1.8.0', keep: d.up.keep, got: 0, last: ''}; },
     music: function (b) {
       var m = d.music, r = {play: {track: m.track, playing: m.playing, loading: false, pos: pos(), dur: m.track ? m.track.dur : 0, error: '', out: !d.set.music_on ? 'in' : d.noext || d.sandbox ? 'sandbox' : m.playing ? 'on' : 'off', out_error: '', level: m.level, scanning: m.scanning, film: !!m.track && m.track.film,
@@ -405,7 +450,7 @@
     update: function (b) {
       var off = q.get('net') === '0';
       if (b.op === 'check') { up.state = 'check'; setTimeout(function () { up.state = off ? 'bad' : ''; up.why = off ? '连不上 GitHub，请换个网络' : ''; if (!off) found(); }, 700); }
-      if (b.op === 'go') { up.state = 'get'; up.ask = up.fell = false; up.done = 0; up.t = setInterval(function () { up.done = Math.min(up.size, up.done + up.size / 20); if (up.done < up.size) return; clearInterval(up.t); up.sys = !!q.get('sys'); up.state = up.sys ? 'ready' : 'swap'; setTimeout(swap, 900); }, 100); }
+      if (b.op === 'go') { if ('big' in b) up.big = up.like = b.big; var all = up.big ? up.full : up.size; up.state = 'get'; up.ask = up.fell = false; up.done = 0; up.t = setInterval(function () { up.done = Math.min(all, up.done + all / 20); if (up.done < all) return; clearInterval(up.t); up.sys = !!q.get('sys'); up.state = up.sys ? 'ready' : 'swap'; setTimeout(swap, 900); }, 100); }
       if (b.op === 'cancel') { clearInterval(up.t); up.state = ''; }
       if (b.op === 'later') { up.ask = false; d.later = (d.later || 0) + 1; }
       if (b.op === 'skip') { up.ask = false; up.skip = true; }
@@ -512,7 +557,7 @@
   };
   d.noext = T300;
   var SLOW = ['rec/stop', 'sound/builtins', 'tts', 'files', 'import', 'channel/probe', 'diag', 'report', 'bg/list', 'bg/pick', 'mind?look', 'cars?online', 'cars?fetch', 'cars?files', 'auto?find', 'auto?here'], QR = '';
-  window.__mock = {d: d, W: W, api: api, scene: scene, auto: auto, of: function (k) { return scene.list.filter(function (x) { return x.key === k; })[0]; }, book: book, mind: mind, fakeMind: fakeMind, back: function () { return back; }, shelf: SHELF, backOf: backOf, ownBack: ownBack, join: join, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
+  window.__mock = {d: d, W: W, api: api, scene: scene, auto: auto, of: function (k) { return scene.list.filter(function (x) { return x.key === k; })[0]; }, book: book, mind: mind, fakeMind: fakeMind, fakeShop: fakeShop, gotVoice: gotVoice, voices: voices, have: have, back: function () { return back; }, shelf: SHELF, backOf: backOf, ownBack: ownBack, join: join, take: function (from, ago, dur) { takes.unshift({id: 't' + now() + (ago || ''), at: now() - (ago || 0) * 60000, dur: dur || 2400, from: from, name: '', wave: envelope(64, 4)}); takes.length = Math.min(10, takes.length); }, say: say, qr: function (s) { QR = s; }};
   window.CarTalkHost = {
     call: function (s) {
       var r = JSON.parse(s), f = api[r.path.replace('/api/', '')];

@@ -349,9 +349,9 @@ function fxSheet() {
 
 /* ---------- 声音：行车语和音效 ---------- */
 
-var SAY = {list: [], who: 'f'}, kind = 'say', edit = '';      // edit: 空 = 点了就播，home = 挑首页常用的，manage = 改名删除
+var SAY = {list: [], voice: null}, kind = 'say', edit = '';      // edit: 空 = 点了就播，home = 挑首页常用的，manage = 改名删除
 
-function pullSay() { return api('say').then(function (d) { SAY = d; if (tab === 'sound') V.sound.paint(); else if (tab === 'scene') V.scene.paint(); }); }
+function pullSay() { return api('say').then(function (d) { SAY = d; voiceShow(); if (tab === 'scene') V.scene.paint(); }); }
 function mine(voice) { return S.sounds.filter(function (x) { return x.voice === voice; }); }
 function quickRefs() { return S.quick.map(function (x) { return x.ref; }); }
 function badge(ref) { return edit === 'home' ? quickRefs().indexOf(ref) + 1 || '' : ''; }
@@ -386,10 +386,10 @@ V.sound = {
           + (edit === 'manage' ? '<svg class="ico" viewBox="0 0 24 24"><path fill-rule="evenodd" d="' + ICON.edit + '"/></svg>' : tinyWave(x.wave)) + '</button>';
       }).join('') + '</div>' : '<div class="empty"><div class="b">还没有音效</div>从右边添加，也可以用自带的' + btn('builtins', '放入自带音效') + '</div>');
     }
-    if (!drag) put($('.side'), '<div class="adds">' + [['goRec', '录一段', 'mic'], ['tts', '打字转语音', 'type'], ['phone:in', '手机传入', 'phone'], ['files', 'U 盘导入', 'usb']].map(function (x) {
+    if (!drag) put($('.side'), '<div class="adds">' + [['goRec', '录一段', 'mic'], ['tts', '打字转语音', 'type'], ['phone:in', '手机传入', 'phone'], ['packs', '导入、导出', 'usb']].map(function (x) {
       return '<button data-do="' + x[0] + '">' + svg(x[2]) + x[1] + '</button>';
     }).join('') + '</div><div class="grow"></div>'
-      + (kind === 'say' ? '<div class="lab">自带句子的声音</div>' + seg('set.say_who', SAY.who, [['f', '女声'], ['m', '男声']])
+      + (kind === 'say' ? '<div class="lab">自带句子的音色</div>' + btn('voices', voiceName() || '正在读取', '', 'swap')
         : '<div class="line" style="border:0"><div><div class="t">循环播放</div><div class="d">最多一分钟，再点一下停止</div></div>' + sw('loop', loop) + '</div>')
       + (kind === 'say' ? lvl('talk', '喊话音量', S.vol.talk) : lvl('sfx', '音效音量', S.vol.sfx))
       + (edit ? btn('edit:', '完成', 'hi') : '<div class="two">' + btn('edit:home', '挑到首页') + ((kind === 'say' ? own : sfx).length ? btn('edit:manage', '改名、删除') : '') + '</div>'));
@@ -1049,7 +1049,8 @@ function updateSheet(ask) {
     var u = UP, st = u.state, name = '<h1 class="ver">', end = '</h1>', notes = u.notes ? '<div class="notes">' + esc(u.notes) + '</div>' : '';
     function foot(h) { return '<div class="foot">' + h + '</div>'; }
     if (st === 'check') return '<p class="para">正在检查</p>';
-    if (st === 'get') return name + '正在下载 ' + esc(u.ver) + end + '<div class="prog"><i style="width:' + (u.done / u.size * 100).toFixed(1) + '%"></i></div><p class="para">' + mb(u.done) + ' / ' + mb(u.size) + '，关掉这一页也会继续</p>'
+    var all = u.big ? u.full : u.size;
+    if (st === 'get') return name + '正在下载 ' + esc(u.ver) + end + '<div class="prog"><i style="width:' + (u.done / all * 100).toFixed(1) + '%"></i></div><p class="para">' + mb(u.done) + ' / ' + mb(all) + '，关掉这一页也会继续</p>'
       + foot(btn('up:cancel', '取消下载'));
     if (st === 'swap') return name + esc(u.ver) + ' 已下载' + end + (S.talk.on || S.now || S.song || S.inside || S.mics || S.rec.state !== 'idle'
       ? '<p class="para">当前操作结束后自动重启更新。</p>' + foot(btn('up:now', '立即更新', 'hi')) : '<p class="para">即将重启。</p>');
@@ -1057,8 +1058,9 @@ function updateSheet(ask) {
     if (st === 'ready' && u.sys) return name + esc(u.ver) + ' 已下载' + end + notes + '<p class="para">这一版要手动安装，设置和声音会保留。车机禁止安装时，存到 Download 后用沙发管家安装。</p>'
       + foot(btn('up:install', '安装', 'hi') + btn('up:keep', '存到 Download'));
     if (u.fell) return name + esc(u.ver) + ' 更新失败' + end + '<p class="para">已退回 ' + esc(u.now) + '，声音和设置都在。</p>' + foot(btn('up:go', '重试'));
-    if (u.ver) return name + '有新版 ' + esc(u.ver) + end + '<p class="para">当前 ' + esc(u.now) + '。更新后自动重启，设置和声音会保留。' + (u.skip ? '已忽略此版本，不再弹窗。' : '') + '</p>' + notes
-      + foot(btn('up:go', '更新', 'hi', 'down') + (ask ? btn('close', '忽略') : '') + (u.skip ? '' : btn('up:skip', '忽略此版本')));
+    if (u.ver) return name + '有新版 ' + esc(u.ver) + end + '<p class="para">当前 ' + esc(u.now) + '。更新后自动重启，设置和声音会保留。' + (u.skip ? '已忽略此版本，不再弹窗。' : '') + '</p>' + (u.full ? notes.replace('"notes"', '"notes few"') : notes)
+      + (u.full ? '<p class="para">音色单独下载：' + voiceUrl() + '</p>' + foot(btn('up:small', '更新，' + mb(u.size), u.like ? '' : 'hi', 'down') + btn('up:big', '更新并带全部音色，' + mb(u.full), u.like ? 'hi' : '', 'down')) : '')
+      + foot((u.full ? '' : btn('up:go', '更新', 'hi', 'down')) + (ask ? btn('close', '忽略') : '') + (u.skip ? '' : btn('up:skip', '忽略此版本')));
     return name + esc(u.now) + ' 已是最新' + end + '<p class="para">' + (u.at ? ago(u.at) + '检查。' : '') + '每次打开软件自动检查。</p>' + foot(btn('up:check', '重新检查'));
   }, 600);
   sheetTick = function () { api('update').then(got); };
@@ -1174,22 +1176,37 @@ function phoneSheet(how) {
   pull();
 }
 
-function filesSheet() {
+/* 音色页要的几样，见 voice.js */
+function voiceHas() { return SAY.voice; }
+function voiceNet() { return SAY.voice ? SAY.voice.shop : {id: '', wait: [], why: '', bad: '', want: ''}; }
+function voiceShow() { if (tab === 'sound') V.sound.paint(); if (/^(voice|packs)$/.test(sheetKind)) sheetPaint(); }
+function voicePull(b) { return api('voice', b).then(function (d) { if (d.voice) { SAY.voice = d.voice; voiceShow(); } return d; }); }
+function voiceGo(b) { return voicePull(b); }
+function voiceElse() { return voiceNet().why ? '<p class="para">车机下不了的，可以在手机端「声音」里下载，会自动传过来。</p>' : ''; }
+
+/** 左边导入，右边导出。声音文件、音色包、声音包都在这里 */
+function packSheet() {
   var got = null, asked = false;
-  sheet('U 盘和本地文件', function () {
+  sheet('导入、导出', function () {
     if (!S.store) return '<p class="para">没有存储权限，看不到 U 盘和车机里的文件。</p><div class="foot">' + btn('perm', '去允许', 'hi') + '</div>';
     if (!asked) {
       asked = true;
-      api('files').then(function (d) { got = {usb: d.usb || [], local: d.local || []}; if (sheetPaint) sheetPaint(); });
+      api('files').then(function (d) { got = {packs: d.packs || [], usb: d.usb || [], local: d.local || [], qr: d.qr || ''}; if (sheetPaint) sheetPaint(); });
+      if (!SAY.voice) pullSay();
     }
-    if (!got) return '<p class="para">正在找</p>';
+    if (!got || !SAY.voice) return '<p class="para">正在找</p>';
+    function size(f) { return f.size > 1048576 ? mb(f.size) : Math.ceil(f.size / 1024) + ' KB'; }
     function part(title, list) {
-      return list.length ? '<div class="sub" style="margin-top:.2rem">' + title + '</div>' + list.map(function (f) {
-        return line(esc(f.name), esc(f.dir) + '，' + (f.size > 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.ceil(f.size / 1024) + ' KB'), btn('import:' + f.path, '导入'));
-      }).join('') : '';
+      return list.length ? '<div class="sub">' + title + '</div>' + list.map(function (f) { return line(esc(f.text || f.name), (f.text ? esc(f.name) + '，' : '') + esc(f.dir) + '，' + size(f), btn('import:' + f.path, '导入')); }).join('') : '';
     }
-    return part('U 盘', got.usb) + part('车机本地', got.local) || '<p class="para">没有找到音频文件。请插入 U 盘，或放到车机的 Download、Music 目录。</p>';
-  });
+    function out(what, t, d, on) { return line(t, d, on ? btn('packOut:' + what, '导出') : ''); }
+    var own = S.sounds.length, have = SAY.voice.list.filter(function (x) { return x.have; }), now = have.filter(function (x) { return x.id === SAY.voice.now; })[0];
+    return '<div class="halves"><div>' + (part('音色包、声音包', got.packs) + part('U 盘里的声音', got.usb) + part('车机里的声音', got.local) || '<div class="sub">导入</div><p class="para">没有找到。把声音文件、音色包（zip）放进 U 盘，或车机的 Download。</p>')
+      + '</div><div><div class="sub">导出到车机的 Download</div>' + out('mine', '我的声音', own ? own + ' 段行车语和音效' : '还没有自己的声音', own) + out('all', '全部音色', have.length ? '已有 ' + have.length + ' 个' : '还没有下载或导入', have.length)
+      + (now ? line(esc(now.name), '正在用的音色', btn('voiceDrop:' + now.id, '删除') + btn('packOut:' + now.id, '导出')) : '')
+      + '<div class="sub">音色包的下载地址</div><div class="qr"><img src="' + got.qr + '"><div><p>用手机扫，或在电脑上打开：</p><p class="web">' + voiceUrl() + '</p></div></div></div></div>';
+  }, 0, 'wide');
+  sheetKind = 'packs';
 }
 
 function itemSheet(id) {
@@ -1241,7 +1258,9 @@ var Do = {
   goPick: function () { if (JIG.on) return jigAdd(); go('sound'); kind = 'say'; edit = 'home'; V.sound.paint(); },
   goRec: function () { api('shout_mode', {mode: 'rec'}).then(function () { go('talk'); refresh(); toast('录完点「存起来」'); }); },
   builtins: function () { api('sound/builtins').then(refresh); },
-  tts: ttsSheet, phone: phoneSheet, phoneNext: function () { phoneSheet.next(); }, files: filesSheet,
+  tts: ttsSheet, phone: phoneSheet, phoneNext: function () { phoneSheet.next(); }, packs: packSheet,
+  packOut: function (what) { toast('正在导出'); api('voice', {op: 'export', what: what}).then(function (d) { if (d.ok) toast('已存到 ' + d.file); }); },
+  voiceDrop: function (id) { voicePull({op: 'drop', id: id}).then(function (d) { if (d.ok) { toast('已删除，换回普通话'); pullSay(); refresh(); } }); },
   ttsGo: function (act) {
     var t = $('#ttsText').value.trim();
     if (!t) return toast('请输入文字');
@@ -1252,7 +1271,7 @@ var Do = {
   keep: function () { itemSheet.sure(false); },
   del: function (id) { if (itemSheet.sure(true)) api('sound/delete', {id: id}).then(function () { closeSheet(); refresh(); }); },
   rename: function (id) { api('sound/rename', {id: id, name: $('#newName').value}).then(function () { closeSheet(); refresh(); }); },
-  'import': function (path) { api('import', {path: path}).then(function (d) { if (d.ok) toast('已导入：' + d.name); refresh(); }); },
+  'import': function (path) { toast('正在导入'); api('import', {path: path}).then(function (d) { if (d.ok) toast(d.text || '已导入：' + d.name); refresh(); }); },
   keepUp: function (v) { api('upload', {on: true, keep: v === '1'}).then(function (d) { up = d; sheetPaint(); }); },
   phoneOp: function (v) {
     var i = v.indexOf(':'), op = i < 0 ? v : v.slice(0, i);
@@ -1336,7 +1355,7 @@ var Do = {
   reset: resetSheet, quit: function (how) { quitSheet(how === 'factory'); }, ballPic: picSheet, update: function () { updateSheet(); },
   up: function (op) {
     if (op === 'skip') { toast(UP.ver + ' 不再提醒，可在「设置 → 通用」更新'); closeSheet(); }
-    api('update', {op: op}).then(function (d) {
+    api('update', /^(big|small)$/.test(op) ? {op: 'go', big: op === 'big'} : {op: op}).then(function (d) {
       if (op === 'keep' && d.ok) toast('已存到 ' + d.file);
       if (op === 'skip') refresh();
       if (d.up) UP = d.up;
@@ -1373,7 +1392,7 @@ var Do = {
   mindSend: function () { var t = $('#askText').value.trim(); if (!t) return toast('请输入文字'); closeSheet(); mindAsk(t); },
   mindHelp: function () { closeSheet(); mindAsk(QUICK[7][1]); }
 };
-Object.assign(Do, MindDo, AutoDo, SongDo, RevDo);
+Object.assign(Do, MindDo, AutoDo, SongDo, RevDo, VoiceDo);
 
 /* ---- AI 助手，车机这一头。共用的在 mind.js ---- */
 
@@ -1413,7 +1432,7 @@ function act(name, arg) {
   if (kind === 'sceneOn') { pick = key; return api('scene/set', {key: key, on: arg === '1'}).then(gotScene); }
   /* 设置项：开关传 0/1，分段传文字 */
   b[key] = arg === '0' ? false : arg === '1' ? true : arg;
-  api('settings', b).then(function () { refresh(); if (key === 'say_who') pullSay(); if (tab === 'setup') pullSetup(); });
+  api('settings', b).then(function () { refresh(); if (tab === 'setup') pullSetup(); });
 }
 
 /** 首页放哪几句：点一下排到最后，再点一下拿掉 */
@@ -1528,7 +1547,7 @@ JIG.now = function () { return C.list.filter(function (s) { return s.key === pic
 
 // ------------------------------------------------------------------ 主循环
 
-var noticeSeq = -1, recErr = '', asked = '', guided = false;
+var noticeSeq = -1, recErr = '', asked = '', guided = false, saying = '';
 
 function refresh() {
   return api('state').then(function (s) {
@@ -1536,6 +1555,7 @@ function refresh() {
     S = jigFresh(jigFresh(s, 'quick'), 'home');
     document.body.className = (s.dark ? 'dark' : 'light') + (s.bg.on ? ' pic' : '') + (big ? ' show' : '') + (RV.wide ? ' wide' : '');
     if (s.bg.seq !== bgSeq) { bgSeq = s.bg.seq; pullBack(); }
+    if (s.say !== saying) { saying = s.say; if (SAY.list.length) pullSay(); }          // 手机上换了音色，或者刚下好
     if (noticeSeq >= 0 && s.notice.seq !== noticeSeq) toast(s.notice.text, s.notice.warn);
     noticeSeq = s.notice.seq;
     if (s.rec.error && s.rec.error !== recErr) toast(s.rec.error);

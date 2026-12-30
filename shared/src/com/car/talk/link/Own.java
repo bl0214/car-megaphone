@@ -56,6 +56,15 @@ public final class Own {
     /** 一个文字文件的内容 */
     public static String text(String name) throws IOException { return new String(bytes(name), "UTF-8"); }
 
+    /** 一个文件夹里有哪些文件，只有名字 */
+    public static java.util.List<String> list(String dir) {
+        java.util.List<String> a = new java.util.ArrayList<String>();
+        String at = "assets/" + dir + "/";
+        try { for (java.util.Enumeration<? extends ZipEntry> i = zip().entries(); i.hasMoreElements(); ) { String n = i.nextElement().getName(); if (n.startsWith(at) && n.indexOf('/', at.length()) < 0 && n.length() > at.length()) a.add(n.substring(at.length())); } }
+        catch (IOException e) { Log.w("Own", "列不出 " + dir + ": " + e); }
+        return a;
+    }
+
     /** 没有这个文件就是 0 */
     public static int size(String name) { try { return (int) entry(name).getSize(); } catch (IOException e) { return 0; } }
 

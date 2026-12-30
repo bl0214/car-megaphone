@@ -359,7 +359,7 @@
 - 搜索电台使用 [Radio Browser](https://www.radio-browser.info)，搜索播客使用苹果播客的公开目录
 - 声浪：参考了 [engine-sim](https://github.com/ange-yaghi/engine-sim)（MIT）模拟发动机声音的方法，和 [brul.app](https://brul.app) 的玩法。代码、声音、图片都是另做的，和各汽车品牌无关
 - 字体：[思源黑体](https://github.com/notofonts/noto-cjk)、[Barlow Condensed](https://github.com/google/fonts)，声浪的仪表另用了 8 种，见 [OFL.txt](car/assets/ui/dash/OFL.txt)（都是 SIL OFL 1.1）
-- 行车语由 [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)（Apache 2.0）合成
+- 行车语的普通话由 [Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)（Apache 2.0）合成。1.10.5 起的各地方言和特色音色，由这些开源模型合成：各地口音和换音色用 [CosyVoice](https://github.com/FunAudioLLM/CosyVoice)（Apache 2.0），吴语另用 [WenetSpeech-Wu](https://huggingface.co/datasets/ASLP-lab/WenetSpeech-Wu-Bench) 微调，南京话用 [DiaMoE-TTS](https://huggingface.co/RICHARD12369/DiaMoE_TTS)，台湾腔和御姐音用 [VoxCPM](https://github.com/OpenBMB/VoxCPM)。声音是本项目另行合成的，与各模型作者无关
 - 自带的趣味提示音来自网络，版权归原作者，请勿商用
 
 ## 许可证

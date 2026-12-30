@@ -39,7 +39,7 @@ http.createServer((q, r) => {
   if (!own && !p.startsWith(UI) || !fs.existsSync(p)) { r.writeHead(404); r.end(); return; }
   let b = fs.readFileSync(p);
   if (f === '/dash.html') b = Buffer.from(String(b).replace('/*ENGINES*/', 'var CARS=' + cars()));
-  if (f === '/index.html') b = Buffer.from(String(b).replace('<script src="ui.js">', '<script>window.__SAY=' + fs.readFileSync(path.join(UI, '../say/index.json')) + ';window.__RADIO=' + fs.readFileSync(path.join(UI, '../radio.json')) + ';window.__CARS=' + cars() + '</script><script src="mock_host.js"></script><script src="ui.js">'));
+  if (f === '/index.html') b = Buffer.from(String(b).replace('<script src="ui.js">', '<script>window.__SAY=' + fs.readFileSync(path.join(UI, '../say/index.json')) + ';window.__RADIO=' + fs.readFileSync(path.join(UI, '../radio.json')) + ';window.__VOICES=' + JSON.stringify(JSON.parse(fs.readFileSync(path.join(UI, '../voices.json'))).list) + ';window.__CARS=' + cars() + '</script><script src="mock_host.js"></script><script src="ui.js">'));
   if (f === '/ui.css' && process.env.FONT) b = Buffer.from('@font-face{font-family:SYS;src:url(/sys.otf)}' + String(b).replace(/sans-serif/g, 'SYS,sans-serif'));
   r.writeHead(200, {'Content-Type': MIME[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store'});
   r.end(b);

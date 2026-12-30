@@ -10,6 +10,7 @@ JB="$(cygpath -u "$JAVA_HOME")/bin"
 B="$(cygpath -m "$(mktemp -d)")"; trap 'rm -rf "$B"' EXIT
 mkdir -p "$B/gen" "$B/obj" "$B/dex"
 "$BT/aapt2.exe" compile --dir "$ROOT/res" -o "$B/res.zip"
+# assets/voices/ 里带着全部音色（见 tools/voices.py），App 第一次打开自动取出（Voices.unpack）
 "$BT/aapt2.exe" link -o "$B/base.apk" -I "$JAR" --manifest "$ROOT/AndroidManifest.xml" \
     -R "$B/res.zip" --java "$B/gen" --auto-add-overlay -A "$ROOT/assets"
 find "$ROOT/src" "$ROOT/../shared/src" "$B/gen" -name '*.java' | sed 's/\\/\//g' > "$B/sources.txt"

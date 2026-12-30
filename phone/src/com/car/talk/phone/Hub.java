@@ -14,10 +14,12 @@ import com.car.talk.link.Log;
 import com.car.talk.link.Mind;
 import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
+import com.car.talk.link.VoiceShop;
 
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.IOException;
 
 /** 整个手机端的中枢，进程里只有一个。界面关了它还在：话筒一直开着时靠它和 {@link MicService} 撑着 */
 final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.Ear {
@@ -35,6 +37,10 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
     final Voice voice;
     /** 手机端自己的更新；替车机下的更新，下好就传过去 */
     final Update mine, cars;
+    /** 替车机下载音色，下好就传过去 */
+    final VoiceShop shop;
+    /** 传过去以后换成这个音色 */
+    volatile String voiceWant = "";
     /** 手机端自己的背景；替车机挑的背景，取好景就传过去 */
     final Backdrop back, carBack;
     /** 手机自己的 AI 助手。车机没有网时，手机的照样能用 */
@@ -63,6 +69,10 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
         cars = new Update(c, "car", new Update.Ear() {
             @Override public void changed() { Hub.this.changed(); }
             @Override public void got(File f) { if (link.on()) files.push(f); }
+        });
+        shop = new VoiceShop(new File(c.getCacheDir(), "voices"), new VoiceShop.Ear() {
+            @Override public void changed() { Hub.this.changed(); }
+            @Override public void got(String id, File zip) throws IOException { files.hand(zip, id.equals(voiceWant) ? id : ""); }
         });
         mine.clean();
         back = new Backdrop(c, "bg", true, true, new Backdrop.Ear() {
@@ -105,7 +115,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
     private final Runnable rest = new Runnable() {
         @Override public void run() {
             if (ui != null) return;
-            if (talker.always() || singer.on() || files.busy() || CarLink.PAIR.equals(link.phase)) main.postDelayed(this, 8000);
+            if (talker.always() || singer.on() || files.busy() || shop.busy() || CarLink.PAIR.equals(link.phase)) main.postDelayed(this, 8000);
             else link.close();
         }
     };
@@ -116,7 +126,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
     /** 换上新版要重启一下：等到没在说话、没在传，也没人正在点 */
     final Again.Host swap = new Again.Host() {
         @Override public boolean busy() {
-            return talker.on() || talker.recording() || singer.on() || files.busy() || cars.busy() || mind.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
+            return talker.on() || talker.recording() || singer.on() || files.busy() || cars.busy() || shop.busy() || mind.busy() || CarLink.PAIR.equals(link.phase) || SystemClock.elapsedRealtime() - acted < 4000;
         }
         @Override public Activity ui() { return ui; }
     };
@@ -182,6 +192,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
         if (!met) return;
         talker.tellAlways();      // 重连上了，车机那边要重新知道
         twin.met();
+        files.met();
     }
 
     @Override public void toast(String text) { tell(text, false); }

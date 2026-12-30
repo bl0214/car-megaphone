@@ -13,6 +13,7 @@ import com.car.talk.link.Log;
 import com.car.talk.link.Own;
 import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
+import com.car.talk.link.VoiceShop;
 import com.car.talk.link.Wire;
 
 import org.json.JSONArray;
@@ -161,7 +162,16 @@ final class Host {
                 if ("drop".equals(op)) { hub.talker.phraseStop(); hub.voice.hush(); return ok(); }
                 return null;
             }
-            case "me/up": return up(b.optString("op"), "car".equals(b.optString("who")) ? hub.cars : hub.mine);
+            case "me/up": return up(b, "car".equals(b.optString("who")) ? hub.cars : hub.mine);
+            /* 替车机下音色，下好就传过去：get 下 id，all 是全部，use = 传到以后就用它 / cancel 不下了。正在下什么在 me/state 里 */
+            case "me/voice": {
+                String id = b.optString("id");
+                if (b.optString("op").equals("get")) {
+                    if (b.optBoolean("use")) hub.voiceWant = id;
+                    hub.shop.get(id);
+                } else if (b.optString("op").equals("cancel")) { hub.voiceWant = ""; hub.shop.cancel(); }
+                return ok().put("list", VoiceShop.list());
+            }
             case "me/logs": {
                 ui.canSave();                // 老手机要问一次。不允许也照样导，只是存不进「下载」
                 if (b.optBoolean("again")) hub.files.again(); else hub.files.logs(b.optJSONObject("say"));
@@ -235,13 +245,16 @@ final class Host {
     }
 
     /**
-     * 软件更新：check 查一次 / go 更新，车机的下好就传过去 / cancel 不下了 / later 忽略 / skip 忽略此版本 /
+     * 软件更新：check 查一次 / go 更新，车机的下好就传过去，big = 要带全部音色的 / cancel 不下了 / later 忽略 / skip 忽略此版本 /
      * now 不等了，马上换 / install 走系统安装器 / again 把现在这一版重新安装一次 / push 再传一次给车机 / shown 界面画出来了
      */
-    private JSONObject up(String op, Update u) throws JSONException {
-        switch (op) {
+    private JSONObject up(JSONObject b, Update u) throws JSONException {
+        switch (b.optString("op")) {
             case "check": hub.mine.check(); break;
-            case "go": u.go(); break;
+            case "go":
+                if (b.has("big")) u.want(b.optBoolean("big"));
+                u.go();
+                break;
             case "cancel": u.cancel(); break;
             case "later": u.later(); break;
             case "skip": u.skip(); break;
@@ -292,7 +305,7 @@ final class Host {
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
                 .put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onCar())
                 .put("said", new JSONObject().put("mic", sp.getBoolean("said_mic", false)).put("song", sp.getBoolean("said_song", false)))
-                .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on()).put("tell", Tell.on())
+                .put("shop", hub.shop.json(hub.voiceWant)).put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on()).put("tell", Tell.on())
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);
     }

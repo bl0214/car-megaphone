@@ -15,8 +15,10 @@ import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.webkit.MimeTypeMap;
 
+import com.car.talk.link.AppVersion;
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
+import com.car.talk.link.Pack;
 import com.car.talk.link.Tell;
 import com.car.talk.link.Update;
 import com.car.talk.link.Wire;
@@ -49,6 +51,8 @@ final class Files {
         int id;
         boolean up;
         String kind = "", name = "", soundId = "", state = "wait", why = "";
+        /** 车机收下以后说的 */
+        String say = "";
         Uri uri;
         long size = -1, done;
         volatile boolean quit;
@@ -59,6 +63,8 @@ final class Files {
         /** 日志：包打好了没有；上报的编号；没发出去是为什么 */
         boolean packed;
         String no = "", fail = "";
+        /** 音色包、声音包在手机上的那一份，传到车机就删 */
+        File pack;
     }
 
     private final Context app;
@@ -71,7 +77,17 @@ final class Files {
     private volatile Wire wire;
     private int no;
 
-    Files(Context c, CarLink link, Ear ear) { app = c; this.link = link; this.ear = ear; }
+    /** 没连着车机时，音色包、声音包先放这里，连上了自动传。软件关掉再打开也还在 */
+    private final File packs;
+
+    Files(Context c, CarLink link, Ear ear) {
+        app = c;
+        this.link = link;
+        this.ear = ear;
+        packs = new File(c.getFilesDir(), "packs");
+        File[] all = packs.listFiles();
+        for (File f : all == null ? new File[0] : all) if (f.getName().endsWith(".zip")) hold(f, null).state = "hold"; else f.delete();
+    }
 
     // ---------------------------------------------------------------- 挑文件
 
@@ -126,6 +142,59 @@ final class Files {
         j.more = geo;
         jobs.add(j);
         run();
+    }
+
+    // ---------------------------------------------------------------- 音色包、声音包
+
+    private synchronized Job hold(File f, JSONObject more) {
+        Job j = new Job();
+        j.id = ++no;
+        j.up = true;
+        j.kind = "pack";
+        j.pack = f;
+        j.uri = Uri.fromFile(f);
+        j.size = f.length();
+        j.name = Pack.look(f).text();
+        j.more = more;
+        jobs.add(j);
+        return j;
+    }
+
+    /** 替车机下好了一个，传过去。@param use 传到以后换成哪个音色，空 = 不换 */
+    synchronized void hand(File zip, String use) throws IOException {
+        packs.mkdirs();
+        File f = new File(packs, System.currentTimeMillis() + ".zip");
+        if (!zip.renameTo(f)) throw new IOException("保存失败，请检查存储空间");
+        try { hold(f, use.length() == 0 ? null : new JSONObject().put("use", use)); } catch (JSONException e) { throw new IOException(e); }
+        run();
+    }
+
+    /** 刚连上车机：等着的都传过去 */
+    synchronized void met() {
+        boolean any = false;
+        for (Job j : jobs) if (j.pack != null && j.state.matches("hold|bad")) { j.state = "wait"; j.why = ""; any = true; }
+        if (any) run();
+    }
+
+    /** 挑来的先存一份、看看是不是。@return 现在能传；不能就等连上车机 */
+    private boolean stow(Job j) throws IOException {
+        if (j.pack == null) {
+            packs.mkdirs();
+            File part = new File(packs, j.id + ".part"), f = new File(packs, System.currentTimeMillis() + ".zip");
+            try {
+                try (InputStream in = open(j); OutputStream o = new FileOutputStream(part)) { Pack.copy(in, o, Pack.ALL); }
+                String text = Pack.look(part).text();
+                if (text.length() == 0) throw new Said("这不是音色包或声音包");
+                if (!part.renameTo(f)) throw new Said("保存失败，请检查存储空间");
+                j.pack = f;
+                j.name = text;
+                j.uri = Uri.fromFile(f);
+                j.size = f.length();
+            } finally { part.delete(); }
+        }
+        if (!link.on()) return false;
+        if (Update.newer("1.10.5", link.version)) throw new Said("车机端 " + AppVersion.show(link.version) + " 不支持，请先更新车机端");
+        return true;
     }
 
     synchronized void get(String kind, String name, String soundId, long size) {
@@ -189,7 +258,7 @@ final class Files {
         for (int i = jobs.size() - 1; i >= 0; i--) {
             Job j = jobs.get(i);
             if (j.id != id) continue;
-            if (!"run".equals(j.state)) { jobs.remove(i); continue; }
+            if (!"run".equals(j.state)) { jobs.remove(i); if (j.pack != null) j.pack.delete(); continue; }
             j.quit = true;
             Wire w = wire;
             if (w != null) w.close();           // 可能正卡在发送或者等车机答话上，断开才停得下来
@@ -202,7 +271,7 @@ final class Files {
     synchronized JSONArray json() throws JSONException {
         JSONArray r = new JSONArray();
         for (Job j : jobs) r.put(new JSONObject().put("id", j.id).put("up", j.up).put("kind", j.kind).put("name", j.name).put("size", j.size).put("done", j.done)
-                .put("state", j.state).put("why", j.why).put("tap", j.tap).put("packed", j.packed).put("told", j.more != null && "log".equals(j.kind)).put("no", j.no).put("fail", j.fail).put("kept", j.uri != null).put("open", j.uri != null && !j.up && !"log".equals(j.kind) && Build.VERSION.SDK_INT >= 29));
+                .put("state", j.state).put("why", j.why).put("say", j.say).put("tap", j.tap).put("packed", j.packed).put("told", j.more != null && "log".equals(j.kind)).put("no", j.no).put("fail", j.fail).put("kept", j.uri != null).put("open", j.uri != null && !j.up && !"log".equals(j.kind) && Build.VERSION.SDK_INT >= 29));
         return r;
     }
 
@@ -232,15 +301,20 @@ final class Files {
                     if (w != null) { w.close(); w = null; }
                     if (!j.packed) pack(j);
                     if (j.more != null && Tell.on()) tell(j);
+                } else if (j.up && "pack".equals(j.kind) && !stow(j)) {
+                    j.state = "hold";
+                    continue;
                 } else {
                     if (w == null) { wire = w = link.second("file"); w.timeout(60000); }
                     if (j.up) put(w, j); else fetch(w, j);
                 }
                 j.state = "ok";
                 j.done = j.size;
+                if (j.pack != null) j.pack.delete();
             } catch (Exception e) {
                 Log.w(TAG, "传「" + j.name + "」: " + e);
                 j.state = "bad";
+                if (j.quit && j.pack != null) { j.pack.delete(); j.pack = null; }          // 不要了，连上车机时也不再传
                 j.why = j.quit ? "已取消" : e instanceof Said ? e.getMessage() : link.on() ? e instanceof IOException && e.getMessage() != null && e.getMessage().matches(".*[\\u4e00-\\u9fa5].*") ? e.getMessage() : "传输中断，请重试" : "没连上车机";
                 if (!(e instanceof Said) && w != null) { w.close(); w = null; }      // 传到一半的连接不能接着用
             }
@@ -265,7 +339,12 @@ final class Files {
     private void put(Wire w, Job j) throws IOException, JSONException {
         File copy = null;
         try (InputStream in = open(j)) {
-            if (j.size > 0) { j.tap = push(w, j.kind, j.name, in, j.size, j, j.more).optBoolean("tap", true); return; }
+            if (j.size > 0) {
+                JSONObject r = push(w, j.kind, j.name, in, j.size, j, j.more);
+                j.tap = r.optBoolean("tap", true);
+                j.say = r.optString("text");
+                return;
+            }
             copy = new File(app.getCacheDir(), "send-" + j.id + ".tmp");        // 有的来源不说多大，先存一份量一量
             try (OutputStream o = new FileOutputStream(copy)) { byte[] b = new byte[PIECE]; for (int k; !j.quit && (k = in.read(b)) > 0; ) o.write(b, 0, k); }
             catch (IOException e) { throw new Said("文件读取失败，也可能是手机存储已满"); }

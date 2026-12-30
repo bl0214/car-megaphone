@@ -6,6 +6,7 @@ import android.os.Environment;
 
 import com.car.talk.link.Give;
 import com.car.talk.link.Log;
+import com.car.talk.link.Pack;
 import com.car.talk.link.Trim;
 import com.car.talk.link.Wire;
 
@@ -24,8 +25,8 @@ import java.util.Comparator;
 /**
  * 手机传文件的那条连接，一次一件事：
  *   put  sound 音效 / voice 手机录的一句，存进行车语 / play 录好就播 / song 歌 / pic 悬浮球图片 / bg 界面背景 / file 放进车机的 Download
- *        update 手机替车机下好的新版，核对过就自己换上
- *   get  sound / song / file 取回手机，log 日志包
+ *        update 手机替车机下好的新版，核对过就自己换上 / pack 音色包、声音包
+ *   get  sound / song / file 取回手机，log 日志包，pack 打包导出：id 是音色编号、all 全部音色、mine 自己的声音
  *   list song / file，del song / file
  * Download 里只看得到这一层的文件，路径走不到别处去。
  */
@@ -73,7 +74,8 @@ final class PhoneFiles {
         if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB");
         if ("bg".equals(kind) && size > 320 * MB) throw new IOException("视频太大，请剪短");
         if ("song".equals(kind) && size > 1024 * MB) throw new IOException("超过 1 GB");
-        if ("update".equals(kind) && size > 100 * MB) throw new IOException("这不是「车外喊话」的安装包");
+        if ("update".equals(kind) && size > 200 * MB) throw new IOException("这不是「车外喊话」的安装包");
+        if ("pack".equals(kind) && size > Pack.ALL) throw new IOException("超过 " + Pack.ALL / MB + " MB");
     }
 
     private static JSONObject put(Context c, String kind, String name, In in, long size, JSONObject more) throws Exception {
@@ -117,6 +119,10 @@ final class PhoneFiles {
             case "update": {
                 File part = new File(Give.dir(c), "phone.part");
                 try { save(in, size, part); return h.gotUpdate(part); } finally { part.delete(); }
+            }
+            case "pack": {
+                File part = File.createTempFile("phone", ".zip", c.getCacheDir());
+                try { save(in, size, part); return h.packed(part, more.optString("use")); } finally { part.delete(); }
             }
             default:
                 throw new IOException("车机端版本太低，不支持");
@@ -196,6 +202,7 @@ final class PhoneFiles {
     private static void get(Context c, Wire w, String kind, String name, String id) throws Exception {
         InputStream in;
         long size;
+        File made = null;
         try {
             if ("sound".equals(kind)) {
                 SoundLib lib = TalkHost.get(c).lib();
@@ -206,6 +213,11 @@ final class PhoneFiles {
                 in = new java.io.ByteArrayInputStream(wav);
                 size = wav.length;
                 name = s.name + ".wav";
+            } else if ("pack".equals(kind)) {
+                made = Voices.get(c).give(id, TalkHost.get(c).lib(), new File(c.getCacheDir(), "give"));
+                in = new FileInputStream(made);
+                size = made.length();
+                name = made.getName();
             } else if ("log".equals(kind)) {
                 File f = LogPack.make(c, "");
                 in = new FileInputStream(f);
@@ -229,7 +241,10 @@ final class PhoneFiles {
                 w.send(Wire.FILE, b, k);
                 left -= k;
             }
-        } finally { in.close(); }
+        } finally {
+            in.close();
+            if (made != null) made.delete();
+        }
     }
 
     /** 把一帧帧文件内容接成一条流 */
