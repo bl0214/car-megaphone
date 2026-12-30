@@ -44,7 +44,7 @@ jobs:
     name: ${{ matrix.name }}
     # 脚本是按 Windows 的 Git Bash 写的，和开发用的电脑一样
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 35         # 平时两三分钟。碰上慢的机器，车外通道没过的要一个一个单独重跑
     strategy:
       fail-fast: false
       matrix:
