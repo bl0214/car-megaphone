@@ -37,7 +37,8 @@ async function open(port, q, w, h, scale) {
   await sleep(1300);
   await js('document.fonts.ready.then(function(){return 1})');
 }
-const car = q => open(CAR, q, 2736, 980, 0.5), phone = q => open(PHONE, q, 390, 780, 2);
+/* 发布的版本能上报，设置里有「上报问题」；测试用的假数据默认没有 */
+const car = async q => { await open(CAR, q, 2736, 980, 0.5); await js('__mock.d.tell=true'); }, phone = q => open(PHONE, q, 390, 780, 2);
 
 /* ---------- 套上外框 ---------- */
 

@@ -58,12 +58,18 @@ final class HeadUnit {
         for (int i = 0; i < a.length; i += 2) KINDS.put((Integer) a[i], (String) a[i + 1]);
     }
 
+    private static boolean blue(AudioDeviceInfo d) { return "蓝牙".equals(KINDS.get(d.getType())); }
+    /** 一个出口叫什么，例如「总线 BUS00_MEDIA」。蓝牙的名字、地址是车主的手机，不写 */
+    static String name(AudioDeviceInfo d) {
+        if (d == null) return "读不到";
+        String kind = KINDS.get(d.getType()), at = blue(d) || Build.VERSION.SDK_INT < 28 ? "" : d.getAddress();
+        return (kind == null ? "种类" + d.getType() : kind) + (at.isEmpty() ? "" : " " + at);
+    }
+
     private static void outs(Context c, StringBuilder s) {
         for (AudioDeviceInfo d : ((AudioManager) c.getSystemService(Context.AUDIO_SERVICE)).getDevices(AudioManager.GET_DEVICES_ALL)) {
-            String kind = KINDS.get(d.getType());
-            s.append(d.isSink() ? "放 " : "录 ").append(d.getId()).append(' ').append(kind == null ? "种类" + d.getType() : kind);
-            /* 蓝牙的名字、地址是车主的手机 */
-            if (!"蓝牙".equals(kind)) s.append(' ').append(Build.VERSION.SDK_INT >= 28 ? d.getAddress() : "").append("（").append(d.getProductName()).append("）").append(Arrays.toString(d.getSampleRates())).append(" 声道 ").append(Arrays.toString(d.getChannelCounts()));
+            s.append(d.isSink() ? "放 " : "录 ").append(d.getId()).append(' ').append(name(d));
+            if (!blue(d)) s.append("（").append(d.getProductName()).append("）").append(Arrays.toString(d.getSampleRates())).append(" 声道 ").append(Arrays.toString(d.getChannelCounts()));
             s.append('\n');
         }
     }

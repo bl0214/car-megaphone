@@ -153,6 +153,10 @@ check(table.length === 16 && !off.length, '取景框里看到的，和原生铺�
 
 console.log('== 车里的提示音');
 check(!/AudioFocus/.test(java.LocalSpeaker) && !/AudioFocus/.test(java.Scenes) && /LocalSpeaker\.playOnce\(pcm/.test(java.Scenes), '不申请音频焦点，正在放的音乐不会被停掉');
+/* 坦克 400 上低延迟的走另一个出口，写得进去，车里听不到（R1230-P88R） */
+const noted = Object.keys(java).map(k => [k, java[k].replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '')]), speaks = noted.filter(x => /new AudioTrack\b/.test(x[1])).map(x => x[0]), hasty = noted.filter(x => /PERFORMANCE_MODE/.test(x[1])).map(x => x[0]);
+check(speaks.join() === 'LocalSpeaker' && !hasty.length && ['Howl', 'Sing', 'Deck'].every(k => /LocalSpeaker\.open\(/.test(java[k])), '车里的声音都从同一处打开，和放歌一个出口，不用低延迟', speaks.concat(hasty).join(' '));
+check(/Math\.max\(ms, 100\)/.test(java.LocalSpeaker) && /setUsage\(AudioAttributes\.USAGE_MEDIA\)\.setContentType\(AudioAttributes\.CONTENT_TYPE_MUSIC\)/.test(java.LocalSpeaker), '当成音乐放：缓冲不小于 100 毫秒');
 
 console.log('== 页面');
 const twin = require('../../tools/dups.js')({back, learn, mind, auto, home, guide, credit, jig, song, dash, rev, ui});

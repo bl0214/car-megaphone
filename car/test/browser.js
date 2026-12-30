@@ -898,7 +898,7 @@ const STEPS = {
     await go(base + '&notice=1&guide=1&new=1', '#sheet .nt'); await sleep(300); await shot('notice');
     const s = await body();
     check(/免费分享的开源软件，严禁一切商业盈利行为。如有任何收费均为侵权行为/.test(s) && await js(`document.querySelector('#sheet .body').textContent.indexOf(AUTHOR.web)>0&&document.querySelector('#sheet .body').textContent.indexOf(AUTHOR.mail)>0`), '写着免费、不许收费，还有作者的主页和邮箱');
-    check(/欢迎不同车型的车友测试，在「设置 → 通用 → 上报问题」提交报告/.test(s), '请其他车型的车友测试、提交报告');
+    check(/欢迎不同车型的车友测试，在「设置 → 上报问题」提交报告/.test(s), '请其他车型的车友测试、提交报告');
     check(await js(`WORKS.every(function(x){return document.querySelector('#sheet .works').textContent.indexOf(x[0]+x[1])>=0})&&PEOPLE.every(function(p){return document.querySelector('#sheet .works').textContent.indexOf(p)>0})`), '参考的项目和贡献者都列出来');
     const fit = await js(`(function(){var s=document.querySelector('#sheet').getBoundingClientRect(),b=document.querySelector('#sheet .body'),i=document.querySelector('.who img');return s.top>=0&&s.bottom<=innerHeight&&b.scrollHeight<=b.clientHeight+1&&i.naturalWidth===264&&i.offsetWidth>200&&[].every.call(document.querySelectorAll('.who p,.nt .told'),function(e){return e.scrollWidth<=e.clientWidth+1})?'':[s.top,s.bottom,innerHeight,b.scrollHeight,b.clientHeight,i.naturalWidth,i.offsetWidth].join(' ')})()`);
     check(!fit, '一屏放得下，二维码清楚，邮箱没切掉 ' + fit);
@@ -979,7 +979,7 @@ const STEPS = {
     await sleep(400);
     await tap(next);
     await sleep(200);
-    check(await text('.cars .cur .b') === '坦克 300（2025 款，适配中）' && /按车机型号选了「坦克 300（2025 款，适配中）」，不对就换一个/.test(await text('#guide')) && /声音先在车里放。欢迎测试，在「设置 → 通用 → 上报问题」提交报告/.test(await text('#guide')) && await js(`document.querySelectorAll('.cars button').length`) === 3, '还没适配好的车：说清楚，也让换');
+    check(await text('.cars .cur .b') === '坦克 300（2025 款，适配中）' && /按车机型号选了「坦克 300（2025 款，适配中）」，不对就换一个/.test(await text('#guide')) && /声音先在车里放。欢迎测试，在「设置 → 上报问题」提交报告/.test(await text('#guide')) && await js(`document.querySelectorAll('.cars button').length`) === 3, '还没适配好的车：说清楚，也让换');
     check(!await fits(), '三份都放得下 ' + await fits());
     await shot('guide-raw');
     await tap(doing('guide:end'));
@@ -1066,10 +1066,10 @@ const STEPS = {
     await shot('raw-horn');
     await tap(doing('horn'));
     check(await till(`/车外系统拒绝连接/.test(document.querySelector('#toast').textContent)`), '再试一次，连不上就说原因');
-    await tap(doing('bug'));
-    check(await js(`WHAT.indexOf('适配新车型')`) === 7 && await js(`document.querySelectorAll('#sheet .pick button').length`) === 9 && /适配新车型时写上年款和动力/.test(await body()), '上报时能选「适配新车型」');
+    await tap('.detail [data-do="page:bug"]');
+    check(await js('page') === 'bug' && await js(`WHAT.indexOf('适配新车型')`) === 7 && await js(`document.querySelectorAll('.detail .pick button').length`) === 9 && /适配新车型时写上年款和动力/.test(await page()), '上报时能选「适配新车型」');
     await shot('raw-bug');
-    await js('goBack()');
+    await tap(doing('page:horn'));
     await js('__mock.d.reach=true');
     await tap(doing('horn'));
     check(await till(`/已接通/.test(document.querySelector('.detail .scroll').textContent)`) && /演练模式/.test(await page()), '连上了：和适配好的车一样');
@@ -1444,12 +1444,15 @@ const STEPS = {
     await tap(doing('resetGo'));
     await sleep(100);
     check(!await js(`document.querySelector('#mask').className`), '恢复默认设置');
-    check(!await js(`!!document.querySelector('[data-do=say]')`), '还没开通直接上报：车机上不放这一行');
+    check(!await js(`!!document.querySelector('[data-do="page:bug"]')`), '还没开通直接上报：车机上不放这一项');
     await js(`__mock.d.tell=true;pullSetup()`);
     await sleep(200);
-    await tap(doing('bug'));
-    await shot('sheet-say');
-    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 9 && !await js('__mock.d.told'), '上报问题：先选哪里不对，没点之前什么都不发');
+    check(await js(`document.querySelectorAll('.list [data-do="page:bug"]').length`) === 1 && !/上报/.test(await text('.detail')), '「上报问题」在左边单独一项，不在「通用」里');
+    const tall = await js(`(function(){var l=document.querySelector('.list'),b=l.lastElementChild.getBoundingClientRect();return [l.children.length,l.scrollHeight-l.clientHeight,b.bottom-innerHeight,b.height]})()`);
+    check(tall[0] === 11 && tall[1] <= 1 && tall[2] <= 1, '左边多了一项，一屏还放得下 ' + tall.map(x => Math.round(x * 100) / 100).join(' '));
+    await tap(doing('page:bug'));
+    await shot('setup-bug');
+    check(await js(`document.querySelectorAll('.detail .pick button').length`) === 9 && /点一个最接近的，就会连同日志发给作者/.test(await text('.detail')) && /不含录音和密钥/.test(await text('.detail')) && !await js('__mock.d.told'), '上报问题：写明点了就发、日志里有什么，没点之前什么都不发');
     await tap(doing('bugGo:1'));
     await sleep(60);
     check(/约半分钟/.test(await js(`document.querySelector('#sheet').textContent`)), '点了写着正在打包');
@@ -1457,15 +1460,15 @@ const STEPS = {
     check(await js('__mock.d.told') === '不该响的响了' && /编号 R1228-7KQM/.test(await js(`document.querySelector('#sheet').textContent`)), '发好了给一个编号');
     await shot('sheet-say-done');
     await js('goBack()');
+    check(/编号 R1228-7KQM/.test(await text('.detail')), '关掉以后，这一页还看得到编号');
     await js('__mock.d.offline=true');
-    await tap(doing('bug'));
     await tap(doing('bugGo:0'));
     await sleep(1200);
     check(/发送失败：连接失败/.test(await js(`document.querySelector('#sheet').textContent`)) && await js(`!!document.querySelector('[data-do="bugGo:0"]')`), '没发出去：说原因，能再试');
-    await js('goBack();__mock.d.offline=false;__mock.d.told="";HELP.report()');
+    await js('goBack();__mock.d.offline=false;__mock.d.told="";Do.page("mind");HELP.report()');
     await sleep(100);
-    check(await js(`document.querySelectorAll('#sheet .pick button').length`) === 9 && await js(`mindLabel('report','')`) === '上报问题' && !await js('__mock.d.told'), 'AI 助手给的「上报问题」，点了也是先选哪里不对');
-    await js('goBack()');
+    check(await js('page') === 'bug' && await js(`document.querySelectorAll('.detail .pick button').length`) === 9 && await js(`mindLabel('report','')`) === '上报问题' && !await js(`mindPages().bug`) && !await js('__mock.d.told'), 'AI 助手给的「上报问题」，点了也是先选哪里不对');
+    await tap(doing('page:gen'));
     await tap(doing('quit'));
     await shot('sheet-quit');
     await tap(doing('quitGo:never'));
@@ -1976,7 +1979,7 @@ const STEPS = {
   /* 每个能点的东西量一遍：短边不小于 88 像素，字不小于 26 像素（仪表是一整幅画，刻度上的数字不算） */
   async size() {
     const seen = {};
-    await js(`__mock.d.set.music_on=true;__mock.join('小米 14 Ultra',118);__mock.join('Mate 60',96);refresh()`);
+    await js(`__mock.d.tell=true;__mock.d.set.music_on=true;__mock.join('小米 14 Ultra',118);__mock.join('Mate 60',96);refresh()`);
     await sleep(200);
     /* 带冒号的是弹层：开在哪一页、怎么打开 */
     const SHEET = {'talk:takes': 'Do.takes()', 'talk:phone': 'Do.phone()', 'talk:in': `Do.phone('in')`, 'scene:car': `Do.scene('')`, 'scene:learn': `Do.learn('reverse')`, 'scene:own': `Do.learn('lock')`, 'scene:low': `Do.learn('low')`, 'scene:book': 'Do.book()', 'scene:auto': `Do.scene('auto')`, 'scene:autonew': 'Do.autoNew(3)', 'scene:autoown': `Do.autoNew(1);setTimeout(function(){Do.autoSet('when:place')},100)`, 'scene:autopick': 'Do.autoNew();Do.autoPick()', 'scene:autosnd': `Do.autoNew(3);Do.autoPick()`, 'setup:mind': `mindPull().then(Do.mindSet)`, 'setup:wake': 'Do.wake()', 'setup:pick': 'Do.bgPick()', 'setup:edit': `Do.bgTake('/storage/U/1/竖着拍的.jpg');setTimeout(function(){Do.bgFit('0');Do.bgFill('color')},350)`,
@@ -1984,7 +1987,7 @@ const STEPS = {
       'song:pick': `closeSheet();Do.pickSheet();Do.abc('L')`, 'song:ways': `M.cut=true;M.voices=2;waySheet()`, 'song:wait': `closeSheet();api('music/queue',{op:'add',id:'m1'});api('music/queue',{op:'add',id:'m2'});songPull(false);Do.shelf('wait')`, 'song:big': `api('music/play',{id:'m3'});songPull(false);Do.big()`, 'song:in': `__mock.d.set.music_on=false;refresh();songPull(false)`,
       'rev:cars': 'Do.revCars()', 'rev:looks': 'Do.revLooks()', 'rev:sound': 'Do.revSound()', 'rev:out': `Do.revOut('1')`, 'rev:hand': `closeSheet();revSet('mode',2)`, 'rev:follow': `revSet('mode',3)`, 'rev:lock': `__mock.d.locked=true;revSet('mode',0)`, 'rev:wide': `__mock.d.locked=false;Do.revWide()`};
     for (let i = 1; i <= 6; i++) SHEET['setup:step' + i] = `guideOpen();for(var i=1;i<${i};i++)guideGo(1)`;
-    for (const t of ['talk', 'sound', 'sfx', 'song', 'rev', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'cars', 'look', 'mind', 'gen', 'about'].concat(Object.keys(SHEET))) {
+    for (const t of ['talk', 'sound', 'sfx', 'song', 'rev', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'cars', 'look', 'mind', 'bug', 'gen', 'about'].concat(Object.keys(SHEET))) {
       if (SHEET[t]) { await js(`GD.on&&guideGo('end');goBack()`); await sleep(60); await tap(`[data-tab=${t.split(':')[0]}]`); await sleep(250); if (t === 'setup:edit') { await js('Do.bgPick()'); await sleep(400); } await js(SHEET[t] + ';1'); await sleep(500); }
       else if (t === 'sfx') await tap(doing('kind:sfx'));
       else if (await js(`!!document.querySelector('[data-tab=${t}]')`)) await tap(`[data-tab=${t}]`);

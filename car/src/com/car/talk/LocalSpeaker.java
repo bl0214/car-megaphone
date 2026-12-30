@@ -1,16 +1,50 @@
 package com.car.talk;
 
+import android.media.AudioAttributes;
 import android.media.AudioFormat;
-import android.media.AudioManager;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 
+import com.car.talk.link.Log;
+
 /**
- * 演练模式的车内扬声器播放（2026-12-07）。
+ * 车内音响。车里响的都从 {@link #open} 开：试听、提示音、歌（{@link Deck}）、声浪（{@link Howl}）、K 歌的人声（{@link Sing}）。
  *
- * 与车外通道互斥：切到演练只走这里（车内响、车外不响），
+ * 演练模式也走这里，与车外通道互斥：切到演练只走这里（车内响、车外不响），
  * 切到车外只走 QnxClient（车外响、车内不响）。
  */
 final class LocalSpeaker {
+    /**
+     * 开一路，还没开始放。和车机上放歌走同一个出口。
+     * 不能要低延迟（PERFORMANCE_MODE_LOW_LATENCY）：坦克 400 上那种走另一个出口，写得进去，车里听不到（R1230-P88R）。
+     * 缓冲不能小于 100 毫秒，小了系统就不当成放歌。要晚得少，开好以后再用 setBufferSizeInFrames 调小
+     * @param mask 声道，CHANNEL_OUT_MONO 或 CHANNEL_OUT_STEREO
+     */
+    static AudioTrack open(int rate, int mask, int ms) {
+        int min = AudioTrack.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT);
+        return new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
+                .setBufferSizeInBytes(Math.max(min, rate * Math.max(ms, 100) / 1000 * 2 * Integer.bitCount(mask))).setTransferMode(AudioTrack.MODE_STREAM).build();
+    }
+
+    /** 立体声的缓冲从多少帧试起：系统说的最少的一半，不到 20 毫秒按 20 毫秒。断了再加 */
+    static int least(int rate) { return Math.max(rate / 50, AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT) / 4 / 2); }
+
+    private static volatile String door = "";
+    /** 正在放的这一路从哪个出口出去。和上一次不一样就记进日志：各处走得不一样，看日志就知道 */
+    static String exit(AudioTrack t, String who) {
+        String d;
+        try { d = HeadUnit.name(t.getRoutedDevice()); } catch (RuntimeException e) { d = "读不到"; }
+        if (!d.equals(door)) Log.w("LocalSpeaker", who + "从「" + (door = d) + "」出去");
+        return d;
+    }
+
+    /** 现在写进去的，过多少毫秒才响。48 千赫的才对；读不到返回 -1 */
+    static int late(AudioTrack t, AudioTimestamp ts, long wrote) {
+        return t.getTimestamp(ts) ? (int) Math.max(0, Math.min(2000, (wrote - ts.framePosition - (System.nanoTime() - ts.nanoTime) * 48e-6) / 48)) : -1;
+    }
+
     private final AudioTrack track;
     private volatile boolean stopped = false;
 
@@ -18,12 +52,7 @@ final class LocalSpeaker {
 
     /** @param ms 缓冲多少毫秒：攒满了才出声，越大越稳、越晚 */
     LocalSpeaker(int rate, int ms) {
-        int min = AudioTrack.getMinBufferSize(rate,
-                AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT);
-        if (min <= 0) min = rate / 2;
-        track = new AudioTrack(AudioManager.STREAM_MUSIC, rate,
-                AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT,
-                Math.max(min, rate * 2 * ms / 1000), AudioTrack.MODE_STREAM, 0);
+        track = open(rate, AudioFormat.CHANNEL_OUT_MONO, ms);
         track.play();
     }
 
@@ -73,6 +102,7 @@ final class LocalSpeaker {
     }
 
     void stop() {
+        if (!stopped) exit(track, "提示音、试听");
         stopped = true;
         try { track.pause(); } catch (Throwable ignore) { }
         try { track.flush(); } catch (Throwable ignore) { }

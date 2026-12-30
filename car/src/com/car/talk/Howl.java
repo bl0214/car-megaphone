@@ -2,9 +2,9 @@ package com.car.talk;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioTimestamp;
 import android.media.AudioTrack;
 import android.os.PowerManager;
 import android.os.Process;
@@ -22,7 +22,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 /**
  * 声浪：一台假想的发动机，踩多少油门响多少。声音由 {@link Roar} 现算，仪表看的也是它的转速。
- *   车里：直接给车内音响，踩下去几十毫秒就响。不抢音频焦点，可以和歌一起放；
+ *   车里：直接给车内音响（{@link LocalSpeaker#open}），缓冲能小就小。不抢音频焦点，可以和歌一起放；
  *   车外：换成喇叭放得出的样子（{@link Horn}），走低延迟那条路（{@link Flow}），晚半秒左右。
  * 一次只响一边。屏幕上的油门要停着车才能用，开着车只能跟着真的车速走，也只在车里响。
  */
@@ -362,14 +362,9 @@ final class Howl {
     // ---------------------------------------------------------------- 车里
 
     private AudioTrack speaker() {
-        int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        AudioTrack t = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(Math.max(min, RATE * 4 / 5)).setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
-        /* 从 20 毫秒试起，断了就加，够用的数记着 */
-        if (room == 0) room = Math.max(RATE / 50, sp.getInt("rev_room", 0));
+        AudioTrack t = LocalSpeaker.open(RATE, AudioFormat.CHANNEL_OUT_STEREO, 200);
+        /* 从小的试起，断了就加，够用的数记着 */
+        if (room == 0) room = Math.max(LocalSpeaker.least(RATE), sp.getInt("rev_room", 0));
         t.setBufferSizeInFrames(room);
         t.play();
         return t;
@@ -378,8 +373,10 @@ final class Howl {
     private void near() throws IOException {
         float[] l = new float[PART], r = new float[PART];
         short[] b = new short[PART * 2];
-        int under = 0, bad = 0, first = room;
+        int under = 0, bad = 0, first = room, late = -1;
         long wrote = 0;
+        String way = null;
+        AudioTimestamp ts = new AudioTimestamp();
         AudioTrack t = speaker();
         try {
             while (player == Thread.currentThread() && !out) {
@@ -392,6 +389,7 @@ final class Howl {
                     SystemClock.sleep(200);
                     t = speaker();
                     wrote = under = 0;
+                    way = null;
                     continue;
                 }
                 wrote += PART;
@@ -399,11 +397,13 @@ final class Howl {
                 int more = t.getUnderrunCount() - under;
                 if (more > 0 && wrote > RATE / 2) t.setBufferSizeInFrames(room = Math.min(t.getBufferCapacityInFrames(), room + RATE / 100 * Math.min(4, more)));
                 under += more;
+                if (way == null) way = LocalSpeaker.exit(t, "声浪");
+                late = Math.max(late, LocalSpeaker.late(t, ts, wrote));
             }
         } finally {
             t.release();
             if (room != first && room > 0) sp.edit().putInt("rev_room", room).apply();
-            Log.w(TAG, "车内放了 " + wrote / RATE + " 秒，缓冲 " + room + "，断过 " + under + " 次");
+            Log.w(TAG, "车内放了 " + wrote / RATE + " 秒，从「" + way + "」出去，最多晚 " + late + " 毫秒，缓冲 " + room + "，断过 " + under + " 次");
         }
     }
 

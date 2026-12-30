@@ -2,7 +2,6 @@ package com.car.talk;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTimestamp;
@@ -258,18 +257,12 @@ final class Sing {
     // ---------------------------------------------------------------- 合在一起，从车内音响出来
 
     private AudioTrack speaker() {
-        int min = AudioTrack.getMinBufferSize(RATE, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        AudioTrack t = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                .setAudioFormat(new AudioFormat.Builder().setSampleRate(RATE).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                .setBufferSizeInBytes(Math.max(min, RATE * 4 / 5)).setTransferMode(AudioTrack.MODE_STREAM)
-                .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
-        boolean fast = t.getPerformanceMode() == AudioTrack.PERFORMANCE_MODE_LOW_LATENCY;
-        /* 第一次用：低延迟的从 10 毫秒试起；不是的，系统说至少要多少，就从它的一半试起。断了会加上去，记着 */
-        if (room == 0) room = fast ? RATE / 100 : Math.max(RATE / 50, min / 4 / 2);
+        AudioTrack t = LocalSpeaker.open(RATE, AudioFormat.CHANNEL_OUT_STEREO, 200);
+        /* 从小的试起，断了会加上去，记着 */
+        room = Math.max(room, LocalSpeaker.least(RATE));
         t.setBufferSizeInFrames(room);
         t.play();
-        Log.w(TAG, "车内音响" + (fast ? "低延迟" : "普通") + "，缓冲 " + room + "，系统说至少 " + min / 4);
+        Log.w(TAG, "车内音响「" + LocalSpeaker.exit(t, "人声") + "」，缓冲 " + room + "，最少 " + LocalSpeaker.least(RATE));
         return t;
     }
 
@@ -311,7 +304,8 @@ final class Sing {
                 int more = t.getUnderrunCount() - under;
                 if (more > 0 && wrote > RATE / 4) t.setBufferSizeInFrames(room = Math.min(t.getBufferCapacityInFrames(), room + RATE / 200 * Math.min(4, more)));
                 under += more;
-                if (t.getTimestamp(ts)) outMs = (int) Math.max(0, Math.min(2000, (wrote - ts.framePosition - (System.nanoTime() - ts.nanoTime) * 48e-6) / 48));
+                int late = LocalSpeaker.late(t, ts, wrote);
+                if (late >= 0) outMs = late;
                 for (Mic m : mics) if (!m.far) m.ms += (m.age + m.road + m.in.depth() + outMs - m.ms) / (m.ms == 0 ? 1 : 4);
                 call = am.getMode() != AudioManager.MODE_NORMAL;
             }

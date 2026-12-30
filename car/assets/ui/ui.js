@@ -646,7 +646,7 @@ function learnSheet(topic) {
   learnSheet.topic = topic;
   learnSheet.fresh = false;
   sheet('识别' + LEARN[topic].name + '信号', function () {
-    return learnView(C.learn, topic, {known: C.learned[topic], own: learnOwn(C, topic), item: line, ai: S.ai, fresh: learnSheet.fresh, file: '记录已保存。总是识别不对，可以在「设置 → 通用 → 上报问题」发给作者。'});
+    return learnView(C.learn, topic, {known: C.learned[topic], own: learnOwn(C, topic), item: line, ai: S.ai, fresh: learnSheet.fresh, file: '记录已保存。总是识别不对，可以在「设置 → 上报问题」发给作者。'});
   }, 500);
   sheetKind = 'learn';
   sheetTick = function () { api('scene').then(gotScene); };
@@ -669,7 +669,7 @@ function bookSheet() {
 
 /* U 设置页的全部；UP 软件更新，弹窗也要用 */
 var U = null, UP = null, page = 'ball', NEW = '<em class="new">新</em>';
-var PAGES = [['ball', '悬浮球', 'ball'], ['voice', '音量和音质', 'mic'], ['phone', '手机', 'phone'], ['horn', '车外喇叭', 'horn'], ['key', '方向盘按键', 'wheel'], ['cars', '车型配置', 'car'], ['look', '外观和背景', 'pic'], ['mind', 'AI 助手', 'chat'], ['gen', '通用', 'sun'], ['about', '致谢', 'heart']];
+var PAGES = [['ball', '悬浮球', 'ball'], ['voice', '音量和音质', 'mic'], ['phone', '手机', 'phone'], ['horn', '车外喇叭', 'horn'], ['key', '方向盘按键', 'wheel'], ['cars', '车型配置', 'car'], ['look', '外观和背景', 'pic'], ['mind', 'AI 助手', 'chat'], ['bug', '上报问题', 'info'], ['gen', '通用', 'sun'], ['about', '致谢', 'heart']];
 
 function pullSetup() {
   return api('setup').then(function (d) {
@@ -689,7 +689,8 @@ V.setup = {
   timer: function () { pullSetup(); if (page === 'mind') mindPull(); },
   paint: function () {
     if (!U || !$('.detail')) return;
-    put($('.list'), PAGES.map(function (p) {
+    /* 自己打包的没有收件地址，不放「上报问题」 */
+    put($('.list'), PAGES.filter(function (p) { return p[0] !== 'bug' || U.tell; }).map(function (p) {
       return '<button class="item ' + (p[0] === page ? 'cur' : '') + '" data-do="page:' + p[0] + '"><div class="ic">' + svg(p[2]) + '</div><div class="t">' + p[1] + '</div>' + (p[0] === 'gen' && S.news ? NEW : '') + '</button>';
     }).join(''));
     var mind = page === 'mind' && MD, on = mind && MD.on, run = on && MD.busy === 'ask';
@@ -743,7 +744,7 @@ var P = {
   horn: function () {
     var ok = S.link === 'ok';
     if (S.noext) return line('还没适配', '「' + esc(U.model.name) + '」的车外喇叭没有连上，声音先在车里放', btn('horn', '再试一次', 'hi', 'horn'))
-      + (U.tell ? line('提交报告', '把这台车的信息发给作者，帮助适配', btn('bug', '上报', 'hi')) : '')
+      + (U.tell ? line('提交报告', '把这台车的信息发给作者，帮助适配', btn('page:bug', '上报', 'hi')) : '')
       + line('诊断', '只读取，不改动车辆', btn('diag', '开始检查'))
       + line('连接参数', '地址不一样的车，可以自动搜索', btn('link', '查看'));
     return line(ok ? '已接通' : S.link ? '接不通' : '还没连接', ok ? '' : S.link ? esc(S.link) : '点右边测试', btn('horn', '车外响一声', 'hi', 'horn'))
@@ -785,6 +786,13 @@ var P = {
     if (!MD.on) return mindIntro() + '<p class="para">建议在手机端「设置 → AI 助手」填写，再传到车机。</p>' + mindShare();
     return MD.turns.length || MD.busy === 'ask' ? mindTalk() : mindQuick() + mindShare() + mindNote();
   },
+  /* 点一个就发，车机上不用打字。想多说几句，在手机端报 */
+  bug: function () {
+    return '<p class="para">点一个最接近的，就会连同日志发给作者。不用注册账号，发送后有一个编号。</p><div class="pick three">'
+      + WHAT.map(function (t, i) { return '<button data-do="bugGo:' + i + '">' + t + '</button>'; }).join('') + '</div>'
+      + (bug && bug.no ? line('编号 ' + esc(bug.no), '刚才发送的，询问进展时请提供编号') : '')
+      + '<p class="para">要补充说明，请用手机端「设置 → 上报问题」，适配新车型时写上年款和动力。</p><p class="para">' + LOGS + '</p>';
+  },
   gen: function () {
     var u = UP;
     return line('版本 ' + esc(U.version), u.ver ? '有新版 ' + esc(u.ver) + (u.fell ? '，更新失败，已退回' : u.skip ? '，已忽略' : '') : u.at ? '已是最新，' + ago(u.at) + '检查' : '',
@@ -792,7 +800,6 @@ var P = {
       + (u.old ? line('桌面图标还是旧的', '自动更新不会换图标，重新安装一次就好', btn('autoAgain:icon', '重新安装')) : '')
       + line('允许其他软件触发', '广播 com.car.talk.PLAY，参数 name 或 scene', sw('set.ext_play', U.ext_play))
       + line('恢复默认设置', '不删除录音、音效和已配对的手机', btn('reset', '恢复'))
-      + (U.tell ? line('上报问题', '把问题和日志发给作者', btn('bug', '上报')) : '')
       + line('使用引导', '', btn('guideOpen', '查看'))
       + line('完全退出', '停止所有功能，不留后台', btn('quit', '退出'))
       + line('紧急恢复原厂', '乱响、卡住、停不下来时使用', btn('quit:factory', '恢复'));
@@ -854,7 +861,7 @@ function carOutSheet() {
 function credit(t, d, url) { return line(t, d + (url ? '<br>' + url : '')); }
 function noticePage() {
   function small(t, d, url) { return '<div><div>' + t + '</div><p>' + d + (url ? '<br>' + url : '') + '</p></div>'; }
-  return '<div class="nt"><div><p class="para told">' + NOTICE + '</p><p class="para told">' + DISCLAIM + '</p><p class="para told">' + invite('设置 → 通用 → 上报问题') + '</p><div class="who"><img src="author.png"><div><div class="b">' + AUTHOR.name + '</div><p>原作者<br>' + AUTHOR.web + '<br>' + AUTHOR.mail + '</p></div></div>'
+  return '<div class="nt"><div><p class="para told">' + NOTICE + '</p><p class="para told">' + DISCLAIM + '</p><p class="para told">' + invite('设置 → 上报问题') + '</p><div class="who"><img src="author.png"><div><div class="b">' + AUTHOR.name + '</div><p>原作者<br>' + AUTHOR.web + '<br>' + AUTHOR.mail + '</p></div></div>'
     + '<div class="foot">' + btn('close', '知道了', 'hi') + '</div></div><div class="works"><div class="sub">参考和用到的项目</div>' + worksRows(small) + peopleRow(small) + '</div></div>';
 }
 function noticeSeen() { api('settings', {noticed: true}).then(refresh); }
@@ -876,8 +883,8 @@ function guideSteps() {
       pic: '<div class="apps">' + app('车机端', 'car', 'car-megaphone-car', true) + app('手机端', 'phone', 'car-megaphone-phone') + '</div>' + (S.wrong ? '<div class="acts">' + btn('guideGet', '下载手机端', 'hi', 'down') + '</div>' : '')},
     know && !raw ? {t: '车型已识别', p: ['已经在用适合这台车的配置，不用改。', '以后要更换，在「设置 → 车型配置」。'],
       pic: '<div class="cars"><div class="cur"><div class="b">' + esc(carNow().name) + '</div><p>' + carKnows(carNow()) + '</p></div></div>'}
-    : {t: '选择车型', p: raw ? ['按车机型号选了「' + esc(carNow().name) + '」，不对就换一个。', '这款车的声音先在车里放。欢迎测试，在「设置 → 通用 → 上报问题」提交报告。']
-      : ['车型配置决定怎么连接车外喇叭、怎么读取车门锁和挡位。', '坦克 400 选第一个，选错了锁车、解锁不会响。', '没有你的车，选「其他车型」，在「设置 → 通用 → 上报问题」提交报告。'],
+    : {t: '选择车型', p: raw ? ['按车机型号选了「' + esc(carNow().name) + '」，不对就换一个。', '这款车的声音先在车里放。欢迎测试，在「设置 → 上报问题」提交报告。']
+      : ['车型配置决定怎么连接车外喇叭、怎么读取车门锁和挡位。', '坦克 400 选第一个，选错了锁车、解锁不会响。', '没有你的车，选「其他车型」，在「设置 → 上报问题」提交报告。'],
       pic: '<div class="cars">' + (CS ? CS.list.map(function (x) { return '<button class="' + (x.id === guideCar ? 'cur' : '') + '" data-do="guideCar:' + x.id + '"><div class="b">' + esc(x.name) + '</div><p>' + carKnows(x) + '</p></button>'; }).join('') : '') + '</div>'},
     {t: '按住说话，车外听到', p: ['点一下可以一直开着，再点一下结束。', '左下角变成橙色，就是车外正在响，点它停止。'],
       pic: row('horn', '松手播出', '说完再播，最响，没有回声') + row('mic', '实时喊话', '边说边播') + row('play', '录音试听', '先在车里听，再播到车外')},
@@ -885,7 +892,7 @@ function guideSteps() {
       pic: '<div class="codes"><div>' + (web.get ? '<img src="' + web.get + '"><div class="b">已连车机热点</div>' : '<div class="hole"></div><div class="b">车机没有开热点</div>') + '</div><div>' + (web.web ? '<img src="' + web.web + '">' : '<div class="hole"></div>') + '<div class="b">从 GitHub 下载</div></div></div>'},
     {t: '场景音', p: ['锁车、解锁、倒车等动作会自动响，在「场景」里开关和更换。', ASLEEP], pic: row('lock', '锁车') + row('unlock', '解锁') + row('ajar', '没关好', '锁车时车门没关好，会说出是哪里') + row('radio', '自动播放', '上车听新闻，到达地点提醒，在「场景 → 自动播放」')},
     {t: '其他', p: ['以后可以在「设置 → 通用 → 使用引导」里再看。'],
-      pic: row('move', '首页布局', '长按卡片，拖动位置和宽度') + row('ball', '悬浮球', '在桌面和其他软件上按住喊话') + row('info', '上报问题', '「设置 → 通用」，连同日志发给作者') + row('stop', '紧急恢复原厂', '「设置 → 通用」，停不下来时使用')}
+      pic: row('move', '首页布局', '长按卡片，拖动位置和宽度') + row('ball', '悬浮球', '在桌面和其他软件上按住喊话') + row('info', '上报问题', '「设置 → 上报问题」，连同日志发给作者') + row('stop', '紧急恢复原厂', '「设置 → 通用」，停不下来时使用')}
   ];
 }
 function guideEnd() {
@@ -1015,16 +1022,20 @@ function diagSheet() {
 
 /** 日志里有什么、没有什么，导出和上报时都写明 */
 var LOGS = '日志包含车辆状态和信号、操作记录、设备名称、局域网地址和文件名，不含录音和密钥。';
-/** 上报问题：选一个最像的就发，车机上不用打字。想多说几句，在手机端报 */
+/** 上报的是哪种问题，和手机端一样。bug 是这一次的：i 选的哪种，no 编号，bad 没发出去的原因 */
 var WHAT = ['停不下来', '不该响的响了', '该响的没响', '车外没声音', '连不上', '装不上、更新不了', '卡住、闪退', '适配新车型', '别的'], bug = null;
-function bugSheet() {
-  bug = {};
+function bugSheet(i) {
+  var mine = bug = {i: i};
   sheet('上报问题', function () {
     if (bug.no) return '<h1 class="ver">编号 ' + esc(bug.no) + '</h1><p class="para">已发给作者，询问进展时请提供编号。</p><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
     if (bug.bad) return '<p class="para">发送失败：' + esc(bug.bad) + '。</p><p class="para">车机不能上网时，可以用手机端「设置 → 上报问题」。</p><div class="foot">' + btn('close', '取消') + btn('bugGo:' + bug.i, '重试', 'hi') + '</div>';
-    if (bug.i) return '<p class="para">正在收集日志并发送，约半分钟。只读取，不改动车辆。</p>';
-    return '<p class="para">选一个最接近的，连同日志发给作者。要补充说明，请用手机端上报，适配新车型时写上年款和动力。' + LOGS + '</p><div class="pick three">'
-      + WHAT.map(function (t, i) { return '<button data-do="bugGo:' + i + '">' + t + '</button>'; }).join('') + '</div>';
+    return '<p class="para">正在收集日志并发送，约半分钟。只读取，不改动车辆。</p>';
+  });
+  api('report', {what: WHAT[i]}).then(function (d) {
+    mine.no = d.no;
+    mine.bad = d.ok ? '' : d.error || '车机没有回应';
+    if (bug === mine && sheetPaint) sheetPaint();
+    if (tab === 'setup') V.setup.paint();
   });
 }
 
@@ -1321,12 +1332,7 @@ var Do = {
   dbl: dblSheet,
   setDbl: function (id) { api('settings', {ball_dbl: id}).then(function () { closeSheet(); pullSetup(); }); },
   horn: function () { if (S.noext) toast('正在连接'); api('channel/test').then(refresh); },
-  hd: hdSheet, diag: diagSheet, bug: bugSheet,
-  bugGo: function (i) {
-    var mine = bug = {i: i};
-    sheetPaint();
-    api('report', {what: WHAT[i]}).then(function (d) { mine.no = d.no; mine.bad = d.ok ? '' : d.error || '车机没有回应'; if (bug === mine && sheetPaint) sheetPaint(); });
-  },
+  hd: hdSheet, diag: diagSheet, bugGo: bugSheet,
   reset: resetSheet, quit: function (how) { quitSheet(how === 'factory'); }, ballPic: picSheet, update: function () { updateSheet(); },
   up: function (op) {
     if (op === 'skip') { toast(UP.ver + ' 不再提醒，可在「设置 → 通用」更新'); closeSheet(); }
@@ -1375,7 +1381,7 @@ var MIND_THERE = ['phone', '手机'], MIND_SMALL = '', mindItem = line;
 function mindApi(b) { return api('mind', b); }
 function mindShow() { if (tab === 'setup' && page === 'mind') V.setup.paint(); }
 function mindSee() { page = 'mind'; if (tab !== 'setup') go('setup'); else V.setup.paint(); }
-function mindPages() { var o = {}; PAGES.forEach(function (p) { if (p[0] !== 'mind') o[p[0]] = p[1]; }); return o; }
+function mindPages() { var o = {}; PAGES.forEach(function (p) { if (!/^(mind|bug)$/.test(p[0])) o[p[0]] = p[1]; }); return o; }          // 上报问题另有 report
 /* 车机上没有浏览器，只能告诉他地址 */
 function mindKey(s) { return '<p class="para">密钥在 ' + s.key.replace('https://', '') + ' 申请，建议在手机上填写后传过来。</p>'; }
 /** AI 能建议的操作，点了才做。返回 true = 改了一项设置，要说一声 */
@@ -1396,7 +1402,7 @@ var HELP = {
   test: function () { Do.horn(); },
   wake: function () { page = 'horn'; go('setup'); pullSetup().then(wakeSheet); },
   logs: diagSheet,
-  report: function () { bugSheet(); },
+  report: function () { HELP.page('bug'); },
   update: function () { updateSheet(); }
 };
 

@@ -1,6 +1,5 @@
 package com.car.talk;
 
-import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
@@ -185,7 +184,7 @@ final class Deck {
     private boolean on, sure, drained;
     private final AudioTimestamp ts = new AudioTimestamp();
 
-    private void turnOn() { on = true; sure = false; asked = 0; began = System.nanoTime(); spk.play(); }
+    private void turnOn() { on = true; sure = false; asked = 0; began = System.nanoTime(); spk.play(); LocalSpeaker.exit(spk, "歌"); }
 
     /** 不要了的声音马上停。清空了再用，有的机器报的位置会乱，所以下次另开一个。持有 gate 时叫 */
     private void hush() {
@@ -217,14 +216,9 @@ final class Deck {
     private void drain() { held = played(); began = System.nanoTime(); drained = true; spk.stop(); }
 
     private void speaker() throws IOException {
-        int size = Math.max(AudioTrack.getMinBufferSize(hz, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT), hz * 4 * ROOM_MS / 1000);
         AudioTrack t;
-        try {
-            t = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(hz).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
-                    .setBufferSizeInBytes(size).setTransferMode(AudioTrack.MODE_STREAM).build();
-        } catch (RuntimeException e) {
+        try { t = LocalSpeaker.open(hz, AudioFormat.CHANNEL_OUT_STEREO, ROOM_MS); }
+        catch (RuntimeException e) {
             Log.w(TAG, "车内音响打不开 " + hz + " Hz: " + e);
             throw new IOException("车内音响打不开");
         }
