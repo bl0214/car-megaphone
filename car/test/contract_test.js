@@ -11,7 +11,7 @@ const LINK = path.join(ROOT, '../shared/src/com/car/talk/link'), link = {};
 fs.readdirSync(LINK).forEach(f => { link[f.replace('.java', '')] = fs.readFileSync(path.join(LINK, f), 'utf8'); });
 java.Update = link.Update;
 java.Backdrop = link.Backdrop;
-const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), home = read('assets/ui/home.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), song = read('assets/ui/song.js'), rev = read('assets/ui/rev.js'), dash = read('assets/ui/dash.js'), every = learn + mind + auto + home + guide + credit + jig + song + dash + rev + ui, css = read('assets/ui/ui.css') + read('assets/ui/dash.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
+const ui = read('assets/ui/ui.js'), back = read('assets/ui/back.js'), learn = read('assets/ui/learn.js'), mind = read('assets/ui/mind.js'), jig = read('assets/ui/jig.js'), home = read('assets/ui/home.js'), guide = read('assets/ui/guide.js'), auto = read('assets/ui/auto.js'), credit = read('assets/ui/credit.js'), song = read('assets/ui/song.js'), rev = read('assets/ui/rev.js'), dash = read('assets/ui/dash.js'), voice = read('assets/ui/voice.js'), every = learn + mind + auto + home + guide + credit + jig + song + dash + rev + ui + voice, css = read('assets/ui/ui.css') + read('assets/ui/dash.css'), phone = read('assets/ui/upload.html'), manifest = read('AndroidManifest.xml');
 
 let bad = 0;
 function check(ok, name, detail) {
@@ -123,7 +123,7 @@ const about = vm.runInNewContext(credit + ';({NOTICE,DISCLAIM,AUTHOR,WORKS,PEOPL
 const people = log.status === 0 ? [...new Set(log.stdout.split('\n').filter(x => x && !/\[bot\]$/.test(x)))] : [];
 check(!lack(people, about.PEOPLE).length, '提交过代码的人都在贡献者里，少了就加进 credit.js（两端各一份）', lack(people, about.PEOPLE).join(' ') || about.PEOPLE.join(' '));
 check(/仅供学习/.test(about.DISCLAIM) && /自愿试用/.test(about.DISCLAIM) && /不对使用产生的一切损失负责/.test(about.DISCLAIM) && every.includes("'</p><p class=\"para told\">' + DISCLAIM") && ph.includes("'</p><p class=\"para told\">' + DISCLAIM"), '免责说明：学习用、自愿试用、不对损失负责，两端都显示');
-check(/^此为免费分享的开源软件，严禁一切商业盈利行为。/.test(about.NOTICE) && /^github\.com\/[\w-]+$/.test(about.AUTHOR.web) && about.AUTHOR.repo.startsWith(about.AUTHOR.web + '/') && /^[\w.-]+@[\w.-]+$/.test(about.AUTHOR.mail) && link.Update.includes('"' + about.AUTHOR.repo.slice(11) + '"'), '作者的主页、项目、邮箱都写了');
+check(/^此为免费分享的开源软件，严禁一切商业盈利行为。/.test(about.NOTICE) && /^github\.com\/[\w-]+$/.test(about.AUTHOR.web) && about.AUTHOR.repo.startsWith(about.AUTHOR.web + '/') && /^[\w.-]+@[\w.-]+$/.test(about.AUTHOR.mail) && link.Down.includes('"' + about.AUTHOR.repo.slice(11) + '"'), '作者的主页、项目、邮箱都写了');
 check(/putInt\("noticed", AppVersion\.CODE\)/.test(java.TalkHost) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(java.TalkHost) && /putInt\("noticed", AppVersion\.CODE\)/.test(pjava.Host) && /getInt\("noticed", 0\) >= AppVersion\.CODE/.test(pjava.Host) && /"guided", "noticed"[,)]/.test(java.TalkHost), '两端都记着看过的是哪一版，更新以后再弹一次；恢复默认设置不会再弹');
 
 console.log('== 自动播放');
@@ -165,7 +165,7 @@ const what = s => (s.match(/var WHAT = (\[[^\]]+\])/) || [])[1];
 check(what(ui) && what(ui) === what(ph), '上报问题，两边列的是同样几种', what(ui));
 check(/Mind\.noId\(s\.toString\(\)\)/.test(java.Diag) && java.Diag.includes('!Mind.whose(n, v)') && /private void put\(String s\) \{[^}]*Mind\.noId\(s\)/.test(java.BlackBox) && /Mind\.noId\(s\.toString\(\)\)/.test(fs.readFileSync(path.join(ROOT, '../phone/src/com/car/talk/phone/Report.java'), 'utf8')), '进日志包的检查结果、黑匣子，都先抹掉蓝牙地址和车架号，账号和车牌不收');
 check(jig.includes("'scene/set', {deck: d}") && java.Scenes.includes('optJSONObject("deck")') && !java.TalkHost.slice(java.TalkHost.indexOf('Set<String> kept()')).slice(0, 900).includes('scene_deck'), '场景里的声音怎么排，车机会存；恢复默认设置时还原');
-const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')) + song.slice(song.indexOf('var SongDo = {')) + rev.slice(rev.indexOf('var RevDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)[':]/g, every));
+const DoBody = ui.slice(ui.indexOf('var Do = {')) + mind.slice(mind.indexOf('var MindDo = {')) + auto.slice(auto.indexOf('var AutoDo = {')) + song.slice(song.indexOf('var SongDo = {')) + rev.slice(rev.indexOf('var RevDo = {')) + voice.slice(voice.indexOf('var VoiceDo = {')), acts = all(/data-do="(\w+)/g, every).concat(all(/\bbtn\('(\w+)/g, every), all(/\b(?:seg|sw)\('(\w+)[':]/g, every));
 const noAct = acts.filter(a => !new RegExp("(?:^|[\\s,{])'?" + a + "'?\\s*:").test(DoBody));
 check(!noAct.length, '每个按钮都有动作', noAct.join(' ') || acts.length + ' 种');
 const icons = all(/\b(\w+): 'M/g, ui), want = all(/\bsvg\('(\w+)'\)/g, every);

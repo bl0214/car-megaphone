@@ -24,7 +24,7 @@
   d.app = d.up.phone.now;
   d.up.phone.old = q.get('icon') === 'old';
   function found() {
-    [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本'; u.size = x[1]; if (x[0] === 'car' && q.get('full') !== '0') u.full = 39987654; });
+    [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本'; u.size = x[1]; });
   }
   if (q.get('news')) found();
   if (ask) setTimeout(function () { found(); ['phone', 'car'].forEach(function (w) { var u = d.up[w]; if (u.ver) u[ask === 'fell' ? 'fell' : 'ask'] = true; }); me(); }, 400);

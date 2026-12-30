@@ -144,7 +144,7 @@ const STEPS = {
   async sound() {
     await tap('[data-tab=sound]'); await sleep(300); await shot('say');
     check(await js(`document.querySelectorAll('.say').length`) === 32, '行车语都在，自己的排最前');
-    await tap(doing('who:m')); check(await till(`SAY.who==='m'`), '换男声');
+    await tap(doing('voices')); await tap(doing('voiceUse:m')); check(await till(`__mock.d.set.say_who==='m'`), '换男声'); await js('closeSheet()'); await till(`!sheetPaint`);
     await tap(doing('kind:sfx')); await sleep(200); await shot('sfx');
     const [x, y] = await at('.say', 2);
     await touch('touchStart', x, y); await till(`!!document.querySelector('#newName')`); await touch('touchEnd'); await sleep(200);
