@@ -243,7 +243,7 @@ final class Files {
         j.id = ++no;
         j.kind = "log";
         j.more = say;
-        j.name = (say == null ? "车外喊话日志_" : "车外喊话问题_") + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
+        j.name = (say == null ? "鸣野日志_" : "鸣野问题_") + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".zip";
         jobs.add(j);
         run();
     }
@@ -548,7 +548,7 @@ final class Files {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
         v.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
-        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/车外喊话");
+        v.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/鸣野");
         Uri u = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v);
         try (OutputStream o = u == null ? null : cr.openOutputStream(u)) {
             if (o == null) throw new IOException("无法保存图片");

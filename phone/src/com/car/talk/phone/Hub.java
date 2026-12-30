@@ -63,7 +63,7 @@ final class Hub implements CarLink.Ear, Talker.Ear, Singer.Ear, Files.Ear, Twin.
             @Override public void got(File f) {
                 if (f == null) { Again.soon(swap); return; }
                 MainActivity a = ui;
-                if (a != null) a.install(false); else toast("新版已下载，请打开「车外喊话」安装");
+                if (a != null) a.install(false); else toast("新版已下载，请打开「鸣野」安装");
             }
         });
         cars = new Update(c, "car", new Update.Ear() {

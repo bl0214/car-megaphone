@@ -40,6 +40,7 @@ final class CarDump implements QnxClient.LineSink, QnxClient.Keep {
 
     /** @return 能直接存成文件的字 */
     static String text() {
+        if (ChannelConfig.needsAuth()) return "未读取车外日志：" + ChannelConfig.hint() + "。";
         CarDump d = new CarDump();
         QnxClient q = new QnxClient();
         try {

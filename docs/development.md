@@ -42,7 +42,7 @@ bash tools/test.sh                     # 全部测试，约六分钟
 ```
 
 - 只运行一部分：`phone/test.sh` 后加 `logic` 或 `ui`，`car/test.sh` 后加 `logic`、`channel` 或 `ui`
-- 车外通道测试按真实时间播放，电脑太忙会误报，所以单独运行
+- 车外通道测试按真实时间播放，电脑太忙会误报，所以单独运行。Windows 进程不足时可用 `CHANNEL_SHARDS=1 bash tools/test.sh` 依次跑完同一批场景
 - 界面测试前加 `SLOW=3`，浏览器减速三倍。GitHub 上的机器较慢，推送前先这样运行一次
 
 推送到 `main` 或提 PR 后，GitHub Actions 会运行全部测试、打包，再装进 Android 9 和 14 的模拟器，测试打开、从上一版更新、覆盖安装、更新到下一版（见 `tools/make-ladder.sh`）。安装包在 [Actions](https://github.com/shimmerjordan/car-megaphone/actions/workflows/build.yml) 里，文件名带 `-testkey` 的用临时密钥签名，不能和正式版互相覆盖。
@@ -194,7 +194,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 - 自带的电台和播客写在 `car/assets/radio.json`。地址失效时直接改这个文件，`rev` 改成当天日期，推送后车机一天内会取到，不用发新版
 - 只能用 https 地址，系统不允许这个软件连接 http
 - 电台和播客不能放到车外，连续播放会损坏喇叭
-- 定位权限是 1.10.0 加的，写在 `tools/pack.py` 的 `LATER` 里，不影响清单编号。没有这项权限时，页面会提示重新安装
+- 定位权限和 1.10.6 新增的踏板读取权限写在 `tools/pack.py` 的 `LATER` 里，不影响清单编号。没有这项权限时，页面会提示重新安装
 - 位置不写进日志，也不上报
 
 ## 放歌和 K 歌

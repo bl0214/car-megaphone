@@ -51,8 +51,12 @@ public final class Update {
         void got(File f);
     }
 
-    /** 桌面图标最近一次改，是在哪一版 */
-    private static final int ICON = 10900;
+    /** 最近一次更换桌面名称或图标的版本 */
+    private static final int LAUNCHER = 11060;
+    /** 从这一版起安装包叫 car-megaphone。更早的叫 CarTalk，2027-01-12 起不再发布，见 tools/publish.sh */
+    private static final int NAMED = 10810;
+    /** 请换新安装包的提示，关掉以后隔多久再问 */
+    private static final long MOVE_MS = 20 * 3600_000L;
 
     /** 从「安装未知应用」那一页回来时的编号 */
     public static final int ASK = 71;
@@ -80,8 +84,10 @@ public final class Update {
     private volatile int fell;
     private String sysName = "";
     private boolean sys;
-    /** 桌面图标还是旧的：自己换上新版时，系统里装着的那份没有动，要重新安装一次图标才变 */
+    /** 桌面名称或图标还是旧的：自己换上新版时，系统里装着的那份没有动，要重新安装一次图标才变 */
     private final boolean old;
+    /** 系统里装着的还是 CarTalk 那时候的安装包。万一退回它，它认不出新名字，就再也找不到更新了，所以要请用户重新安装一次 */
+    private final boolean cartalk;
 
     /** @param who 管哪一个安装包：car 车机端 / phone 手机端。手机也能替车机下载 */
     public Update(Context c, String who, Ear ear) {
@@ -93,10 +99,14 @@ public final class Update {
         self = pkg.equals(app.getPackageName());
         int bad = self ? runs().bad() : 0;
         fell = bad > AppVersion.CODE ? bad : 0;             // 已经跑着更新的了，以前哪一版没起来就不用再提
-        int base = ICON;
+        int base = LAUNCHER;
         try { base = app.getPackageManager().getPackageInfo(pkg, 0).versionCode; } catch (PackageManager.NameNotFoundException ignore) { }
-        old = self && runs().now() == AppVersion.CODE && base < ICON;
+        boolean swapped = self && runs().now() == AppVersion.CODE;
+        old = swapped && base < LAUNCHER;
+        cartalk = legacy(swapped, base);
     }
+
+    static boolean legacy(boolean swapped, int base) { return swapped && base > 0 && base < NAMED; }
 
     private Runs runs() { return runs(app); }
     private static Runs runs(Context c) { return new Runs(new File(c.getNoBackupFilesDir(), "run")); }
@@ -109,7 +119,8 @@ public final class Update {
     /**
      * @param now 对方现在是哪一版
      * @return ver 不为空 = 有新版，和 now 都是给人看的写法。ask = 该弹窗问了；skip = 点过「忽略此版本」；fell = 换过，没起来；
-     *         state 比上面多一个 ready = 下好了；sys = 下好的这个得走系统安装器；old = 桌面图标还是旧的
+     *         state 比上面多一个 ready = 下好了；sys = 下好的这个得走系统安装器；old = 桌面名称或图标还是旧的
+     *         cartalk = 装着的还是 CarTalk 的旧安装包；move = 该弹窗请人换了
      *         size 平常的那个包多大；full 带全部音色的多大，没有就是 0；big = 正在下、下好的是带音色的；like = 上次挑的是带音色的
      */
     public JSONObject json(String now) {
@@ -123,7 +134,8 @@ public final class Update {
                     .put("state", s).put("why", why).put("size", has && small != null ? small.optLong("size") : 0).put("done", net.done)
                     .put("full", has && full != null ? full.optLong("size") : 0).put("big", has && p == full).put("like", sp.getBoolean("full", false))
                     .put("ask", has && !skip && !bad && later != opening && (got || asked == opening) && (s.length() == 0 || s.equals("ready")))
-                    .put("skip", skip).put("fell", bad).put("sys", s.equals("ready") && sys(file(p))).put("old", old);
+                    .put("skip", skip).put("fell", bad).put("sys", s.equals("ready") && sys(file(p))).put("old", old)
+                    .put("cartalk", cartalk).put("move", cartalk && Math.abs(System.currentTimeMillis() - sp.getLong("move", 0)) > MOVE_MS);          // 车机刚开机时钟可能不准，往前往后都算
         } catch (JSONException ignore) { }
         return o;
     }
@@ -229,6 +241,12 @@ public final class Update {
         ear.changed();
     }
 
+    /** 请换新安装包的提示看过了，今天不再弹 */
+    public void moved() {
+        sp.edit().putLong("move", System.currentTimeMillis()).apply();
+        ear.changed();
+    }
+
     public void cancel() { net.cancel(); }
 
     private interface Work { void go() throws IOException; }
@@ -281,20 +299,33 @@ public final class Update {
         ear.changed();
     }
 
-    private void look() throws IOException {
-        JSONObject r;
-        try { r = fromApi(new JSONObject(net.text(Down.API + "releases/latest"))); }
-        catch (IOException | JSONException e) {
-            if (net.quit) throw new Down.Bad("");
-            Log.w(TAG, "接口查不到，换网页那条: " + e);
-            try { r = fromWeb(new JSONObject(net.text(Down.WEB + "releases/latest/download/update.json"))); }
-            catch (IOException | JSONException e2) {
-                Log.w(TAG, "网页那条也不行: " + e2);
-                throw e instanceof IOException ? (IOException) e : new Down.Bad("GitHub 返回异常，请稍后再试");
+    /** 查指定版本时不动正常更新的进度。两条通路都必须先拿到对应平台的有效附件。 */
+    static JSONObject find(Down down, final String who, final String tag) throws IOException {
+        final boolean latest = tag.isEmpty();
+        String api = Down.API + "releases/" + (latest ? "latest" : "tags/v" + tag);
+        String web = Down.WEB + "releases/" + (latest ? "latest/download" : "download/v" + tag) + "/update.json";
+        return down.first(api, web, new Down.Request<JSONObject>() {
+            @Override public JSONObject read(Down lane, String url) throws IOException {
+                try {
+                    JSONObject data = new JSONObject(lane.text(url));
+                    JSONObject r = url.startsWith(Down.API) ? fromApi(data) : fromWeb(data);
+                    String v = r.optString("ver");
+                    JSONObject p = r.optJSONObject(who);
+                    if (!v.matches("[0-9]+(?:[.][0-9]+){2,3}") || !latest && !v.equals(tag) || p == null || p.optLong("size") <= 0)
+                        throw new Down.Bad("没有找到对应版本的安装包");
+                    String name = p.optString("name");
+                    if (!name.equals(apk(who, v)) && !name.equals("CarTalk-" + who + "-" + v + ".apk"))
+                        throw new Down.Bad("安装包名称与版本不符");
+                    if (!latest && !p.optString("sha").matches("[0-9a-fA-F]{64}")) throw new Down.Bad("没有找到文件校验信息");
+                    return r;
+                } catch (JSONException e) { throw new Down.Bad("GitHub 返回异常，请稍后再试"); }
             }
-        }
+        });
+    }
+
+    private void look() throws IOException {
+        JSONObject r = find(net, who, "");
         String v = r.optString("ver");
-        if (v.length() == 0) throw new Down.Bad("没有找到已发布的版本");
         Log.i(TAG, "GitHub 上最新是 " + v);
         JSONObject had = release();
         if (v.equals(had.optString("ver"))) mark(r, had.optBoolean("big"));          // 挑过的还算数，下了一半的才接得上
@@ -360,18 +391,23 @@ public final class Update {
 
     // ---------------------------------------------------------------- 核对、换上
 
+    private PackageInfo verify(File f, JSONObject p) throws IOException { return verify(f, p, false); }
+
     @SuppressWarnings("deprecation")
-    private PackageInfo verify(File f, JSONObject p) throws IOException {
+    private PackageInfo verify(File f, JSONObject p, boolean reinstall) throws IOException {
         try {
             String want = p == null ? "" : p.optString("sha");
             if (want.length() > 0 && !want.equalsIgnoreCase(Down.sha(f))) throw new Down.Bad("文件校验失败，请重新下载");
             PackageManager pm = app.getPackageManager();
             PackageInfo i = pm.getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNATURES);
             if (i == null) throw new Down.Bad("安装包已损坏，请重新下载");
-            if (!pkg.equals(i.packageName)) throw new Down.Bad("这不是「车外喊话」的安装包");
+            if (!pkg.equals(i.packageName)) throw new Down.Bad("这不是「鸣野」的安装包");
             PackageInfo me = pm.getPackageInfo(app.getPackageName(), PackageManager.GET_SIGNATURES);
             if (i.signatures == null || i.signatures.length == 0 || !Arrays.equals(i.signatures, me.signatures)) throw new Down.Bad("安装包签名不一致，已取消安装");
-            if (self && i.versionCode <= AppVersion.CODE) throw new Down.Bad("安装包版本不高于当前版本");
+            if (reinstall) {
+                if (!self || i.versionCode != AppVersion.CODE || !AppVersion.NAME.equals(i.versionName))
+                    throw new Down.Bad("安装包与正在使用的版本不符");
+            } else if (self && i.versionCode <= AppVersion.CODE) throw new Down.Bad("安装包版本不高于当前版本");
             return i;
         } catch (PackageManager.NameNotFoundException e) { throw new Down.Bad("读不到当前版本"); }
         catch (Down.Bad e) { f.delete(); throw e; }
@@ -449,23 +485,63 @@ public final class Update {
      * @return 正在跑的这一版的安装包
      * @throws IOException 说明能直接给人看
      */
-    public File current() throws IOException {
-        File from = runs().apk(runs().now()), f = new File(Give.dir(app), apk(who, AppVersion.NAME));
-        if (runs().now() != AppVersion.CODE || !from.isFile()) throw new IOException("已经是重新安装过的");
-        same = f;
-        try (InputStream in = new FileInputStream(from); FileOutputStream o = new FileOutputStream(f)) {
-            byte[] b = new byte[65536];
-            for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
-        } catch (IOException e) { Log.w(TAG, "复制不出来: " + e); throw new IOException("保存失败，请检查存储空间"); }
-        return f;
+    public File current() throws IOException { return prepare(null); }
+
+    private final Object copyLock = new Object();
+    private File prepare(Down download) throws IOException {
+        if (!self || runs().now() != AppVersion.CODE) throw new Down.Bad("已经是重新安装过的");
+        File from = runs().apk(AppVersion.CODE);
+        File target = new File(Give.dir(app), apk(who, AppVersion.NAME));
+        File tmp = new File(app.getCacheDir(), (download == null ? "copy-" : "reload-") + target.getName());
+        JSONObject asset = null;
+        if (download != null) {
+            asset = find(download, who, AppVersion.NAME).optJSONObject(who);
+            long size = asset.optLong("size");
+            if (app.getCacheDir().getUsableSpace() < size + (10 << 20)) throw new Down.Bad("存储空间不足，请先清理");
+            download.get(asset.optString("api"), Down.WEB + "releases/download/v" + AppVersion.NAME + "/" + target.getName(), tmp, size);
+        }
+        synchronized (copyLock) {
+            if (download == null) {
+                if (target.equals(same) && target.isFile()) return target;
+                if (!from.isFile()) throw new Down.Bad("本地安装包不可用，请点「重新下载」");
+                try (InputStream in = new FileInputStream(from); FileOutputStream out = new FileOutputStream(tmp)) {
+                    byte[] b = new byte[65536];
+                    for (int n; (n = in.read(b)) > 0; ) out.write(b, 0, n);
+                } catch (IOException e) { tmp.delete(); throw new Down.Bad("保存失败，请检查存储空间"); }
+            }
+            verify(tmp, asset, true);
+            if (download != null && download.quit) throw new Down.Bad("");
+            same = target;
+            if (!tmp.renameTo(target)) throw new Down.Bad("保存失败，请检查存储空间");
+            return target;
+        }
     }
 
-    /** 把 {@link #current} 交给系统安装器。@return 没开成的原因；开了返回 null */
-    public String again(Activity a) {
-        File f;
-        try { f = current(); } catch (IOException e) { return e.getMessage(); }
-        redo = !a.getPackageManager().canRequestPackageInstalls();
-        return give(a, false, f);
+    public interface Message { void say(String text); }
+
+    /** 复制、校验或下载都在工作线程，系统安装器仍由本人确认。 */
+    public synchronized void again(final Activity a, final boolean download, final Message message) {
+        if (!self || busy() || state.equals("swap")) { message.say("请等当前更新完成"); return; }
+        run(download ? "reload" : "copy", false, new Work() {
+            @Override public void go() throws IOException {
+                final Down task = net;
+                final File f;
+                try { f = prepare(download ? task : null); }
+                catch (IOException e) {
+                    if (!task.quit) message.say(Down.say(e));
+                    throw e;
+                }
+                a.runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (task.quit || a.isFinishing() || a.isDestroyed()) return;
+                        if (!a.hasWindowFocus()) { message.say("安装包已准备好，回到设置即可安装"); return; }
+                        redo = !a.getPackageManager().canRequestPackageInstalls();
+                        String error = give(a, false, f);
+                        if (error != null) message.say(error);
+                    }
+                });
+            }
+        });
     }
 
     private String give(Activity a, boolean back, File f) {

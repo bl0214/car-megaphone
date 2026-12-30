@@ -79,6 +79,10 @@ public final class Tell {
         if (!on()) throw new IOException("暂不支持直接上报，可以把日志包发给别人");
         if (zip == null || !zip.isFile()) throw new IOException("日志包不存在，请重新打包");
         if (zip.length() > MOST) throw new IOException("日志包太大，请用「发给别人」");
+        /* 文件被截断时开头仍像 zip，先让系统读一遍末尾的目录，避免拿到一个没法分析的报告编号。 */
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(zip)) {
+            if (z.size() == 0) throw new IOException();
+        } catch (IOException e) { throw new IOException("日志包不完整，请重新打包"); }
         for (int i = 0; i < 3; i++) {
             Date now = new Date();
             final String id = "R" + new SimpleDateFormat("MMdd", Locale.US).format(now) + "-" + four(), key = "r/" + new SimpleDateFormat("yyyyMMdd", Locale.US).format(now) + "/" + id + ".zip";

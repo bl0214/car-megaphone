@@ -22,7 +22,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 /**
  * 声浪：一台假想的发动机，踩多少油门响多少。声音由 {@link Roar} 现算，仪表看的也是它的转速。
- *   车里：直接给车内音响（{@link LocalSpeaker#open}），缓冲能小就小。不抢音频焦点，可以和歌一起放；
+ *   车里：直接给车内音响（{@link LocalSpeaker#open}），可按车机需要启用兼容模式，默认可以和歌一起放；
  *   车外：换成喇叭放得出的样子（{@link Horn}），走低延迟那条路（{@link Flow}），晚半秒左右。
  * 一次只响一边。屏幕上的油门要停着车才能用，开着车只能跟着真的车速走，也只在车里响。
  */
@@ -31,9 +31,9 @@ final class Howl {
     private static final int RATE = Roar.RATE, PART = RATE / 200;
     /** 页面这么久没来问，就当松开了油门 */
     private static final int GONE_MS = 400;
-    /** 跟着车速时，停着不动这么久就关掉 */
-    private static final int PARKED_MS = 180000;
-    static final String DRIVING = "行驶中只能用「跟随车速」";
+    /** 没有任何有效行车数据时，不要在后台一直响。 */
+    private static final int NO_DATA_MS = 45000;
+    static final String DRIVING = "行驶中只能用「跟随行车」";
 
     private static volatile Howl I;
     static Howl get(Context c) {
@@ -49,12 +49,15 @@ final class Howl {
     private final PowerManager pm;
     private volatile Roar roar;
     private volatile Thread player;
-    private volatile boolean out;
+    private volatile boolean out, stopping;
+    static boolean playing() { Howl h = I; return h != null && h.on(); }
     private volatile long touched, still;
     private volatile Far road;
     /** 有人在说话、在打电话，先不出声 */
     private volatile boolean hush;
     private int room;
+    private volatile boolean reopen;
+    void reopen() { reopen = true; }
 
     // ---- 设置
     private volatile String car = Engines.FIRST, look = "";
@@ -74,6 +77,7 @@ final class Howl {
         car = Engines.of(o.optString("car")).id;
         look = o.optString("look");
         mode = in(o.optInt("mode", Revs.AUTO), 3);
+        if (mode == Revs.FOLLOW && !on()) mode = Revs.AUTO;   // 不跨进程自动点火
         if (mode == Revs.NEUTRAL && !o.has("v")) mode = Revs.AUTO;          // 1.10.2 默认是空挡，车速一直是 0；改成自动，再选空挡就留着
         eager = in(o.optInt("eager", 1), 2);
         pipe = in(o.optInt("pipe", 1), 2);
@@ -94,7 +98,7 @@ final class Howl {
 
     // ---------------------------------------------------------------- 给界面用
 
-    boolean on() { return player != null; }
+    boolean on() { return player != null && !stopping; }
     /** 正在车外响 */
     boolean outside() { return player != null && out; }
     /** 车外已经接通，正往外放 */
@@ -106,7 +110,14 @@ final class Howl {
     JSONObject call(JSONObject b) throws JSONException {
         String op = b.optString("op"), why = "";
         if (op.equals("start")) why = start();
-        else if (op.equals("stop")) stop();
+        else if (op.equals("stop")) { if (follow()) emergency(); else stop(); }
+        else if (op.equals("follow")) {
+            if (b.optBoolean("on")) {
+                why = set(new JSONObject().put("mode", Revs.FOLLOW).put("out", false));
+                if (why.isEmpty()) why = start();
+                if (!why.isEmpty() && !on()) mode = Revs.AUTO;
+            } else if (follow()) emergency();
+        }
         else if (op.equals("gear")) shift(b.optInt("d") > 0 ? 1 : -1);
         else if (op.equals("set")) why = set(b);
         JSONObject o = why.length() > 0 ? TalkHost.errObj(why) : TalkHost.ok();
@@ -117,9 +128,11 @@ final class Howl {
 
     JSONObject json() throws JSONException {
         Far f = road;
+        CarState c = Scenes.get(app).car();
         return set().put("on", on()).put("out", out).put("name", title()).put("lag", f == null ? 0 : f.late()).put("ready", f == null || f.talk != null).put("testing", f != null && f.talk == null && MusicEngine.get(app).trying())
-                .put("speed", Scenes.get(app).car().pace() >= 0).put("locked", TalkHost.get(app).driving())
-                .put("reads", new JSONObject().put("brake", Scenes.get(app).car().tells("brake")).put("gear", Scenes.get(app).car().tells("gear") || lever() > 0));
+                .put("speed", c.pace() >= 0).put("locked", TalkHost.get(app).driving())
+                .put("reads", new JSONObject().put("brake", c.foot() >= 0 || c.pedal(false) >= 0).put("gear", c.cog() > 0 || lever() > 0)
+                        .put("gas", c.pedal(true) >= 0).put("access", VehicleMonitor.pedalAccess(app)).put("fresh", c.roadLive()));
     }
     /** 升挡、降挡。空挡、自动时按了就是要自己换，改成手动 */
     private void shift(int d) throws JSONException {
@@ -155,13 +168,18 @@ final class Howl {
         if (player != null && t - touched < 1000) { frames++; drew += t - touched; }
         touched = t;
         Roar r = roar;
-        if (r == null || player == null) return "0|0|0|0|0|0|0|0|0|0|0";
+        if (r == null || !on()) return "0|0|0|0|0|0|0|0|0|0|0";
         Revs v = r.revs;
         boolean own = mode != Revs.FOLLOW;
         if (own) { v.gas = gas / 1000.0; v.brake = brake / 1000.0; }
         int f = (v.cutting ? 1 : 0) | (v.shifting ? 2 : 0) | (v.launching ? 4 : 0) | (hush ? 16 : 0);
+        // 32 实测油门，64 实测刹车百分比，128 有实际挡位，256 挡杆在 M。
+        if (!own) f |= (v.throttle >= 0 ? 32 : 0) | (v.brakePct >= 0 ? 64 : 0)
+                | (v.real > 0 && v.lever != 1 && v.lever != 2 && v.lever != 3 && r.m.top.length > 1 ? 128 : 0) | (v.manual ? 256 : 0);
+        long gasPct = own ? Math.round(v.gas * 100) : v.throttle >= 0 ? v.throttle : Math.round(v.est * 100);
+        long brakePct = own ? Math.round(v.brake * 100) : v.brakePct >= 0 ? v.brakePct : v.foot > 0 ? 100 : v.foot;
         return v.state + "|" + Math.round(v.rpm) + "|" + Math.round(v.kmh * 10) + "|" + v.gear + "|" + Math.round(v.load * 100) + "|" + Math.round(v.boost * 100) + "|" + f + "|" + v.shots
-                + "|" + Math.round((own ? v.gas : v.est) * 100) + "|" + (own ? Math.round(v.brake * 100) : v.foot * (v.foot > 0 ? 100 : 1)) + "|" + (own ? 0 : v.lever);
+                + "|" + gasPct + "|" + brakePct + "|" + (own ? 0 : v.lever);
     }
 
     /** 仪表画了几帧、画了多久。车上画得顺不顺，看记录就知道 */
@@ -173,20 +191,20 @@ final class Howl {
         drew = 0;
     }
 
-    private String set(JSONObject b) throws JSONException {
+    private synchronized String set(JSONObject b) throws JSONException {
         boolean wide = b.optBoolean("out", out);
         int m = in(b.optInt("mode", mode), 3);
         if (b.has("mode") && m == Revs.FOLLOW) {
             if (Scenes.get(app).car().pace() < 0) return "这款车读不到实时车速";
             if (!b.has("out")) wide = false;
         }
-        if (m == Revs.FOLLOW && out) wide = false;              // 车外响着的时候改成跟随车速：换回车内
+        if (m == Revs.FOLLOW && out) wide = false;              // 车外响着的时候改成跟随行车：换回车内
         if (wide || b.has("mode")) Scenes.get(app).start();     // 场景全关着的话，还没在听车的信号，不知道是不是在开
         if (wide && !out) {
             if (!b.optBoolean("sure")) return "车外播放可能损伤喇叭，需要确认后打开";
             if (TalkHost.isSandbox()) return TalkHost.muted();
             if (TalkHost.get(app).driving()) return "停车后才能在车外播放";
-            if (m == Revs.FOLLOW) return "「跟随车速」只能在车内播放";
+            if (m == Revs.FOLLOW) return "「跟随行车」只能在车内播放";
             long rest = Fuse.restOpen(Fuse.now());
             if (rest > 0) return Fuse.later(rest);
         }
@@ -195,7 +213,15 @@ final class Howl {
         car = Engines.of(b.optString("car", car)).id;
         if (b.has("look") && !look.equals(b.optString("look"))) drawn();
         look = b.optString("look", look);
+        /* 切换为跟车时先停掉车外队列，不能把下一次行车读数送到车外。 */
+        if (m == Revs.FOLLOW && out) {
+            out = false;
+            Far f = road;
+            if (f != null) f.discard();
+        }
+        if (mode != m) still = SystemClock.elapsedRealtime();
         mode = m;
+        if (on()) VehicleMonitor.follow(follow());
         eager = in(b.optInt("eager", eager), 2);
         pipe = in(b.optInt("pipe", pipe), 2);
         pops = in(b.optInt("pops", pops), 2);
@@ -204,7 +230,6 @@ final class Howl {
         vol = in(b.optInt("vol", vol), 10);
         volOut = in(b.optInt("volOut", volOut), 10);
         keep();
-        still = SystemClock.elapsedRealtime();
         out = wide;
         if (out && player == null) MusicEngine.get(app).warm();          // 低延迟先试着，点火时多半试好了
         Roar r = roar;
@@ -230,7 +255,10 @@ final class Howl {
     // ---------------------------------------------------------------- 点火、熄火
 
     private synchronized String start() {
+        if (stopping && player != null) return "正在关闭声浪，请稍后再试";
+        stopping = false;
         Scenes.get(app).start();
+        if (mode == Revs.FOLLOW && Scenes.get(app).car().pace() < 0) return "这款车读不到实时车速";
         if (mode != Revs.FOLLOW && TalkHost.get(app).driving()) return DRIVING;
         if (out) {
             if (TalkHost.isSandbox()) out = false;
@@ -238,6 +266,7 @@ final class Howl {
             if (rest > 0) return Fuse.later(rest);
         }
         if (mode == Revs.FOLLOW) out = false;
+        if (player == null) { looked = ended = 0; hush = false; }
         touched = still = SystemClock.elapsedRealtime();
         Roar r = roar;
         if (r == null || player == null || !r.m.id.equals(car)) roar = r = new Roar(Engines.of(car));
@@ -249,6 +278,8 @@ final class Howl {
             t.start();
             Log.did("声浪", title() + (out ? "，车外" : "，车内"));
         }
+        VehicleMonitor.follow(follow());
+        TalkHost.get(app).applyBall();
         TalkHost.get(app).watch();
         return "";
     }
@@ -264,12 +295,27 @@ final class Howl {
     /** 界面不在前面了：没有人踩油门，关掉。跟着车速的接着响 */
     void away() { if (on() && mode != Revs.FOLLOW) stop(); }
 
+    /** 一触急停，不等熄火动画或排队的音频播完，不在窗口线程等待网络。 */
+    synchronized void emergency() {
+        stopping = true;
+        hush = true;
+        stop();
+        if (follow()) {
+            mode = Revs.AUTO;
+            VehicleMonitor.follow(false);
+        }
+        Far f = road;
+        if (f != null) f.discard();
+    }
+
+    private boolean running() { return player == Thread.currentThread() && !stopping; }
+
     /** 车外要放别的了，马上把喇叭让出来 */
     static void free() {
         Howl h = I;
         if (h == null || !h.outside()) return;
         Thread t = h.player;
-        h.player = null;
+        h.emergency();
         if (t != null && t != Thread.currentThread()) try { t.join(3000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
     }
 
@@ -285,13 +331,21 @@ final class Howl {
         now = was = null;
         level = 0;
         try {
-            while (player == Thread.currentThread()) if (out) far(); else near();
+            while (running()) if (out) far(); else near();
         } catch (Exception e) {
             Log.w(TAG, "声浪放不了: " + e);
             if (player == Thread.currentThread()) TalkHost.get(app).notice(TalkHost.plain(e, "声浪放不出来，请重试"));
         } finally {
             drawn();
-            if (player == Thread.currentThread()) player = null;
+            synchronized (this) {
+                if (player == Thread.currentThread()) {
+                    VehicleMonitor.follow(false);
+                    if (follow()) mode = Revs.AUTO;
+                    out = stopping = hush = false;
+                    player = null;
+                }
+            }
+            if (FloatBallService.alive()) TalkHost.get(app).applyBall();
         }
     }
 
@@ -301,11 +355,16 @@ final class Howl {
         if (now != x) { was = now; now = x; fade = 0; }
         Revs v = x.revs;
         if (mode == Revs.FOLLOW) {
-            CarState c = Scenes.get(app).car();
-            v.road = c.pace();
-            v.foot = c.foot();
-            v.real = c.cog() == CarLog.BACK ? 0 : Math.max(0, c.cog());
-            if (parts++ % 10 == 0) v.lever = lever();
+            if (parts++ % 5 == 0 || v.road < 0) {
+                CarState c = Scenes.get(app).car();
+                v.road = c.pace();
+                v.foot = c.foot();
+                v.brakePct = c.pedal(false);
+                v.throttle = c.pedal(true);
+                v.real = Math.max(0, c.cog());
+                v.manual = c.manual();
+                v.lever = lever();
+            }
         }
         else if (SystemClock.elapsedRealtime() - touched > GONE_MS) v.gas = v.brake = 0;
         x.render(l, r, PART);
@@ -328,7 +387,7 @@ final class Howl {
         }
     }
 
-    private long looked, moved, ended;
+    private long looked, ended;
 
     /** 每四分之一秒看一眼：该不该停。@return false = 放完了 */
     private boolean look() {
@@ -344,10 +403,10 @@ final class Howl {
             return v.rpm > 1 || t - ended < 700 || !quit();
         }
         ended = 0;
-        if (c.pace() > 0) moved = t;
         if (mode == Revs.FOLLOW && (c.ignition() == 1 || !pm.isInteractive() && c.ignition() < 0)) stop();          // 车断电了，别让车机一直醒着
         else if (mode != Revs.FOLLOW && h.driving()) stop(DRIVING + "，已熄火");
-        else if (mode == Revs.FOLLOW && t - Math.max(moved, still) > PARKED_MS) stop();
+        else if (mode == Revs.FOLLOW && t - still > NO_DATA_MS
+                && !c.speedWithin(NO_DATA_MS) && !VehicleMonitor.speedWithin(NO_DATA_MS)) stop("行车信号中断，已关闭声浪");
         return true;
     }
 
@@ -355,7 +414,7 @@ final class Howl {
     private synchronized boolean quit() {
         if (player != Thread.currentThread()) return true;
         if (!roar.revs.off()) return false;
-        player = null;
+        stopping = true;
         return true;
     }
 
@@ -365,28 +424,61 @@ final class Howl {
         AudioTrack t = LocalSpeaker.open(RATE, AudioFormat.CHANNEL_OUT_STEREO, 200);
         /* 从小的试起，断了就加，够用的数记着 */
         if (room == 0) room = Math.max(LocalSpeaker.least(RATE), sp.getInt("rev_room", 0));
-        t.setBufferSizeInFrames(room);
-        t.play();
-        return t;
+        // 有的车机能写入、路由也对，缩小媒体缓冲后却听不到。兼容时保留整段缓冲。
+        try {
+            if (!CabinAudio.compatible()) t.setBufferSizeInFrames(Math.max(RATE / 10, room));
+            CabinAudio.attach(t);
+            t.play();
+            return t;
+        } catch (RuntimeException e) {
+            CabinAudio.detach(t);
+            t.release();
+            throw e;
+        }
     }
 
     private void near() throws IOException {
         float[] l = new float[PART], r = new float[PART];
         short[] b = new short[PART * 2];
-        int under = 0, bad = 0, first = room, late = -1;
+        int under = 0, bad = 0, first = room, late = -1, peak = 0, silent = 0;
+        reopen = false;
         long wrote = 0;
         String way = null;
         AudioTimestamp ts = new AudioTimestamp();
         AudioTrack t = speaker();
         try {
-            while (player == Thread.currentThread() && !out) {
+            while (running() && !out && !reopen) {
                 if (!look()) break;
+                if (CabinAudio.lost() && !roar.revs.off()) stop("其他应用接管了车内音响，声浪已关闭");
                 part(l, r, SingFx.song(vol));
-                for (int i = 0; i < PART; i++) { b[i * 2] = (short) (l[i] * 32000); b[i * 2 + 1] = (short) (r[i] * 32000); }
-                if (t.write(b, 0, b.length) < 0) {              // 换了输出设备之类的，重开一个
+                if (hush) silent++;
+                for (int i = 0; i < PART; i++) {
+                    b[i * 2] = (short) (l[i] * 32000);
+                    b[i * 2 + 1] = (short) (r[i] * 32000);
+                    peak = Math.max(peak, Math.max(Math.abs(b[i * 2]), Math.abs(b[i * 2 + 1])));
+                }
+                int off = 0;
+                long wait = 0;
+                while (off < b.length && running() && !out && !reopen) {
+                    int n = t.write(b, off, b.length - off, AudioTrack.WRITE_NON_BLOCKING);
+                    if (n < 0) break;
+                    if (n == 0) {
+                        // 输出设备卡住也要能急停。超过正常缓冲几倍仍写不进去就重新打开。
+                        long t0 = SystemClock.elapsedRealtime();
+                        if (wait == 0) wait = t0;
+                        if (t0 - wait > 700) break;
+                        SystemClock.sleep(2);
+                    } else { off += n; wait = 0; }
+                }
+                if (!running() || out || reopen) break;
+                if (off < b.length) {              // 换了输出设备之类的，重开一个
                     if (++bad > 5) throw new IOException("车内音响打不开");
+                    CabinAudio.detach(t);
                     t.release();
-                    SystemClock.sleep(200);
+                    t = null;
+                    if (!running() || out || reopen) break;
+                    SystemClock.sleep(100);
+                    if (!running() || out || reopen) break;
                     t = speaker();
                     wrote = under = 0;
                     way = null;
@@ -395,13 +487,22 @@ final class Howl {
                 wrote += PART;
                 if (wrote % (PART * 50) != 0) continue;
                 int more = t.getUnderrunCount() - under;
-                if (more > 0 && wrote > RATE / 2) t.setBufferSizeInFrames(room = Math.min(t.getBufferCapacityInFrames(), room + RATE / 100 * Math.min(4, more)));
+                if (!CabinAudio.compatible() && more > 0 && wrote > RATE / 2) t.setBufferSizeInFrames(room = Math.min(t.getBufferCapacityInFrames(), t.getBufferSizeInFrames() + RATE / 100 * Math.min(4, more)));
                 under += more;
                 if (way == null) way = LocalSpeaker.exit(t, "声浪");
                 late = Math.max(late, LocalSpeaker.late(t, ts, wrote));
             }
         } finally {
-            t.release();
+            if (t != null) {
+                try {
+                    Log.w(TAG, "车内峰值 " + peak + "，音量 " + vol + "，静默 " + (silent * 5L)
+                            + " 毫秒，已播帧/写入帧 " + (t.getPlaybackHeadPosition() & 0xffffffffL) + "/" + wrote + "，实际缓冲 " + t.getBufferSizeInFrames());
+                    t.pause();
+                    t.flush();
+                } catch (RuntimeException ignore) { }
+                CabinAudio.detach(t);
+                t.release();
+            }
             if (room != first && room > 0) sp.edit().putInt("rev_room", room).apply();
             Log.w(TAG, "车内放了 " + wrote / RATE + " 秒，从「" + way + "」出去，最多晚 " + late + " 毫秒，缓冲 " + room + "，断过 " + under + " 次");
         }
@@ -421,10 +522,10 @@ final class Howl {
         long due = SystemClock.elapsedRealtime();
         boolean done = false;
         try {
-            while (player == Thread.currentThread() && out && !TalkHost.isSandbox()) {
+            while (running() && out && !TalkHost.isSandbox()) {
                 if (!look()) { done = true; break; }
                 if (f.bad) throw new IOException("连不上车外喇叭");
-                if (Fuse.heat(Fuse.now()) >= Fuse.LOOP_MS) { stop(Fuse.HOT); player = null; break; }
+                if (Fuse.heat(Fuse.now()) >= Fuse.LOOP_MS) { stop(Fuse.HOT); stopping = true; break; }
                 part(l, r, 1);
                 b = horn.feed(l, r, PART, Render.gain(volOut));
                 for (int i = 0; i < b.length; ) {
@@ -438,7 +539,7 @@ final class Howl {
                 long t = SystemClock.elapsedRealtime();
                 if (due > t) SystemClock.sleep(due - t); else if (t - due > 300) due = t;
             }
-            if (TalkHost.isSandbox() && player == Thread.currentThread()) player = null;          // 换到演练模式了
+            if (TalkHost.isSandbox() && player == Thread.currentThread()) stopping = true;          // 换到演练模式了
         } finally {
             road = null;
             f.close(!done);
@@ -459,14 +560,17 @@ final class Howl {
             t = new Thread(new Runnable() { @Override public void run() { carry(); } }, "howl-far");
             t.start();
         }
-        void push(byte[] pcm) { if (talk != null && !q.offer(pcm)) q.clear(); }
+        synchronized void push(byte[] pcm) { if (!over && talk != null && !q.offer(pcm)) q.clear(); }
+        synchronized void discard() { drop = over = true; q.clear(); q.offer(END); }
         int late() { LiveTalk x = talk; int ms = x == null ? 0 : x.lateness(); return ms > 0 ? ms : 1200; }
         /** @param now 不是熄火以后自己停的：没放的不要了 */
         void close(boolean now) {
-            drop = now;
-            over = true;
-            q.clear();
-            q.offer(END);
+            synchronized (this) {
+                if (now) drop = true;
+                over = true;
+                q.clear();
+                q.offer(END);
+            }
             try { t.join(6000); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
 

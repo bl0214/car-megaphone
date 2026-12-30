@@ -18,6 +18,36 @@ public final class ChannelConfig {
     private static volatile String host = host0, user = user0, pass = "", device = device0, shareDir = dir0, hint = "";
     private static volatile int port = port0, hwVol = vol0, frag = frag0;
     private static volatile boolean ready0 = true, ready = true;
+    /** 只保存分段结果，远端回显和用户填写的内容都不进入诊断。 */
+    enum Result {
+        NONE("尚未检查"), REFUSED("车外系统拒绝连接"), UNREACHABLE("车外系统没有应答"),
+        NO_REPLY("车外系统已连接，未收到完整响应"), AUTH("车外系统要求认证"), REJECTED("车外系统未通过认证"),
+        FULL("车外系统连接已满"), OK("已连接车外系统");
+        final String text;
+        Result(String text) { this.text = text; }
+    }
+    private static volatile Result result = Result.NONE;
+    private static final int[] counts = new int[Result.values().length];
+    private static long elapsed;
+
+    static synchronized void record(Result value, long ms) {
+        result = value;
+        counts[value.ordinal()]++;
+        elapsed = Math.max(0, ms);
+        hint = value == Result.OK ? "" : value.text;
+    }
+    static boolean needsAuth() { return result == Result.AUTH || result == Result.REJECTED; }
+    static synchronized String history() {
+        StringBuilder s = new StringBuilder(result.text).append("，最近一次耗时 ").append(elapsed).append(" ms");
+        for (Result r : Result.values()) if (counts[r.ordinal()] > 0) s.append("\n  ").append(r.text).append(" × ").append(counts[r.ordinal()]);
+        return s.toString();
+    }
+    private static synchronized void clearHistory() {
+        java.util.Arrays.fill(counts, 0);
+        result = Result.NONE;
+        elapsed = 0;
+        hint = "";
+    }
     /** 没适配过的车第一次连上车外系统时叫它 */
     static volatile Runnable found;
 
@@ -69,6 +99,7 @@ public final class ChannelConfig {
     }
 
     public static void reset() {
+        clearHistory();
         host = host0;
         port = port0;
         user = user0;
@@ -81,6 +112,7 @@ public final class ChannelConfig {
     }
 
     static void set(String h, int p, String u, String pw) {
+        clearHistory();
         host = h == null || h.trim().isEmpty() ? host0 : h.trim();
         port = p <= 0 || p > 65535 ? port0 : p;
         user = u == null || u.trim().isEmpty() ? user0 : u.trim();
@@ -104,9 +136,6 @@ public final class ChannelConfig {
         String s = raw == null ? "" : raw.trim();
         return s.contains("..") || !s.matches("/[0-9A-Za-z_./-]{1,60}") ? dir0 : s.endsWith("/") ? s : s + "/";
     }
-
-    /** 最近一次没登录上，对面说的是什么（像「root 需要密码」） */
-    public static void setHint(String text) { hint = text == null ? "" : text; }
 
     /** 和这款车的配置里写的一样，没有改过 */
     public static boolean isDefault() {

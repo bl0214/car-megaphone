@@ -9,24 +9,26 @@ var SCENE = {lock: '锁车', unlock: '解锁', ajar: '没关好', reverse: '倒�
 /** 每个场景最配的行车语，排在最前面 */
 var SUIT = {reverse: 'reverse', left: 'left', right: 'right', drive: 'go', lock: 'locked', unlock: 'welcome', door: 'step', belt: 'belt', start: 'belt', off: 'off', park: 'rest'};
 /** 解锁音有时候不响，不是坏了 */
-var ASLEEP = '锁车较久后，车机会断电进入深度睡眠。这时解锁，车机还没启动，软件没有运行，解锁音不会响；车机启动后，第一次开门会补响。原车没有解锁音效，也就没有文件可以替换。';
+var ASLEEP = '锁车较久后，车机会断电进入深度睡眠。这时解锁，车机还没启动，软件没有运行，解锁音不会响；车机及时启动并收到开门信号时，会尝试补响。原车没有解锁音效，也就没有文件可以替换。';
 /** 场景页最上面要说明的 */
 var TIP = {
   unlock: ASLEEP, charge: '锁车较久后，车机会断电进入深度睡眠，这时插枪不会响。',
-  ajar: '「默认提示音」会说出哪里没关好，换成别的声音就不会说。显示「未识别」的，点一下识别后才会提醒。',
+  ajar: '「默认提示音」会说出哪里没关好，换成别的声音就不会说。暂未适配的部位无法提醒。',
   start: '「默认提示音」后面有一句问候，每天不一样。原车的「开机语录」「开机关怀」也会响，建议只留一个。',
   off: '「默认提示音」后面会说「下车请带好手机，关好车窗」。原车也有类似提醒，建议只留一个。熄火后车里听不到的，改成在车外响。'
 };
 /** 循环响多久 */
 function rounds(x) {
+  if (x.key === 'hazard') return x.out === false ? '关掉双闪即停' : '关灯即停，累计响满 20 秒后放慢';
   var most = x.key === 'reverse' ? 90 : 20;
   return x.out === false ? /^(reverse|left|right)$/.test(x.key) ? '最多 ' + most + ' 秒' : '隔 3 秒一次，最多 10 次' : (most > 20 ? '20 秒后放慢，' : '') + '最多 ' + most + ' 秒';
 }
 /** 「没关好」要看的几处，一处一格，点一下识别 */
 var PLACE = {open: '开着', shut: '关着', wait: '暂无数据', '': '未识别'};
-function placesView(list) {
+function placesView(list, debug) {
   return '<div class="now">' + list.map(function (p) {
-    return '<button class="' + (p.is === 'open' ? 'cur' : p.is ? '' : 'dim') + '" data-do="learn:' + p.id + '"><div class="d">' + p.name + '</div><div class="t cut">' + PLACE[p.is] + '</div></button>';
+    var tag = debug ? 'button' : 'div';
+    return '<' + tag + ' class="' + (p.is === 'open' ? 'cur' : p.is ? '' : 'dim') + '"' + (debug ? ' data-do="learn:' + p.id + '"' : '') + '><div class="d">' + p.name + '</div><div class="t cut">' + (!debug && !p.is ? '暂未适配' : PLACE[p.is]) + '</div></' + tag + '>';
   }).join('') + '</div>';
 }
 /** 试车时做了没念的，回来点一下 */

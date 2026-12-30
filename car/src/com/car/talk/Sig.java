@@ -22,6 +22,7 @@ final class Sig {
     private final int[] beats;
     /** 最近一次认得出的样子 */
     private Boolean is;
+    private long lastAt;
 
     Sig(String topic, String key, String on, String off, boolean steady, int hold, double scale) {
         this.topic = topic;
@@ -51,6 +52,7 @@ final class Sig {
 
     /** 第 i 份听到一个读数。@return 样子可能变了 */
     boolean set(int i, String v, long t) {
+        lastAt = t;
         boolean bright = on(i, v), was = on(i, last[i]), same = v.equals(last[i]);
         last[i] = v;
         if (hold > 0) {
@@ -92,6 +94,9 @@ final class Sig {
         Boolean b = state(t);
         return b == null && first() ? Boolean.FALSE : b;
     }
+
+    /** 自学的开关可能只在切换时发一次。一直没有新读数，就不拿旧的「开」维持双闪音。 */
+    boolean recent(long t) { return t >= lastAt && t - lastAt <= 90000; }
 
     /** 头一个读数就算一次动作：只在发生时才打一行的日志。属性和反复打印的，头一个是原来的样子 */
     boolean first() { return !steady && !key.startsWith("prop:") && !"screen".equals(key); }

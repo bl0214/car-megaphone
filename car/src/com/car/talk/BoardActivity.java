@@ -140,18 +140,23 @@ public class BoardActivity extends Activity {
         runOnUiThread(new Runnable() { @Override public void run() { tapped = true; askPermissions(); } });
     }
 
+    void askPedals() {
+        runOnUiThread(new Runnable() { @Override public void run() {
+            if (!"ask".equals(VehicleMonitor.pedalAccess(BoardActivity.this))) return;
+            tapped = true;
+            requestPermissions(new String[]{VehicleMonitor.PEDALS}, REQ_PERM);
+        } });
+    }
+
     /** 自动播放要看到没到地点，点了「去允许」 */
     void askPlace() {
         runOnUiThread(new Runnable() { @Override public void run() { tapped = true; requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION}, REQ_PERM); } });
     }
 
-    /** 装着的那一版没有定位权限：把正在用的这一版重新安装一次 */
-    void again() {
-        runOnUiThread(new Runnable() {
-            @Override public void run() {
-                String why = host.update().again(BoardActivity.this);
-                if (why != null) host.notice(why);
-            }
+    /** 把本机正在用的这一版交给系统安装器，更新桌面名称和可申请的权限。 */
+    void again(boolean download) {
+        host.update().again(this, download, new Update.Message() {
+            @Override public void say(String text) { host.notice(text); }
         });
     }
 
@@ -164,6 +169,7 @@ public class BoardActivity extends Activity {
         /* 选过「不再询问」后系统不再弹窗，点了没反应；带去应用信息页，在那里打开 */
         boolean shut = false;
         for (int i = 0; i < perms.length && i < grants.length; i++) {
+            if (VehicleMonitor.PEDALS.equals(perms[i]) && grants[i] == PackageManager.PERMISSION_GRANTED) VehicleMonitor.pedalsGranted();
             shut |= grants[i] != PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(perms[i]);
         }
         if (tapped && shut) host.openAppInfo(getPackageName());

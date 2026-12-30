@@ -4,7 +4,10 @@
 # 另外要有 JDK 17（JAVA_HOME）、Node 20 以上（NODE 或者在 PATH 里）、Python 3。
 # 能同时跑的都同时跑，分成三拨：车外通道是按真实时间放声音的，电脑太忙会误报，所以单独一拨。
 # 每一样的完整输出在 $OUT 里，没过的把原因打出来。GitHub 上是分到几台机器同时跑的，见 .github/workflows/build.yml
+# Windows 同时开太多进程时可设 CHANNEL_SHARDS=1，每份最多同时测三个车外场景。
 set -uo pipefail
+shards="${CHANNEL_SHARDS:-3}"
+case "$shards" in 1|2|3) ;; *) echo "CHANNEL_SHARDS 应为 1、2 或 3" >&2; exit 2;; esac
 cd "$(dirname "$0")/.."
 OUT="${OUT:-$(mktemp -d)}"; mkdir -p "$OUT"; bad=0 names=() pids=()
 go() { names+=("$1"); { "${@:2}" > "$OUT/$1.txt" 2>&1; c=$?; echo "$SECONDS $c" > "$OUT/$1.done"; exit $c; } & pids+=($!); }
@@ -30,7 +33,7 @@ go 车机界面 bash car/test.sh ui
 go 手机界面 bash phone/test.sh ui
 gather $t
 t=$SECONDS
-for i in 1 2 3; do go 车外通道$i bash car/test.sh channel:$i/3; done
+for ((i=1; i<=shards; i++)); do go 车外通道$i bash car/test.sh channel:$i/$shards; done
 gather $t
 echo "一共 $SECONDS 秒，完整输出在 $OUT"
 exit $bad

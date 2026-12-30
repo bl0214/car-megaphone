@@ -22,7 +22,7 @@ final class Fuse {
     static int FULL_MS = 20000;
     /**
      * 场景音没有人在按，信号卡住了也没有人知道，所以管得最严：
-     * 一段声音最长放这么久（自己选了一首歌也一样）；倒车时重复到这么久；转向灯、双闪、安全带重复到这么久。
+     * 一段声音最长放这么久（自己选了一首歌也一样）；倒车时重复到这么久；转向灯、安全带重复到这么久。
      */
     static int ONE_MS = 20000, REVERSE_MS = 90000, REPEAT_MS = 20000;
     /** 响一秒，要安静这么多秒才抵得掉 */
@@ -80,8 +80,13 @@ final class Fuse {
      */
     static long gap(long most, long rang, long past, long dur, long gap) {
         if (most <= 0) return past + gap + dur > LOOP_MS ? -1 : gap;
-        long g = rang < FULL_MS ? gap : Math.max(gap, dur * 2);
+        long g = sceneGap(rang, dur, gap);
         return past + g + dur > most ? -1 : g;
+    }
+
+    /** 双闪有新读数时可继续重复。跟倒车一样，累计响够 20 秒以后每遍歇足两遍，不再积热。 */
+    static long sceneGap(long rang, long dur, long gap) {
+        return rang < FULL_MS ? gap : Math.max(gap, dur * REST);
     }
 
     /** 说给人听的：要歇几秒 */

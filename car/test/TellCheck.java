@@ -34,6 +34,12 @@ public class TellCheck {
     static volatile Map<String, List<String>> head;
     static volatile String line = "";
 
+    static void pack(File f, byte[] data) throws IOException {
+        try (java.util.zip.ZipOutputStream z = new java.util.zip.ZipOutputStream(new FileOutputStream(f))) {
+            z.putNextEntry(new java.util.zip.ZipEntry("车机/运行记录.txt"));
+            z.write(data);
+        }
+    }
     static String send(File f) { try { return "编号 " + Tell.send(f); } catch (IOException e) { return e.getMessage(); } }
     static String send(File f, String... say) { replies.clear(); replies.addAll(Arrays.asList(say)); got.clear(); return send(f); }
 
@@ -59,7 +65,8 @@ public class TellCheck {
         File zip = File.createTempFile("tell", ".zip"), big = File.createTempFile("tell", ".zip");
         byte[] x = new byte[300000];
         new Random(5).nextBytes(x);
-        try (FileOutputStream o = new FileOutputStream(zip)) { o.write(x); }
+        pack(zip, x);
+        x = java.nio.file.Files.readAllBytes(zip.toPath());
 
         /* tools/pack.py 加密的，软件里解得开。这一份是 seal(bytes(range(256)) * 3, 内容, bytes(range(16))) 出来的，tools/pack_test.py 会核对 */
         check(!Tell.on() && send(zip).contains("不支持直接上报"), "没有地址：不发，说清楚");
@@ -129,7 +136,11 @@ public class TellCheck {
         t.setDaemon(true);
         t.start();
         Tell.to = "http://127.0.0.1:" + ss.getLocalPort() + "/";
-        try (RandomAccessFile r = new RandomAccessFile(big, "rw")) { r.setLength(7 << 20); }
+        try (FileOutputStream o = new FileOutputStream(big)) { o.write(x, 0, 4340); }
+        check(send(big).contains("不完整"), "压缩包中途被截断，发送前要求重新打包");
+        byte[] large = new byte[7 << 20];
+        new Random(123).nextBytes(large);
+        pack(big, large);
         check(send(big).contains("换个网络"), "传到一半断了：说中文，不冒英文");
         try (RandomAccessFile r = new RandomAccessFile(big, "rw")) { r.setLength((8 << 20) + 1); }
         check(send(big).contains("太大"), "超过 8 MB 不发");

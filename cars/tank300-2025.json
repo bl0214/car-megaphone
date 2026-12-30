@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "tank300-2025",
+  "name": "坦克 300（2025 款，适配中）",
+  "short": "坦克 300",
+  "rev": 20261231,
+  "note": "部分安卓 11 车机拒绝连接，暂时只在车内播放。TANK 是通用机型，不能确定实际车型。上报时请确认年款和动力类型。",
+  "models": ["TANK"],
+  "speaker": {"host": "193.18.1.200", "port": 23, "user": "root", "device": "0:4", "vol": 100, "frag": 768, "dir": "/usr/nfs_share/common/", "wake": 1000, "ready": false},
+  "wheel": {"type": "gwm", "key": 1005},
+  "lines": [],
+  "signals": [],
+  "noise": []
+}

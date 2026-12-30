@@ -451,6 +451,22 @@ public class RoarCheck {
         r.go(0.6, 0, 0);
         check(cruise > 0.1 && v.est < 0.02, f("匀速时油门算出来 %.0f%%，踩刹车就是 %.0f%%", cruise * 100, v.est * 100));
         v.foot = 0;
+        v.throttle = 74;
+        r.go(1, 0, 0);
+        check(Math.abs(v.est - .74) < .01 && v.load > .68, "实测油门优先于车速估计，驱动引擎负荷");
+        v.brakePct = 12;
+        r.go(1, 0, 0);
+        check(v.est < .01, "刹车踏板优先于油门");
+        v.brakePct = v.throttle = -1;
+        v.manual = true;
+        for (int n = 1; n <= 9; n++) {
+            v.real = n;
+            v.road = new double[]{17, 30, 39, 52, 71, 95, 125, 165, 215}[n - 1] * .75;
+            r.go(1.5, 0, 0);
+            check(v.gear == n && v.rpm > m.idle && v.rpm < m.red, f("M%d 换算转速 %.0f 并合成", n, v.rpm));
+        }
+        v.manual = false;
+        v.road = 70;
         v.lever = 3;
         r.go(3, 0, 0);
         check(v.gear == 0 && Math.abs(v.rpm / m.idle - 1) < 0.1, f("挂 N 滑行，转速回到怠速 %.0f", v.rpm));

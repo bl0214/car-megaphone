@@ -23,6 +23,7 @@
   d.up = {phone: app(ask === 'car' ? NEXT : '1.8.0'), car: app(q.get('first') ? '' : d.version)};
   d.app = d.up.phone.now;
   d.up.phone.old = q.get('icon') === 'old';
+  d.up.phone.move = d.up.phone.cartalk = q.has('legacy');
   function found() {
     [['phone', 1187654], ['car', 7987654]].forEach(function (x) { var u = d.up[x[0]]; u.at = now(); if (!u.now || u.now === NEXT) return; u.ver = NEXT; u.notes = '- 发现新版时提示，一键更新\n- 更新不用手动安装\n- 更新失败自动退回\n- 可以忽略某个版本'; u.size = x[1]; });
   }
@@ -38,7 +39,7 @@
     d.up.phone = Object.assign(app(NEXT), {at: now()});
     me();
   }
-  var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '车外喊话诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
+  var files = [{name: '露营清单.pdf', size: 482133, at: now() - 86400000}, {name: '鸣野诊断_1226_2115.txt', size: 8120, at: now() - 3600000}, {name: '公路向西.flac', size: 31457280, at: now() - 7200000}];
   /* 当 K 歌话筒：半秒接通。to = in 一直从车内出来，song 跟着歌走；far = 现在从车外出来。?guest=1 另一部手机占着车机 */
   d.sing = {on: false, ready: false, ms: 0, hot: false, vol: 7, to: 'song', far: false};
   function far() { return d.sing.ready && d.sing.to === 'song' && !both() && car.d.set.music_on && !car.d.sandbox && !car.d.noext; }
@@ -150,7 +151,7 @@
     'me/thanks': function () { window.__phone.thanks = true; },
     'me/pick': function (b) { window.__phone.asked = b.type; setTimeout(function () { window.__picked(window.__pickNext || [{id: ++no, name: '公路向西.mp3', size: 8812000, type: 'audio/mpeg'}]); }, 100); },
     'me/send': function (b) { window.__phone.kind = b.kind; if (b.kind === 'pack') return packed('all'); run({id: ++no, up: true, kind: b.kind, name: '公路向西.mp3', size: 8812000, done: 0, state: 'run', why: '', tap: true, open: false}); },
-    'me/get': function (b) { window.__phone.want = b; run({id: ++no, up: false, kind: b.kind, name: b.kind === 'pack' ? '车外喊话_' + (b.id === 'mine' ? '我的声音' : '音色') + '.zip' : b.name, size: 482133, done: 0, state: 'run', why: '', tap: true, open: true}); },
+    'me/get': function (b) { window.__phone.want = b; run({id: ++no, up: false, kind: b.kind, name: b.kind === 'pack' ? '鸣野_' + (b.id === 'mine' ? '我的声音' : '音色') + '.zip' : b.name, size: 482133, done: 0, state: 'run', why: '', tap: true, open: true}); },
     'me/up': function (b) {
       var u = d.up[b.who];
       if (b.op === 'check') { u.state = 'check'; setTimeout(function () { u.state = q.get('net') === '0' ? 'bad' : ''; u.why = u.state ? '连不上 GitHub，请换个网络' : ''; if (!u.state) found(); me(); }, 700); }
@@ -174,6 +175,8 @@
       if (b.op === 'now') swap(true);
       if (b.op === 'shown') window.__phone.shown = true;
       if (b.op === 'install') window.__phone.installed = true;
+      if (b.op === 'moved') { u.move = false; window.__phone.moved = true; }
+      if (b.op === 'reload') { window.__phone.reload = true; u.state = 'reload'; }
       if (b.op === 'again') window.__phone.again = true;
       if (b.op === 'push') run({id: ++no, up: true, kind: d.version === '1.4.0' ? 'file' : 'update', name: 'car-megaphone-car-' + (d.up.car.big ? 'voices-' : '') + NEXT + '.apk', size: d.up.car.big ? d.up.car.full : d.up.car.size, done: 0, state: 'run', why: '', tap: old(6), open: false});
     },
@@ -182,7 +185,7 @@
       if (b.again) { d.jobs.forEach(function (j) { if (j.fail) tell(j); }); return; }
       d.jobs = d.jobs.filter(function (j) { return j.kind !== 'log'; });
       window.__phone.say = b.say;
-      var j = {id: ++no, up: false, kind: 'log', name: b.say ? '车外喊话问题_1228_083000.zip' : '车外喊话日志_1227_083000.zip', size: 88213, done: 0, state: 'run', why: d.phase === 'on' ? '' : '没连上车机', packed: false, told: !!b.say, no: '', fail: '', kept: !/nokeep/.test(location.search), tap: true, open: false};
+      var j = {id: ++no, up: false, kind: 'log', name: b.say ? '鸣野问题_1228_083000.zip' : '鸣野日志_1227_083000.zip', size: 88213, done: 0, state: 'run', why: d.phase === 'on' ? '' : '没连上车机', packed: false, told: !!b.say, no: '', fail: '', kept: !/nokeep/.test(location.search), tap: true, open: false};
       run(j, function () { j.packed = true; if (b.say && d.tell) tell(j); });
     },
     'me/share': function () { window.__phone.shared = true; }, 'me/quit': function () { window.__phone.quit = true; },

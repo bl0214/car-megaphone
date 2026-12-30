@@ -139,7 +139,7 @@ final class Flow implements ExtStream.Voice {
         ExtStream x = s;
         s = null;
         if (x != null) x.stop();
-        Log.w(TAG, "低延迟喊话结束 有声音的 " + blocks * ExtStream.BLK_MS + "ms，第一句 " + (first < 0 ? "没有" : first - born + "ms"));
+        Log.w(TAG, "低延迟喊话结束 有声音的 " + blocks * ExtStream.BLK_MS + "ms，等待补包 " + said.cuts() + " 次，第一句 " + (first < 0 ? "没有" : first - born + "ms"));
     }
 
     private static void sleep(long ms) {

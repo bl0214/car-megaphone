@@ -35,7 +35,7 @@ final class Diag {
         try {
             File dir = PhoneFiles.downloads();
             dir.mkdirs();
-            File f = new File(dir, "车外喊话诊断_" + new SimpleDateFormat("MMdd_HHmm", Locale.US).format(new Date()) + ".txt");
+            File f = new File(dir, "鸣野诊断_" + new SimpleDateFormat("MMdd_HHmm", Locale.US).format(new Date()) + ".txt");
             FileOutputStream o = new FileOutputStream(f);
             try { o.write(text.getBytes("UTF-8")); } finally { o.close(); }
             file = f.getPath();
@@ -46,8 +46,9 @@ final class Diag {
     static String text(Context c) {
         StringBuilder s = new StringBuilder();
         Date now = new Date();
-        s.append("车外喊话 ").append(AppVersion.TEXT).append("（").append(AppVersion.CODE).append("） ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)).append('\n');
+        s.append("鸣野 ").append(AppVersion.TEXT).append("（").append(AppVersion.CODE).append("） ").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)).append('\n');
         s.append("更新：").append(Update.about(c)).append('\n');
+        s.append(CabinAudio.status()).append('\n');
         DisplayMetrics m = c.getResources().getDisplayMetrics();
         s.append("车机 ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append("，Android ").append(Build.VERSION.RELEASE)
                 .append("（API ").append(Build.VERSION.SDK_INT).append("），").append(m.widthPixels).append('×').append(m.heightPixels).append("，密度 ").append(m.densityDpi).append('\n');
@@ -68,6 +69,7 @@ final class Diag {
                 {"日志里最近的车辆信号", "slog2info 2>/dev/null | grep -E '\\]\\w+ value:|AVAS-OTHER|seatWarn=|lock cur=' | grep -v VehLgtAccel | tail -n 50"},
                 {"日志里和挡位、电量有关的", "slog2info 2>/dev/null | grep -iE 'gear|prnd|[^a-z]soc[^k]|battery' | grep -v AVAS-OTHER | tail -n 25"}, {"日志里和车外功放有关的", "slog2info 2>/dev/null | grep -iE 'AMPONOFF|A2B|amp_?(on|off|mute|power)' | tail -n 20"}};
         for (String[] a : ask) {
+            if (ChannelConfig.needsAuth() || !ChannelConfig.ready()) break;
             String r;
             try { r = clean(ExtPlayer.get().ask(a[1], a[1].startsWith("slog2info") ? 9000 : 3000), a[1]); }      // 日志多的话要翻好几秒
             catch (Exception e) { r = "读不到：" + e.getMessage(); }
@@ -75,6 +77,9 @@ final class Diag {
             if (r.startsWith("读不到")) break;          // 连不上就别一条条等了
         }
 
+        s.append("连接记录（本次运行）").append(ChannelConfig.history()).append('\n');
+        s.append("当前模板（不代表实际年款）").append(Cars.now(c).name).append('\n');
+        s.append(HeadUnit.paths(c));
         s.append("\n== 车辆信号\n");
         s.append(Scenes.get(c).car().about());
         int[] n = Brief.count(Scenes.get(c).book().json());

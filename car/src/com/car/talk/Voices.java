@@ -216,7 +216,7 @@ final class Voices {
             if (!have.containsKey(what)) throw new IOException("没有这个音色");
             name = have.get(what).optString("name").replaceAll("[\\\\/:*?\"<>|\\s]+", "");
         }
-        File f = new File(to, "车外喊话_" + name + ".zip"), part = new File(to, "." + System.nanoTime() + ".part");
+        File f = new File(to, "鸣野_" + name + ".zip"), part = new File(to, "." + System.nanoTime() + ".part");
         try {
             if (what.equals("mine")) lib.give(part);
             else {

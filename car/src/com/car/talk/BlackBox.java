@@ -45,7 +45,7 @@ final class BlackBox {
             for (int i = KEEP - 1; i < old.size(); i++) old.get(i).delete();
             file = new File(dir, kind + new SimpleDateFormat("MMdd_HHmmss", Locale.US).format(new Date()) + ".txt");
             out = new BufferedWriter(new OutputStreamWriter(new FileOutputStream(file), "UTF-8"));
-            mark(title + "，车外喊话 " + AppVersion.TEXT + "，系统 " + android.os.Build.DISPLAY + "，" + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
+            mark(title + "，鸣野 " + AppVersion.TEXT + "，系统 " + android.os.Build.DISPLAY + "，" + new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date()));
         } catch (IOException e) {
             Log.w("BlackBox", "记录存不了: " + e);
             close();

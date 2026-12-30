@@ -50,10 +50,13 @@ public class LiveTalk {
      * 分片时长上界，必须同时满足两件事：
      *  1. 是 wave `-f 768`（48ms）缓冲周期的整数倍 —— 960 = 20 × 48；
      *  2. 不要短到让「每片一次 wave 启停」的固定开销占比过大。
-     * 页面实际发两档：首片 480ms（求快出声）、之后 960ms（摊薄空洞）。
+     * 喊话固定 480ms；较长的音频仍用 960ms 作为上界。
      * 这里存最长的一档，只用于超时与队列等待的上界计算。
      */
     public static final int CHUNK_MS = 960;
+    static final int VOICE_MS = 480;
+    /** 给启动后的抖动留一小段余量。喇叭唤醒已有这段等待时，不再叠加。 */
+    static final int CUSHION_MS = 72;
     /** 流水线队列上界，积压时丢最旧分片（保实时、不越拖越久） */
     public static final int MAX_QUEUE = 3;
     private static final int PAD = 128;
@@ -285,9 +288,11 @@ public class LiveTalk {
     private final boolean small;
     private volatile Flow flow;
     /** 低延迟用不了，小片先攒成大片 */
-    private final ByteArrayOutputStream acc = new ByteArrayOutputStream();
-    private boolean accVoice;
-    private int made, accRate = SAMPLE_RATE;
+    private final Packets packets = new Packets() {
+        @Override void send(byte[] b, int rate, boolean voice) throws IOException { piece(b, rate, voice); }
+    };
+    private int skipped, worstGap, pauses;
+    private volatile boolean cancel;
     /** 放的是声浪，见 {@link Said#latest} */
     boolean latest;
     LiveTalk() { this(true, false); }
@@ -439,28 +444,48 @@ public class LiveTalk {
             f.stop(true);
             pieces();
             rouse(ExtPlayer.get().humReady());
-            acc.write(left, 0, left.length);
+            packets.put(left, rate, true);
         }
-        accRate = rate;
-        acc.write(pcm, 0, pcm.length);
-        accVoice |= voice;
-        if (acc.size() >= rate * 2 / 1000 * (made < 2 ? CHUNK_MS / 2 : CHUNK_MS)) flush();
+        packets.put(pcm, rate, voice);
     }
 
-    /** 小片攒的，不满一片也送出去：一句说完了 */
-    void flush() throws IOException {
-        if (acc.size() == 0) return;
-        int unit = accRate * 2 / 1000 * CHUNK_MS / 2, n = (acc.size() + unit - 1) / unit * unit;
-        byte[] b = Arrays.copyOf(acc.toByteArray(), n);
-        boolean v = accVoice;
-        acc.reset();
-        accVoice = false;
-        made++;
-        piece(b, accRate, v);
-    }
+    /**
+     * 重采样后每包可能差十几个采样。只取足一片的字节，多出来的留给下一片。
+     * 只有一句话真的结束，才在末尾补到 48ms 的播放周期，不能每次向上补整整半秒。
+     */
+    abstract static class Packets {
+        private final ByteArrayOutputStream acc = new ByteArrayOutputStream();
+        private int hz = SAMPLE_RATE;
+        private boolean voiced;
 
-    /** 一句说完了：不满一片的也送出去，下一句重新从短片开始，才响得快 */
-    void gap() throws IOException { flush(); made = 0; }
+        abstract void send(byte[] pcm, int rate, boolean voice) throws IOException;
+
+        void put(byte[] pcm, int rate, boolean voice) throws IOException {
+            if (rate != hz) { flush(); hz = rate; }
+            int size = hz * VOICE_MS / 1000 * 2;
+            if (size < 2) throw new IOException("无效的采样率");
+            for (int off = 0; off < pcm.length;) {
+                int n = Math.min(size - acc.size(), pcm.length - off);
+                acc.write(pcm, off, n);
+                off += n;
+                voiced |= voice;
+                if (acc.size() == size) flush();
+            }
+        }
+
+        void flush() throws IOException {
+            if (acc.size() == 0) return;
+            int block = Math.max(2, hz * 48 / 1000 * 2);
+            byte[] pcm = acc.toByteArray();
+            if (pcm.length % block != 0) pcm = Arrays.copyOf(pcm, ((pcm.length + block - 1) / block) * block);
+            boolean v = voiced;
+            acc.reset();
+            voiced = false;
+            send(pcm, hz, v);
+        }
+    }
+    void flush() throws IOException { packets.flush(); }
+    void gap() throws IOException { flush(); }
 
     private void piece(byte[] pcm, int rate, boolean voice) throws IOException {
         byte[] wav = WavUtil.pcmToWav(voice ? pcm : Outside.under(pcm, rate), rate);
@@ -479,13 +504,16 @@ public class LiveTalk {
             uploadChunk(wav, n);
         }
         lastPushMs = System.currentTimeMillis() - t0;
-        Log.w(TAG, "push[" + n + "] 上传+还原=" + lastPushMs + "ms / 分片=" + CHUNK_MS + "ms");
+        Log.w(TAG, "push[" + n + "] 上传+还原=" + lastPushMs + "ms / 分片=" + Math.round(pcm.length * 500.0 / rate) + "ms");
 
         if (twoLinks) {
             // 时长按真实字节数算：首片 480ms、后续 960ms 不同，排程全靠这个数推进
             int durMs = (int) Math.round(pcm.length / (double) (rate * 2) * 1000);
             Piece pc = new Piece(n, durMs, pcm, voice);
-            while (!ready.offer(pc)) ready.poll();   // 播放追不上时丢最旧
+            while (!ready.offer(pc)) {
+                Piece old = ready.poll();
+                if (old != null && old.n > 0) skipped += old.durMs;
+            }
         } else {
             playOn(up, new Piece(n, (int) Math.round(pcm.length / (double) (rate * 2) * 1000), pcm, voice));
         }
@@ -714,6 +742,7 @@ public class LiveTalk {
     private void launch(Piece p) throws IOException {
         long arriveAt = System.currentTimeMillis();
         long sendAt = nextLaunchTime(lastLaunchAt, lastDurMs, arriveAt);
+        if (counted && !latest && p.voice && lastLaunchAt == 0) sendAt = Math.max(sendAt, arriveAt + CUSHION_MS);
         if (humAt > 0) sendAt = Math.max(sendAt, humAt + Outside.wakeMs);
         if (!p.voice && sendAt - arriveAt > (humAt > 0 ? 0 : LAG_MS)) {
             Log.w(TAG, "play[" + p.n + "] 没人说话，" + (humAt > 0 ? "喇叭也还没醒" : "已经落后 " + (sendAt - arriveAt) + "ms") + "，不放");
@@ -721,7 +750,7 @@ public class LiveTalk {
         }
         long wait = sendAt - System.currentTimeMillis();
         if (wait > 0) sleep(wait);
-        if (full(p)) return;
+        if (cancel || full(p)) return;
 
         if (firstPlayMs < 0) {
             firstPlayMs = System.currentTimeMillis() - startMs;
@@ -738,6 +767,10 @@ public class LiveTalk {
         long gap = lastLaunchAt > 0 ? sentAt - lastLaunchAt : 0;
         int prevDur = lastDurMs;
         boolean overlap = lastLaunchAt > 0 && gap < prevDur;
+        if (lastLaunchAt > 0 && gap - prevDur > 30) {
+            pauses++;
+            worstGap = Math.max(worstGap, (int) (gap - prevDur));
+        }
         lastLaunchAt = sentAt;
         lastDurMs = p.durMs;
         /* 按真实发出时刻重新锚定，任何落后/抖动都不累积到下一片 */
@@ -786,6 +819,7 @@ public class LiveTalk {
     synchronized void stop(boolean drop) {
         if (stopped) return;                     // pipelineLoop 与 finishSession 可能各调一次
         stopped = true;
+        cancel = drop;
         Flow f = flow;
         if (f != null) { f.stop(drop); return; }
         if (!drop) try { flush(); } catch (IOException e) { Log.w(TAG, "最后一片没送出去: " + e.getMessage()); }
@@ -831,6 +865,7 @@ public class LiveTalk {
         Log.w(TAG, "实时会话结束 推送=" + seq + " 播放=" + playedCount
                 + " 平均播放=" + (playedCount > 0 ? sumPlayMs / playedCount : 0) + "ms"
                 + " 首片起播=" + firstPlayMs + "ms 末片上传=" + lastPushMs + "ms"
+                + " 排队丢失=" + skipped + "ms 间隔超时=" + pauses + "次 最长=" + worstGap + "ms"
                 + (dirty ? " 连接已丢弃" : " 连接已归池"));
     }
 

@@ -274,7 +274,7 @@ final class PhoneLink {
             if (a == null || !a.id.equals(id) || !a.code.equals(code)) {
                 if (a != null && a.say == 0) return -1;          // 正在问另一台
                 ask = new Ask(id, name, code);
-                if (!BoardActivity.isForeground()) TalkHost.get(app).notice("「" + name + "」请求连接，请打开「车外喊话」点「允许」");
+                if (!BoardActivity.isForeground()) TalkHost.get(app).notice("「" + name + "」请求连接，请打开「鸣野」点「允许」");
                 return 0;
             }
             return a.say;

@@ -34,12 +34,12 @@ final class LogPack {
 
     /** 要二三十秒，车外系统要一条条问；翻车外日志另开一条连接，同时做。@param say 上报问题时写的哪里不对，没有就是空 */
     static synchronized File make(Context c, String say) throws IOException {
-        File f = new File(c.getCacheDir(), "logs.zip");
+        /* 车机直接上报和手机导出可能同时进行。给每次发送单独的文件，前一份读完以后由调用方删除。 */
+        File f = File.createTempFile("report-", ".zip", c.getCacheDir());
         CarState car = Scenes.get(c).car();
         FutureTask<String> dump = new FutureTask<String>(new Callable<String>() { @Override public String call() { return CarDump.text(); } });
         new Thread(dump, "car-dump").start();
-        ZipOutputStream z = new ZipOutputStream(new FileOutputStream(f));
-        try {
+        try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(f))) {
             if (say.length() > 0) put(z, "哪里不对.txt", say + "\n");
             put(z, "车机/车辆状态.txt", car.parts());
             z.putNextEntry(new ZipEntry("车机/操作记录.txt"));
@@ -66,7 +66,7 @@ final class LogPack {
                 InputStream in = new FileInputStream(s);
                 try { byte[] b = new byte[16384]; for (int k; (k = in.read(b)) > 0; ) z.write(b, 0, k); } finally { in.close(); }
             }
-        } finally { z.close(); }
+        } catch (IOException | RuntimeException e) { f.delete(); throw e; }
         return f;
     }
 

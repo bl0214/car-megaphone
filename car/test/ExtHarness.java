@@ -117,6 +117,9 @@ public class ExtHarness {
             case "left": left(); break;
             case "selftest": self(true); break;
             case "selftest-stale": self(false); break;
+            case "auth": auth(); break;
+            case "authnone": authNone(); break;
+            case "authlock": authLock(); break;
             default: throw new IllegalArgumentException(s);
         }
     }
@@ -148,7 +151,8 @@ public class ExtHarness {
             t.stop();
             check(count() > n, c.name + "：实时喊话，车外听得见");
         }
-        check(all.length == 3 && !new File(play.toFile().getParentFile(), ".inside").exists(), "没有一段放到别的声卡上");
+        check(all.length == 4, "车机自带四份配置，逐份验证");
+        check(!new File(play.toFile().getParentFile(), ".inside").exists(), "没有一段放到别的声卡上");
     }
 
     /** 一直听着车外的日志：先补上刚才的，再接着听；中间换连接不漏；停了以后车外不留没人听的进程 */
@@ -341,6 +345,17 @@ public class ExtHarness {
         check(ms > 0 && ms < 10500 && first < 1300 && later > 1900 && j.over.length() > 0,
                 "倒车的信号卡住了：先一遍接一遍（隔 " + first + "ms），再放慢（隔 " + later + "ms），最后自己停（" + (ms < 0 ? "一直在响" : ms + "ms") + "，响了 " + rang(n0) + "ms）");
 
+        Fuse.reset();
+        /* 把日志中每遍约 11 秒、上限 20 秒等比缩短，第二遍应衔接，随后的冷却期要随时能停。 */
+        ExtPlayer.Job hazard = new ExtPlayer.Job(ExtPlayer.SCENE, "hazard", "双闪");
+        hazard.rounds = 0;
+        hazard.most = 1250;
+        long start = Fuse.now();
+        hazard.hold = () -> Fuse.now() - start < 1950;
+        n0 = count();
+        ms = until(hazard, src(ding), 5000, null);
+        check(ms >= 1900 && ms < 2500 && count() == n0 + 2 && hazard.over.isEmpty(),
+                "上传的双闪音接着放第二遍，歇着时关灯也立即停（" + ms + "ms，放了 " + hazard.round + " 遍）");
         Fuse.reset();
         final byte[] lng = tone(18000, 300, 9000);
         n0 = count();
@@ -1096,7 +1111,7 @@ public class ExtHarness {
         Thread.sleep(3000);
         int n = t.playedCount();
         t.stop();
-        check(n == 5, "小片攒成大片放：3 秒的话是 0.5、0.5、1、1 秒四片，停一下再说，又从 0.5 秒的开始（" + n + " 片）");
+        check(n == 7, "固定 480ms 播放：2880ms 加一句 480ms，不随说话时长拉大片长（" + n + " 片）");
     }
 
     static double rms(byte[] b, int from, int to) {
@@ -1141,5 +1156,27 @@ public class ExtHarness {
         int n0 = count();
         run(new PieceOut(t, 0), t, m, 2400, 8, false);
         check(count() - n0 >= 7, "分片方式播出 " + (count() - n0) + " 片");
+    }
+
+    /* 车外系统要 root 密码时，试几个固定通用密码（坦克 500 那类）。假系统 --password tank */
+    static void auth() throws Exception {
+        org.json.JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
+        check("hit".equals(r.optString("state")) && "tank".equals(r.optString("which")) && r.optInt("tried") == 4,
+                "候选密码一个个试，找到 tank：" + r);
+        check("tank".equals(ChannelConfig.pass()), "命中后把密码写进运行时配置，供存到本机");
+    }
+
+    /* 几个通用密码都不对（--password zzz）：如实说没找到，不乱设 */
+    static void authNone() throws Exception {
+        org.json.JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
+        check("none".equals(r.optString("state")) && r.optInt("tried") == 4, "都不对就说没找到：" + r);
+        check(ChannelConfig.pass().isEmpty(), "没找到就不设密码");
+    }
+
+    /* 疑似被锁就提前停（--password nope --lock-after 2） */
+    static void authLock() throws Exception {
+        org.json.JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
+        check("locked".equals(r.optString("state")) && r.optInt("tried") <= 4, "疑似锁定就提前停：" + r);
+        check(ChannelConfig.pass().isEmpty(), "疑似锁定时不设密码");
     }
 }

@@ -5,6 +5,9 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import android.media.MediaRouter;
 import android.os.Build;
 import android.provider.Settings;
 
@@ -34,6 +37,53 @@ import java.util.regex.Pattern;
  */
 final class HeadUnit {
     private HeadUnit() { }
+
+    // 通用媒体、提示音、电话都不能当成车外扬声器。只考虑系统明确命名的车外总线。
+    private static final Pattern EXTERIOR = Pattern.compile("(?i)(?:^|[^a-z])(?:avas|vsg|exterior|outside|outdoor|pedestrian|external_speaker)(?:[^a-z]|$)|车外|行人警示");
+    static boolean exterior(String name) { return name != null && EXTERIOR.matcher(name).find(); }
+
+    /** 三个独立来源。只申请一个未播放的本地音轨，不切换系统路由，不向车外发送试音。 */
+    static String paths(Context c) {
+        StringBuilder s = new StringBuilder("\n== 安卓音频路径（未播放测试音）\n");
+        try {
+            AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+            int buses = 0, matches = 0;
+            for (AudioDeviceInfo d : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                if (!d.isSink() || d.getType() != AudioDeviceInfo.TYPE_BUS) continue;
+                buses++;
+                if (Build.VERSION.SDK_INT < 28 || !exterior(d.getAddress())) continue;
+                if (++matches > 3) continue;
+                s.append("车外候选总线 #").append(d.getId()).append("，仅检查系统是否接受首选设备：");
+                AudioTrack track = null;
+                try {
+                    int mask = AudioFormat.CHANNEL_OUT_STEREO, enc = AudioFormat.ENCODING_PCM_16BIT;
+                    int bytes = AudioTrack.getMinBufferSize(48000, mask, enc);
+                    if (bytes <= 0) { s.append("不支持 48 kHz\n"); continue; }
+                    track = LocalSpeaker.open(48000, mask, 100);
+                    s.append(track.setPreferredDevice(d) ? "接受，仍须实车确认" : "拒绝").append('\n');
+                } catch (RuntimeException e) { s.append(e.getClass().getSimpleName()).append('\n'); }
+                finally { if (track != null) track.release(); }
+            }
+            s.append("可见输出总线 ").append(buses).append("，名称符合车外用途 ").append(matches).append('\n');
+        } catch (RuntimeException e) { s.append("输出设备不可读 ").append(e.getClass().getSimpleName()).append('\n'); }
+        try {
+            MediaRouter mr = (MediaRouter) c.getSystemService(Context.MEDIA_ROUTER_SERVICE);
+            int local = 0, available = 0;
+            for (int i = 0; i < mr.getRouteCount(); i++) {
+                MediaRouter.RouteInfo r = mr.getRouteAt(i);
+                if (r.getPlaybackType() != MediaRouter.RouteInfo.PLAYBACK_TYPE_LOCAL || (r.getSupportedTypes() & MediaRouter.ROUTE_TYPE_LIVE_AUDIO) == 0) continue;
+                local++;
+                if (r.isEnabled()) available++;
+            }
+            s.append("本地实时音频路由 ").append(local).append("，可用 ").append(available).append('\n');
+        } catch (RuntimeException e) { s.append("音频路由不可读 ").append(e.getClass().getSimpleName()).append('\n'); }
+        s.append("标准媒体输出 8 kHz 单声道 / 48 kHz 立体声，最小缓冲（字节，负数不可用）");
+        try {
+            s.append(AudioTrack.getMinBufferSize(8000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)).append(" / ")
+                    .append(AudioTrack.getMinBufferSize(48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT));
+        } catch (RuntimeException e) { s.append(e.getClass().getSimpleName()); }
+        return s.append('\n').toString();
+    }
 
     static String text(Context c) {
         StringBuilder s = new StringBuilder("== 车机\n");

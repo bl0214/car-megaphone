@@ -267,7 +267,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if (Topic.gear(topic)) return builtGear();
         if ("left".equals(topic) || "right".equals(topic)) return VehicleMonitor.turnState() >= 0 || known.contains("turn");
         if ("hazard".equals(topic)) return VehicleMonitor.hazard() != null || known.contains("turn");
-        if ("door".equals(topic)) return VehicleMonitor.doorOpen() != null || known.contains("door");
+        if ("door".equals(topic)) return VehicleMonitor.doorOpen() != null || known.contains("door")
+                || known.contains("doorfl") || known.contains("doorfr") || known.contains("doorrl") || known.contains("doorrr");
         if ("power".equals(topic)) return VehicleMonitor.ignition() >= 0 || known.contains("power");
         if ("charge".equals(topic)) return VehicleMonitor.chargeConnected() != null || known.contains("charge");
         if (Topic.part(topic)) return known.contains(topic);
@@ -693,9 +694,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
 
     private Boolean hazard(long t) {
         Sig x = sigs.get("hazard"), l = sigs.get("left"), r = sigs.get("right");
-        if (x != null) return x.known(t);
-        if (VehicleMonitor.hazard() != null) return VehicleMonitor.hazard();
-        if (l != null && r != null) return Sig.both(l, r, t);
+        if (x != null) return Boolean.TRUE.equals(x.known(t)) && !x.recent(t) ? null : x.known(t);
+        Boolean hz = VehicleMonitor.hazard();
+        if (hz != null) return hz;
+        if (l != null && r != null) return Sig.both(l, r, t) && l.recent(t) && r.recent(t);
         return known.contains("turn") ? Boolean.valueOf(Boolean.TRUE.equals(car.hazard(t))) : null;
     }
 
@@ -719,13 +721,24 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
 
     /** 实时车速，声浪跟着它走；-1 = 这款车没有。不动的时候不会报，没听到过就是停着 */
     float pace() {
-        float v = VehicleMonitor.speedKmh();
-        return car.paced() ? car.pace : v;
+        if (VehicleMonitor.freshSpeed() && !CarLog.recent(car.paceAt, System.currentTimeMillis(), 1200)) return VehicleMonitor.speedKmh();
+        return car.paced() ? roadLive() ? car.pace : 0 : -1;
     }
-    /** 刹车、变速箱在几挡，见 {@link CarLog#foot}。只有声浪跟着车速时用 */
-    int foot() { return car.foot; }
-    int cog() { return car.cog; }
-    boolean tells(String live) { return car.tells(live); }
+
+    /** 日志里的车速只在变化时出现，匀速时仍有约每 30 秒一次的状态行。 */
+    private boolean logFresh() { return CarLog.recent(car.liveAt, System.currentTimeMillis(), 45000); }
+    boolean roadLive() { return VehicleMonitor.freshSpeed() || car.paced() && speedWithin(45000); }
+    boolean speedWithin(long ms) { return CarLog.recent(car.speedAt, System.currentTimeMillis(), ms); }
+    int foot() { return logFresh() ? car.foot : -1; }
+    int cog() {
+        int g = VehicleMonitor.cog();
+        return g > 0 ? g : logFresh() ? car.cog : -1;
+    }
+    boolean manual() { return VehicleMonitor.manual() || car.manual && logFresh(); }
+    int pedal(boolean accelerator) {
+        int v = VehicleMonitor.pedal(accelerator);
+        return v >= 0 ? v : car.pedal(accelerator, System.currentTimeMillis());
+    }
 
     private Boolean locked() {
         Sig x = sigs.get(SignalMatch.LOCK);

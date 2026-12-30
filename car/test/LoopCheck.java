@@ -86,7 +86,7 @@ public class LoopCheck {
         Random r = new Random(seed);
         long last = -1;
         int lastDur = 0;
-        for (int at = 0, k = 0, len; at + (len = (k < 2 ? 480 : 960) * R / 1000) <= total; at += len, k++) {
+        for (int at = 0, k = 0, len; at + (len = (c instanceof Old && k >= 2 ? 960 : LiveTalk.VOICE_MS) * R / 1000) <= total; at += len, k++) {
             double[] in = new double[len];
             for (int i = 0; i < len; i++) {
                 int t = at + i;
@@ -95,7 +95,7 @@ public class LoopCheck {
                 in[i] = Math.max(-1, Math.min(1, speech[t] + noise[t] + e));
             }
             byte[] y = c.piece(Rates.bytes(in), at * 1000L / R);
-            long ready = (at + len) * 1000L / R + 270 + r.nextInt(80), launch = last < 0 ? ready : Math.max(ready, last + lastDur);
+            long ready = (at + len) * 1000L / R + 270 + r.nextInt(80), launch = last < 0 ? ready + (c instanceof Old ? 0 : LiveTalk.CUSHION_MS) : Math.max(ready, last + lastDur);
             last = launch;
             lastDur = len * 1000 / R;
             c.played(y, launch);

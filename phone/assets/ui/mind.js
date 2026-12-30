@@ -66,16 +66,20 @@ function mindOf(a) {
   Object.keys(LEARN).forEach(function (k) { o[k] = LEARN[k].name; });
   return o;
 }
+/** 普通模式不发送采集操作，也不把历史回答里的采集建议变成按钮。 */
+function mindAllowed(id) {
+  return !!HELP[id] && (!/^(learn|trial)$/.test(id) || !!(S && S.debug));
+}
 /** 告诉 AI 能给出哪些按钮：只说这一端真的有的 */
 function mindActs() {
-  return Object.keys(ACTS).filter(function (k) { return HELP[k]; }).map(function (k) {
+  return Object.keys(ACTS).filter(mindAllowed).map(function (k) {
     var m = mindOf(ACTS[k]);
     return k + (!m ? '' : m === 10 ? ' 0 到 10' : ' ' + Object.keys(m).map(function (v) { return v + '（' + m[v] + '）'; }).join(' ')) + '：' + ACTS[k].say;
   }).join('\n');
 }
 /** 它写的一个操作 → 按钮上的字；没有这个操作、参数不对就是空 */
 function mindLabel(id, arg) {
-  if (!ACTS.hasOwnProperty(id) || !HELP[id]) return '';
+  if (!ACTS.hasOwnProperty(id) || !mindAllowed(id)) return '';
   var m = mindOf(ACTS[id]);
   if (m === 10) return /^(\d|10)$/.test(arg) ? ACTS[id].label.replace('#', arg) : '';
   return !m ? ACTS[id].label : m.hasOwnProperty(arg) ? ACTS[id].label.replace('#', m[arg]) : '';

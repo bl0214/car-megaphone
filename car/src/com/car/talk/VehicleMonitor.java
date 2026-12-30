@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.ServiceConnection;
+import android.content.pm.PackageManager;
+import android.content.pm.PermissionInfo;
+import android.os.SystemClock;
 import android.os.Binder;
 import android.os.IBinder;
 import android.os.IInterface;
@@ -65,7 +68,49 @@ public final class VehicleMonitor {
 
     /** 静态缓存：任何线程可读，无需持锁 */
     private static volatile float speedMps = -1f;
-    private static volatile int gear = -1;
+    private static volatile int gear = -1, selectedGear = -1;
+    static final String PEDALS = "android.car.permission.READ_CAR_PEDALS";
+    private static final int PROP_GAS = 0x1160030f, PROP_BRAKE = 0x11600310;
+    private static volatile boolean following;
+    private static volatile int gas = -1, brake = -1;
+    private static volatile long pedalAt, gearAt, speedAt;
+
+    static void follow(boolean on) {
+        following = on;
+        if (!on) { gas = brake = -1; pedalAt = 0; }
+    }
+
+    static int pedal(boolean accelerator) {
+        return following && bound && !toy && CarLog.recent(pedalAt, SystemClock.elapsedRealtime(), 1000) ? (accelerator ? gas : brake) : -1;
+    }
+
+    static int cog() {
+        return freshGear() ? CarLog.forward(selectedGear, gear) : -1;
+    }
+    private static boolean freshGear() {
+        return bound && !toy && CarLog.recent(gearAt, SystemClock.elapsedRealtime(), 4000);
+    }
+    static boolean manual() { return freshGear() && CarLog.numbered(selectedGear) > 0; }
+
+    static boolean freshSpeed() { return speedWithin(4000); }
+
+    static boolean speedWithin(long ms) {
+        return bound && !toy && CarLog.recent(speedAt, SystemClock.elapsedRealtime(), ms);
+    }
+
+    /** 只有系统提供普通应用可申请的踏板权限才给入口。无信号或无权限时照旧估算。 */
+    static String pedalAccess(Context app) {
+        VehicleMonitor m = sharedInstance;
+        if (toy || !bound || m == null) return "";
+        /* 车型属性列表也受权限过滤。授权以后再刷新列表，不能先用列表决定是否允许申请。 */
+        try {
+            PackageManager pm = app.getPackageManager();
+            if ((pm.getPermissionInfo(PEDALS, 0).protectionLevel & PermissionInfo.PROTECTION_MASK_BASE) != PermissionInfo.PROTECTION_DANGEROUS) return "";
+            if (app.checkSelfPermission(PEDALS) == PackageManager.PERMISSION_GRANTED) return "ok";
+            String[] req = pm.getPackageInfo(app.getPackageName(), PackageManager.GET_PERMISSIONS).requestedPermissions;
+            return req != null && java.util.Arrays.asList(req).contains(PEDALS) ? "ask" : "old";
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) { return ""; }
+    }
     private static volatile int ignition = -1;
     /** null = 该车型 VHAL 未开放此属性；Boolean = 实时中控锁状态（true=已上锁, false=已解锁） */
     private static volatile Boolean doorLocked = null;
@@ -73,6 +118,7 @@ public final class VehicleMonitor {
     private static volatile int turnState = -1; // -1=未知, 0=关, 1=右转, 2=左转
     /** null = 读不到 */
     private static volatile Boolean hazard = null;
+    private static volatile long hazardAt;
     private static volatile Boolean chargeConnected = null;
     private static volatile Boolean belted = null;
     /** 动力电池还剩百分之几；-1 = 读不到 */
@@ -119,7 +165,8 @@ public final class VehicleMonitor {
     public static float speedKmh() { return speedMps < 0 ? -1f : speedMps * 3.6f; }
     public static int gear() { return gear; }
     public static String gearCanonical() {
-        int g = gear;
+        if (!freshGear()) return "";
+        int g = CarLog.selected(selectedGear, gear);
         if (g == 4) return "P";
         if (g == 2) return "R";
         if (g == 1) return "N";
@@ -129,9 +176,9 @@ public final class VehicleMonitor {
     public static int ignition() { return ignition; }
     public static Boolean doorLocked() { return doorLocked; }
     public static Boolean doorOpen() { return doorOpen; }
-    public static Boolean hazard() { return hazard; }
+    public static Boolean hazard() { return SystemClock.elapsedRealtime() - hazardAt <= 5000 ? hazard : null; }
     /** -1 读不到，0 没打，1 右转，2 左转。双闪不算转向 */
-    public static int turnState() { return Boolean.TRUE.equals(hazard) && turnState > 0 ? 0 : turnState; }
+    public static int turnState() { return Boolean.TRUE.equals(hazard()) && turnState > 0 ? 0 : turnState; }
     public static Boolean chargeConnected() { return chargeConnected; }
     /** 主驾的安全带系上没有 */
     public static Boolean belted() { return belted; }
@@ -139,7 +186,7 @@ public final class VehicleMonitor {
     public static boolean isScreenInteractive() { return screenInteractive; }
     public static boolean isAvailable() { return bound && (speedMps >= 0 || gear >= 0); }
     /** 车机 GWM 档位：4=P（实车静止读数），2=R，1=N，8/3=D；仅 4 认作驻车 */
-    public static boolean isParked() { return gear == 4; }
+    public static boolean isParked() { return "P".equals(gearCanonical()); }
     public static long lastEventMs() { return lastEventMs; }
     public static int discoveredCount() { return discoveredCount; }
     static boolean toy() { return toy; }
@@ -230,6 +277,9 @@ public final class VehicleMonitor {
                 }
                 @Override public void onServiceDisconnected(ComponentName name) {
                     bound = false;
+                    polling = false;
+                    propIface = null;
+                    speedAt = gearAt = pedalAt = 0;
                     Log.w(TAG, "CarService 断开");
                 }
             };
@@ -269,10 +319,14 @@ public final class VehicleMonitor {
             polling = true;
             pollThread = new Thread(new Runnable() {
                 @Override public void run() {
-                    while (polling) {
+                    long full = 0;
+                    while (polling && Thread.currentThread() == pollThread) {
                         long waitMs = fastPollRequested ? 250L : 2000L;
-                        try { Thread.sleep(waitMs); } catch (InterruptedException e) { break; }
-                        pollOnce();
+                        try { Thread.sleep(following ? 100L : waitMs); } catch (InterruptedException e) { break; }
+                        if (!polling || Thread.currentThread() != pollThread) break;
+                        long now = SystemClock.elapsedRealtime();
+                        if (!following || now - full >= waitMs) { pollOnce(); full = now; }
+                        else pollRoad();
                     }
                 }
             }, "vehicle-poll");
@@ -418,18 +472,49 @@ public final class VehicleMonitor {
         } catch (Throwable t) { return null; }
     }
 
+    /** 跟随行车时加快这四个只读量的采样。门窗等状态保持原有频率。 */
+    private synchronized void pollRoad() {
+        Object p = propIface;
+        if (p == null || toy || !following) return;
+        try { road(p, p.getClass().getMethod("getProperty", int.class, int.class)); }
+        catch (ReflectiveOperationException | RuntimeException ignore) { }
+    }
+
+    private void road(Object p, Method get) {
+        Object sv = safeGetVal(get, p, PROP_SPEED, 0);
+        if (sv instanceof Number) apply(PROP_SPEED, ((Number) sv).doubleValue());
+        Object gv = safeGetVal(get, p, PROP_GEAR, 0);
+        Object choice = safeGetVal(get, p, PROP_GEAR_SEL, 0);
+        if (gv instanceof Number || choice instanceof Number) {
+            selectedGear = choice instanceof Number ? ((Number) choice).intValue() : -1;
+            apply(PROP_GEAR, gv instanceof Number ? ((Number) gv).intValue() : selectedGear);
+        }
+        if (!following || ctx.checkSelfPermission(PEDALS) != PackageManager.PERMISSION_GRANTED) return;
+        boolean g, b;
+        synchronized (propAreas) { g = propAreas.containsKey(PROP_GAS); b = propAreas.containsKey(PROP_BRAKE); }
+        if (!g && !b) return;
+        gas = g ? percent(safeGetVal(get, p, PROP_GAS, 0)) : -1;
+        brake = b ? percent(safeGetVal(get, p, PROP_BRAKE, 0)) : -1;
+        pedalAt = SystemClock.elapsedRealtime();
+    }
+
+    private static int percent(Object v) { return v instanceof Number ? CarLog.percent(((Number) v).doubleValue()) : -1; }
+
+    static void pedalsGranted() {
+        final VehicleMonitor m = sharedInstance;
+        if (m == null || toy || !bound) return;
+        new Thread(new Runnable() {
+            @Override public void run() { m.discoverAvailableProperties(); m.pollRoad(); }
+        }, "pedals").start();
+    }
+
     private synchronized void pollOnce() {
         Object p = propIface;
         if (p == null || toy) return;
         try {
             Method get = p.getClass().getMethod("getProperty", int.class, int.class);
             // 1. 车速与档位（实车核心链路）
-            Object sv = safeGetVal(get, p, PROP_SPEED, 0);
-            if (sv instanceof Number) apply(PROP_SPEED, ((Number) sv).doubleValue());
-
-            Object gv = safeGetVal(get, p, PROP_GEAR, 0);
-            if (!(gv instanceof Number)) gv = safeGetVal(get, p, PROP_GEAR_SEL, 0);
-            if (gv instanceof Number) apply(PROP_GEAR, ((Number) gv).doubleValue());
+            road(p, get);
 
             // 2. 点火电源档
             Object ig = safeGetVal(get, p, PROP_IGNITION, 0);
@@ -438,8 +523,10 @@ public final class VehicleMonitor {
             // 3. 转向灯与双闪
             Object hz = safeGetVal(get, p, PROP_HAZARD, 0);
             if (hz == null) hz = safeGetVal(get, p, PROP_HAZARD_SW, 0);
-            if (hz instanceof Boolean) hazard = (Boolean) hz;
-            else if (hz instanceof Number) hazard = ((Number) hz).intValue() != 0;
+            if (hz instanceof Boolean || hz instanceof Number) {
+                hazard = hz instanceof Boolean ? (Boolean) hz : ((Number) hz).intValue() != 0;
+                hazardAt = SystemClock.elapsedRealtime();
+            }
 
             Object tr = safeGetVal(get, p, PROP_TURN, 0);
             if (tr instanceof Number) turnState = ((Number) tr).intValue();
@@ -614,8 +701,8 @@ public final class VehicleMonitor {
     }
 
     private static void apply(int prop, double v) {
-        if (prop == PROP_SPEED) speedMps = (float) v;
-        else if (prop == PROP_GEAR) gear = (int) Math.round(v);
+        if (prop == PROP_SPEED && v >= 0 && v < 140) { speedMps = (float) v; speedAt = SystemClock.elapsedRealtime(); }
+        else if (prop == PROP_GEAR) { gear = (int) Math.round(v); gearAt = SystemClock.elapsedRealtime(); }
         else return;
         lastEventMs = System.currentTimeMillis();
     }

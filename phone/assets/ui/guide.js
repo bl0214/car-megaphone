@@ -25,3 +25,42 @@ function guideGo(v) {
 }
 /** 返回键：退一步。引导没开着返回 false */
 function guideBack() { if (GD.on && GD.at) guideGo(-1); return GD.on; }
+
+/* 两端共用。每次只展开一个问题，窄屏上也看得清操作步骤。 */
+var FAQ = [
+  ['为什么不宜长时间大音量使用车外喇叭？',
+    '车外喇叭主要用来播放短提示音。持续大音量播放容易积热，可能损坏喇叭。',
+    '尽量短时、低音量使用。放歌、唱歌和声浪优先选车内，听到失真或收到过热提醒就停止播放。'],
+  ['锁车或解锁为什么没声音？',
+    '一直没声音，先检查车机「设置 → 车外喇叭」是否接通，再确认对应场景已开启，音量大于 0。若「场景 → 车辆信号」里没有锁车记录，这款车可能还没适配。',
+    '偶尔没声音，可能是车机已经关机或应用已停止运行，收不到车辆信号。行车自动落锁、停车自动开锁通常不会触发音效。'],
+  ['车内声浪、演练模式没声音怎么办？',
+    '检查车机媒体音量和应用内音量。停车后打开车机「设置 → 音量和音质 → 车内音效兼容」，点「车内试听」，再试声浪或演练模式。',
+    '仍无声，可备份自定义声音和设置后卸载重装。已经重装过就不用再试，请在「设置 → 上报问题」发送日志，注明车外是否有声。'],
+  ['遇到问题或想提需求怎么办？',
+    '先在车机上安装应用，停车后试几次相关场景，记下发生时间、操作和实际结果。',
+    '打开「设置 → 上报问题」，选择最接近的情况，发送日志并保留编号。想补充说明或提新需求，可连接手机端后在上报页填写。']
+], faqAt = 1;
+function faqView(action) {
+  return '<div class="faq">' + FAQ.map(function (entry, i) {
+    var open = i === faqAt;
+    return '<div class="qa' + (open ? ' current' : '') + '"><button data-do="faqToggle:' + i + '" aria-expanded="' + open + '"><span>' + entry[0] + '</span><b>' + (open ? '−' : '+') + '</b></button>'
+      + (open ? '<div class="answer"><p>' + entry[1] + '</p><p>' + entry[2] + '</p>'
+        + (i > 0 && action ? btn(action, '上报问题', 'hi') : '') + '</div>' : '') + '</div>';
+  }).join('') + '</div>';
+}
+function faqToggle(i) { faqAt = +i === faqAt ? -1 : +i; V.setup.paint(); }
+
+/** 正在运行新版，Android 装的仍是旧包。同一个包名覆盖安装，最后一步在系统里确认。 */
+function moveBody(u, car) {
+  u = u || {};
+  if (u.state === 'reload' || u.state === 'copy') {
+    return '<p class="para">' + (u.state === 'copy' ? '正在校验本机安装包' : '正在下载并校验 Megaphone 安装包' + (u.done ? '，已下载 ' + mb(u.done) : '')) + '…</p>'
+      + '<div class="foot">' + btn('up:cancel', '取消') + '</div>';
+  }
+  return '<p class="para">CarTalk 旧安装包将于 2027 年 1 月 12 日停止更新。请尽快换用「鸣野」Megaphone 安装包，继续接收更新。</p>'
+    + '<p class="para">新版已在本机。点「覆盖安装」，在系统中确认即可，设置和配对都会保留。' + (car ? '车机无法直接安装时，可先保存到 Download。' : '') + '</p>'
+    + (u.state === 'bad' && u.why ? '<p class="para">' + esc(u.why) + '</p>' : '')
+    + '<div class="foot">' + btn('up:again', '覆盖安装', 'hi') + btn('up:reload', '重新下载', '', 'down') + '</div>'
+    + '<div class="foot">' + (car ? btn('autoOp:keep', '保存到 Download') : '') + btn('close', '稍后提醒') + '</div>';
+}

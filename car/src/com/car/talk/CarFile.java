@@ -244,8 +244,9 @@ final class CarFile {
         final Line line;
         /** 后备的：同一样有别的规则听到过，就不用它 */
         final boolean spare, often;
-        /** 声浪的「跟随车速」用的：speed 实时车速（文件里写 true）、brake 刹车、gear 变速箱在几挡。空 = 不用，只拿来看 */
+        /** 声浪跟随行车。speed 实时车速，brake 刹车开关，brakePct 和 gas 踏板百分比，gear 变速箱编码，manual 手动挡序号 */
         final String live;
+        final Some manual;
         final double scale;
         /** 同一样东西的规则共用一个号：一行里先对上的那条说了算 */
         final int slot;
@@ -262,7 +263,8 @@ final class CarFile {
             line = new Line(o.optString("line"));
             spare = o.optBoolean("spare");
             often = o.optBoolean("often");
-            live = what.length() > 0 ? "" : o.optBoolean("live") ? "speed" : o.optString("live").matches("brake|gear") ? o.optString("live") : "";
+            live = what.length() > 0 ? "" : o.optBoolean("live") ? "speed" : o.optString("live").matches("brake|brakePct|gas|gear|manual") ? o.optString("live") : "";
+            manual = what.equals("gear") && o.has("manual") ? new Some(o.optString("manual")) : null;
             scale = o.optDouble("scale", 1);
             if (!(scale > 0 && scale <= 1000)) throw new IOException("倍数要在 0 到 1000 之间");
             find = o.has("find") ? safe(o, "find", "[\\w= .:-]{0,40}", "", "要找的词") : what.length() == 0 ? "" : line.name();
@@ -307,6 +309,7 @@ final class CarFile {
             if (scale != 1) o.put("scale", scale);
             if (spare) o.put("spare", true);
             if (often) o.put("often", true);
+            if (manual != null) o.put("manual", manual.text);
             if (live.length() > 0) o.put("live", live.equals("speed") ? (Object) true : live);
             if (!find.equals(what.length() == 0 ? "" : line.name())) o.put("find", find);
             if (note.length() > 0) o.put("note", note);

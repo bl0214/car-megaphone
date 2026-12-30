@@ -63,15 +63,25 @@ public class QnxClient {
         int tries = 3;
         for (int attempt = 1; attempt <= tries; attempt++) {
             close();
+            long began = System.nanoTime();
             try {
                 connectOnce();
-                if (current()) ChannelConfig.worked();
+                if (current()) {
+                    ChannelConfig.record(ChannelConfig.Result.OK, (System.nanoTime() - began) / 1000000);
+                    ChannelConfig.worked();
+                }
                 return;
             } catch (IOException e) {
                 last = e;
+                boolean full = tail().contains("in use");
+                ChannelConfig.Result result = e instanceof Authentication ? ((Authentication) e).reason
+                        : full ? ChannelConfig.Result.FULL : reached() ? ChannelConfig.Result.NO_REPLY
+                        : String.valueOf(e.getMessage()).matches("(?is).*refused.*") ? ChannelConfig.Result.REFUSED : ChannelConfig.Result.UNREACHABLE;
+                if (current()) ChannelConfig.record(result, (System.nanoTime() - began) / 1000000);
+                if (e instanceof Authentication) { close(); throw e; }
                 /* 系统写的原因里有每次都变的本机端口，去掉它，运行记录里一样的才能合并 */
                 Log.w(TAG, "连接第 " + attempt + " 次失败: " + String.valueOf(e.getMessage()).replaceFirst(" from /\\S+ \\(port \\d+\\)", ""));
-                if (tail().contains("in use")) { close(); throw new Full(); }
+                if (full) { close(); throw new Full(); }
                 if (!reached()) tries = 2;      // 地址根本不通，多试没用
                 if (attempt < tries) {
                     try { Thread.sleep(800 * attempt); }
@@ -98,6 +108,15 @@ public class QnxClient {
         Full() { super("车外系统同时登录的数量满了，关掉别的用车外喇叭的软件再试"); }
     }
 
+    private static final class Authentication extends IOException {
+        final ChannelConfig.Result reason;
+        Authentication(ChannelConfig.Result reason) { super(reason.text); this.reason = reason; }
+    }
+    /** 有的车机把账户名放在提示中间。仅识别失败类别，不保存或显示对端返回的文字。 */
+    static boolean asksForAuth(String s) {
+        return java.util.regex.Pattern.compile("(?i)\\bpassword(?:[ \\t]+for[ \\t]+[^\\r\\n:]{1,96})?[ \\t]*:").matcher(s).find();
+    }
+
     /** 现在开着的连接。完全退出时只留下收拾用的那一条，见 Rescue */
     private static final java.util.Set<Socket> OPEN = java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Socket, Boolean>());
     static volatile QnxClient last;
@@ -122,8 +141,7 @@ public class QnxClient {
         // 等 login:（个别车型直接给 root shell，没有 login 提示，这里先看一眼）
         if (!waitFor("login:", 25000)) {
             if (!waitFor("#", 500)) {
-                String t = tail();
-                throw new IOException("未收到 login 提示" + (t.isEmpty() ? "" : "：" + t));
+                throw new IOException("未收到登录提示");
             }
             Log.d(TAG, "telnet 直接进入 root shell");
             return;
@@ -131,23 +149,19 @@ public class QnxClient {
         // 车机用户名/密码可配置：坦克400 是 root 无密码，其它车型可能不同
         sendLine(ChannelConfig.user());
         if (!waitForAny(new String[]{"#", "Password:", "password:", "incorrect", "denied"}, 12000)) {
-            throw new IOException("登录后无响应：" + tail());
+            throw new IOException("未收到完整的登录响应");
         }
         String seen = new String(plain.toByteArray(), StandardCharsets.ISO_8859_1);
+        if (asksForAuth(seen) && (ChannelConfig.pass().isEmpty() || !seen.contains("Password:") && !seen.contains("password:")))
+            throw new Authentication(ChannelConfig.Result.AUTH);
         if (seen.contains("Password:") || seen.contains("password:")) {
             sendLine(ChannelConfig.pass());
             if (!waitFor("#", 12000)) {
-                String t = tail();
-                ChannelConfig.setHint("QNX 需要密码：" + t);
-                throw new IOException("root 需要密码，当前密码不匹配"
-                        + (t.isEmpty() ? "" : "（远端：" + t + "）"));
+                throw new Authentication(ChannelConfig.Result.REJECTED);
             }
         } else if (!seen.contains("#")) {
-            String t = tail();
-            ChannelConfig.setHint("登录被拒：" + t);
-            throw new IOException("login 被拒绝" + (t.isEmpty() ? "" : "（远端：" + t + "）"));
+            throw new Authentication(ChannelConfig.Result.REJECTED);
         }
-        ChannelConfig.setHint("");
         Log.d(TAG, "telnet root 登录成功 " + host + ":" + port);
     }
 
@@ -166,6 +180,7 @@ public class QnxClient {
         try {
             while (System.currentTimeMillis() < deadline) {
                 String s = new String(plain.toByteArray(), StandardCharsets.ISO_8859_1);
+                if (asksForAuth(s)) return true;
                 for (String m : markers) if (s.contains(m)) return true;
                 try { pump(); } catch (java.net.SocketTimeoutException ignore) { }
             }

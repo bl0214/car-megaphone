@@ -10,6 +10,10 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLException;
 
@@ -32,9 +36,14 @@ final class Down {
     /** 不要了 */
     volatile boolean quit;
     private volatile HttpURLConnection conn;
+    private volatile Down[] attempts;
+    private static final Pattern RANGE = Pattern.compile("bytes ([0-9]+)-([0-9]+)/([0-9]+)");
+    private static final long FALLBACK_MS = 900;
 
     void cancel() {
         quit = true;
+        Down[] current = attempts;
+        if (current != null) for (Down lane : current) lane.cancel();
         HttpURLConnection c = conn;
         if (c != null) c.disconnect();
     }
@@ -45,52 +54,174 @@ final class Down {
         return "连不上 GitHub，请换个网络";
     }
 
-    /**
-     * 下到 part 里，断过就接着下，两个地址轮着来。
-     * @param api 接口给的附件地址，没有就是空  @param web 网页那条
-     */
-    void get(String api, String web, final File part, final long size) throws IOException {
-        if (part.length() > size) part.delete();
-        done = part.length();
-        String[] from = {api, web};
-        IOException last = null;
-        for (int miss = 0, turn = from[0].length() > 0 ? 0 : 1; part.length() < size && miss < 6; ) {
-            long had = part.length();
-            final String url = from[turn];
-            try { Net.run(new Net.Job<Void>() { @Override public Void run() throws IOException { pull(url, part, size); return null; } }); }
-            catch (IOException e) { last = e; Log.w(TAG, "下到 " + part.length() + " / " + size + " 断了: " + e); }
-            if (quit) throw new Bad("");
-            if (part.length() > had) { miss = 0; continue; }       // 有进展就接着下
-            miss++;
-            if (from[0].length() > 0) turn = 1 - turn;
-            for (int i = 0; i < miss * 10 && !quit; i++) try { Thread.sleep(100); } catch (InterruptedException e) { throw new Bad(""); }
+    interface Request<T> { T read(Down lane, String address) throws IOException; }
+
+    private static final class Attempt<T> implements Runnable {
+        final Down lane;
+        final String url;
+        final Request<T> request;
+        final LinkedBlockingQueue<Attempt<T>> results;
+        T value;
+        IOException error;
+        Attempt(Down lane, String url, Request<T> request, LinkedBlockingQueue<Attempt<T>> results) {
+            this.lane = lane;
+            this.url = url;
+            this.request = request;
+            this.results = results;
         }
-        if (part.length() != size) throw last == null ? new Bad("下载未完成，请重试") : last;
+        @Override public void run() {
+            try {
+                value = Net.run(new Net.Job<T>() {
+                    @Override public T run() throws IOException { return request.read(lane, url); }
+                });
+            } catch (IOException e) { error = e; }
+            finally { results.offer(this); }
+        }
     }
 
-    private void pull(String url, File part, long size) throws IOException {
-        long had = part.length();
+    /** 正常网络只发一个请求。首选入口超过 900ms 还没读到有效内容才同时试另一条，只由胜出的连接写文件。 */
+    <T> T first(final String primary, String other, final Request<T> request) throws IOException {
+        if (quit) throw new Bad("");
+        if (primary.isEmpty() || other.isEmpty()) {
+            final String url = primary.isEmpty() ? other : primary;
+            return Net.run(new Net.Job<T>() {
+                @Override public T run() throws IOException { return request.read(Down.this, url); }
+            });
+        }
+        Down[] lanes = {new Down(), new Down()};
+        LinkedBlockingQueue<Attempt<T>> results = new LinkedBlockingQueue<>();
+        attempts = lanes;
+        Down winner = null;
+        try {
+            if (quit) throw new Bad("");
+            new Thread(new Attempt<>(lanes[0], primary, request, results), "download-1").start();
+            Attempt<T> result = null;
+            for (int waited = 0; result == null && !quit && waited < FALLBACK_MS; waited += 100)
+                result = results.poll(100, TimeUnit.MILLISECONDS);
+            if (quit) throw new Bad("");
+            if (result == null || result.error != null) {
+                new Thread(new Attempt<>(lanes[1], other, request, results), "download-2").start();
+                IOException error = result == null ? null : result.error;
+                while (!quit) {
+                    result = results.poll(100, TimeUnit.MILLISECONDS);
+                    if (result == null) continue;
+                    if (result.error == null) break;
+                    if (error != null) throw error;
+                    error = result.error;
+                }
+            }
+            if (quit || result == null) throw new Bad("");
+            winner = result.lane;
+            conn = winner.conn;
+            return result.value;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Bad("");
+        } finally {
+            for (Down lane : lanes) if (lane != winner || quit) lane.cancel();
+            attempts = null;
+        }
+    }
+
+    /** 断点续传。连续没有进展才退避，两个入口一起失败不用再等六次。 */
+    void get(final String api, final String web, final File part, final long size) throws IOException {
+        if (size <= 0) throw new Bad("下载大小不对，请重新检查更新");
+        if (part.length() > size && !part.delete()) throw new Bad("请检查存储空间");
+        done = part.length();
+        IOException last = null;
+        for (int miss = 0; part.length() < size && miss < 3; ) {
+            if (quit) throw new Bad("");
+            final long had = part.length();
+            final boolean restart = miss > 0;
+            try {
+                Body response = first(miss % 2 == 0 ? api : web, miss % 2 == 0 ? web : api, new Request<Body>() {
+                    @Override public Body read(Down lane, String url) throws IOException {
+                        return lane.body(url, had, size, restart);
+                    }
+                });
+                pull(response, part);
+            } catch (IOException e) {
+                last = e;
+                if (!quit) Log.w(TAG, "下到 " + part.length() + " / " + size + " 断了: " + e.getClass().getSimpleName());
+            }
+            if (quit) throw new Bad("");
+            if (part.length() > had) { miss = 0; continue; }
+            if (++miss == 3) break;
+            for (int i = 0; i < miss * 4 && !quit; i++) try { Thread.sleep(100); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new Bad(""); }
+        }
+        if (quit || part.length() != size) throw last == null ? new Bad("下载未完成，请重试") : last;
+    }
+
+    private static final class Body {
+        final HttpURLConnection connection;
+        final InputStream in;
+        final int first;
+        final long start, end;
+        Body(HttpURLConnection c, long start, long end, long discard) throws IOException {
+            connection = c;
+            this.start = start;
+            this.end = end;
+            in = c.getInputStream();
+            if (discard > 0) {
+                /* 服务器只给整包时，先越过已存的部分。即使中间断开，也不截掉原文件。 */
+                byte[] b = new byte[32768];
+                while (discard > 0) {
+                    int n = in.read(b, 0, (int) Math.min(discard, b.length));
+                    if (n <= 0) throw new Bad("下载中断，已保留进度");
+                    discard -= n;
+                }
+            }
+            first = in.read();
+            if (first < 0) throw new Bad("没有收到文件，请重新下载");
+        }
+    }
+
+    /** 206 的首尾与文件总长都要相符。忽略 Range 的 200 先让给另一条，二者都不支持才从头下。 */
+    private Body body(String url, long had, long size, boolean restart) throws IOException {
         HttpURLConnection c = open(this, url, "application/octet-stream", had);
         try {
-            boolean more = c.getResponseCode() == 206 && String.valueOf(c.getHeaderField("Content-Range")).startsWith("bytes " + had + "-");
-            if (had > 0 && !more) { part.delete(); had = 0; if (c.getResponseCode() == 206) return; }
-            done = had;
-            try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(part, more)) {
+            long start = 0, end = size;
+            if (c.getResponseCode() == 206) {
+                Matcher range = RANGE.matcher(String.valueOf(c.getHeaderField("Content-Range")));
+                if (!range.matches() || number(range.group(1)) != had || number(range.group(3)) != size)
+                    throw new Bad("续传位置不对，已保留进度");
+                start = had;
+                end = number(range.group(2)) + 1;
+                if (end <= start || end > size) throw new Bad("续传长度不对，已保留进度");
+            } else if (had > 0 && !restart) throw new Bad("暂时无法续传");
+            String length = c.getHeaderField("Content-Length");
+            if (length != null && number(length) != end - start) throw new Bad("下载的文件大小不对，请重试");
+            return new Body(c, had, end, had - start);
+        } catch (IOException | RuntimeException e) { c.disconnect(); throw e; }
+    }
+
+    private static long number(String s) {
+        try { return Long.parseLong(s); } catch (NumberFormatException e) { return -1; }
+    }
+
+    private void pull(Body response, File part) throws IOException {
+        try (InputStream in = response.in) {
+            if (quit) return;
+            try (OutputStream out = new FileOutputStream(part, response.start > 0)) {
+                out.write(response.first);
+                done = response.start + 1;
                 byte[] b = new byte[32768];
-                for (int n; (n = in.read(b)) > 0; ) {
-                    if (quit) return;
-                    if (done + n > size) { part.delete(); throw new Bad("下载的文件大小不对，请重试"); }
-                    o.write(b, 0, n);
+                while (!quit && done < response.end) {
+                    int n = in.read(b, 0, (int) Math.min(b.length, response.end - done));
+                    if (n <= 0) throw new Bad("下载中断，请重试");
+                    out.write(b, 0, n);
                     done += n;
                 }
             }
-        } finally { c.disconnect(); }
+        } finally { response.connection.disconnect(); }
     }
 
     /** 只连 GitHub 自己的地址，转去别处的一律不跟 */
     static boolean ours(URL u) {
         String h = u.getHost();
-        return "https".equals(u.getProtocol()) && (h.equals("api.github.com") || h.equals("github.com") || h.endsWith(".githubusercontent.com"));
+        return "https".equals(u.getProtocol()) && u.getUserInfo() == null && (u.getPort() == -1 || u.getPort() == 443)
+                && (h.equals("api.github.com") || h.equals("github.com") || h.endsWith(".githubusercontent.com"));
     }
 
     /** @param who 谁要的，它能半路断掉；空 = 没有人会来断 */
@@ -99,16 +230,21 @@ final class Down {
         for (int hop = 0; hop < 6; hop++) {
             if (!ours(u)) throw new Bad("下载地址异常，已取消");
             HttpURLConnection c = (HttpURLConnection) u.openConnection();
-            if (who != null) who.conn = c;
+            if (who != null) {
+                who.conn = c;
+                if (who.quit) { c.disconnect(); throw new Bad(""); }
+            }
             c.setInstanceFollowRedirects(false);
             c.setUseCaches(false);
-            c.setConnectTimeout(15000);
-            c.setReadTimeout(25000);
+            c.setConnectTimeout(8500);
+            c.setReadTimeout(15000);
             c.setRequestProperty("User-Agent", "CarTalk");
             c.setRequestProperty("Accept", accept);
             c.setRequestProperty("Accept-Encoding", "identity");
             if (from > 0) c.setRequestProperty("Range", "bytes=" + from + "-");
-            int code = c.getResponseCode();
+            int code;
+            try { code = c.getResponseCode(); }
+            catch (IOException | RuntimeException e) { c.disconnect(); throw e; }
             if (code == 200 || code == 206) return c;
             String to = c.getHeaderField("Location");
             c.disconnect();

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "tank500-2023-2024",
+  "name": "坦克 500（2023 / 2024 款，适配中）",
+  "short": "坦克 500",
+  "rev": 20261230,
+  "note": "同一车机型号可能用于不同年款。部分车机要求认证，暂时只在车内播放。请在上报问题时确认实际年款和动力类型。",
+  "models": ["noch sa8155_v35_p03"],
+  "speaker": {"ready": false, "locked": true},
+  "wheel": {"type": "gwm", "key": 1005},
+  "lines": [],
+  "signals": [],
+  "noise": []
+}

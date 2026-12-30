@@ -510,7 +510,7 @@ public class StreamDsp {
         this.sampleRate = sampleRate;
         vb = new StreamEnhancer.VirtualBass(sampleRate);
         frameLen = Math.max(1, sampleRate / 50);   // 20ms
-        fadeLen = Math.max(1, sampleRate * 25 / 1000);   // 25ms 片级淡入淡出
+        fadeLen = Math.max(1, sampleRate * 25 / 1000);
         hp = hpCoef(sampleRate, HP_FC);
         hpB = hpCoef(sampleRate, HP_FC);
         hpMusic = hpCoef(sampleRate, 110.0);
@@ -714,14 +714,15 @@ public class StreamDsp {
             }
             // 4. 片级淡入淡出。无缝排程按音频时长推进时间表，而 wave 打开设备
             //    的开销在 38~76ms 之间波动，开销偏小时下一片会提前出声、与上一片
-            //    尾巴叠在一起（听感就是「重复的回音」）。两端各 25ms 余弦渐变，
-            //    重叠区变成等功率交叉，既不留缝也不会听出重复。
+            //    尾巴叠在一起。现在按实际发送时间排程，喊话只需在边缘消掉爆音，
+            //    否则每 480ms 都有 50ms 被压低。其他旧通道保留原来的渐变。
+            int edge = cleaned ? Math.max(1, fadeLen / 5) : fadeLen;
             double g = 1.0;
-            if (!continuous && i < fadeLen) {
-                if (!firstPiece) g = sinRamp(i, fadeLen);
+            if (!continuous && i < edge) {
+                if (!firstPiece) g = sinRamp(i, edge);
             }
-            if (!continuous && i >= n - fadeLen) {
-                double gOut = sinRamp(n - 1 - i, fadeLen);
+            if (!continuous && i >= n - edge) {
+                double gOut = sinRamp(n - 1 - i, edge);
                 if (gOut < g) g = gOut;
             }
 

@@ -224,7 +224,7 @@ final class Host {
             }
             case "me/thanks": {
                 if (!ui.canSave()) return CarLink.err("请允许存储权限后重试");
-                try (java.io.InputStream in = Own.open("ui/thanks.png")) { hub.files.album(in, "车外喊话赞赏码.png"); }
+                try (java.io.InputStream in = Own.open("ui/thanks.png")) { hub.files.album(in, "鸣野赞赏码.png"); }
                 return ok();
             }
             /* 车型配置：online 网上有哪些 / fetch 取一份 / open 刚挑的那个文件 / save 存进「下载」 / share 发给别人。是不是真的配置由车机核对 */
@@ -246,7 +246,7 @@ final class Host {
 
     /**
      * 软件更新：check 查一次 / go 更新，车机的下好就传过去，big = 要带全部音色的 / cancel 不下了 / later 忽略 / skip 忽略此版本 /
-     * now 不等了，马上换 / install 走系统安装器 / again 把现在这一版重新安装一次 / push 再传一次给车机 / shown 界面画出来了
+     * now 不等了，马上换 / install 走系统安装器 / again 把现在这一版重新安装一次 / moved 请换新安装包的提示看过了 / push 再传一次给车机 / shown 界面画出来了
      */
     private JSONObject up(JSONObject b, Update u) throws JSONException {
         switch (b.optString("op")) {
@@ -258,6 +258,7 @@ final class Host {
             case "cancel": u.cancel(); break;
             case "later": u.later(); break;
             case "skip": u.skip(); break;
+            case "moved": u.moved(); break;
             case "now":
                 hub.singer.on(false);
                 hub.talker.always(false);
@@ -265,7 +266,7 @@ final class Host {
                 Again.now(hub.swap);
                 break;
             case "install": ui.install(false); break;
-            case "again": ui.again(); break;
+            case "again": case "reload": ui.again("reload".equals(b.optString("op"))); break;
             case "push": {
                 File f = hub.cars.ready();
                 if (f == null) return CarLink.err("安装包不存在，请重新下载");

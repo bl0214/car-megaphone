@@ -22,6 +22,9 @@ final class Revs {
     volatile double road = -1;
     /** 跟着车速时，车上还读得到的。挡杆：0 不知道，1 P，2 R，3 N，4 D；变速箱在第几挡，0 = 不知道；刹车踩没踩，-1 = 不知道 */
     volatile int lever, real, foot = -1;
+    /** 踏板百分比。-1 表示没有实测值，foot 只表示刹车开关。 */
+    volatile int throttle = -1, brakePct = -1;
+    volatile boolean manual;
     private volatile int asked;
     private volatile boolean start, stop;
 
@@ -71,6 +74,9 @@ final class Revs {
         lever = r.lever;
         real = r.real;
         foot = r.foot;
+        throttle = r.throttle;
+        brakePct = r.brakePct;
+        manual = r.manual;
         if (r.state != ON) return;
         state = ON;
         kmh = r.kmh;
@@ -91,7 +97,7 @@ final class Revs {
         return mode != FOLLOW ? m.top[i] : n == 1 ? 170 : 28 + 142.0 * i / (n - 1);
     }
     /** 实车真的在几挡读得到，就照它的换。电车只有一个挡，不跟 */
-    private boolean along() { return mode == FOLLOW && real > 0 && lever != 2 && m.top.length > 1; }
+    private boolean along() { return mode == FOLLOW && real > 0 && real <= 9 && lever != 2 && m.top.length > 1; }
     /** 实车平常开，各挡到多少车速升挡。2～5 挡是坦克 400 行车日志里看出来的，别的按比例推 */
     private static final double[] RISE = {17, 30, 39.5, 52, 71, 95, 125, 165, 215};
     /** 照实车的挡位和车速，该是红线的几成。实车一两千转就升挡，照搬没意思，抬高一些；越接近红线涨得越慢，不会顶在断油上 */
@@ -302,7 +308,9 @@ final class Revs {
         double a = (smooth - was) / 3.6 / dt;
         seen += (a - seen) * Math.min(1, dt / 0.22);
         double cruise = kmh < 2 ? 0 : 0.13 + kmh * 0.0011, need = cruise + seen / 3.2;
-        if (seen < -0.35 || foot == 1 || lever == 1 || lever == 3) need = 0;
+        if (throttle >= 0 && throttle <= 100) need = throttle / 100.0;
+        else if (seen < -0.35) need = 0;
+        if ((brakePct >= 0 ? brakePct > 0 : foot == 1) || lever == 1 || lever == 3) need = 0;
         est += (Math.max(0, Math.min(1, need)) - est) * Math.min(1, dt / 0.12);
     }
 

@@ -116,6 +116,11 @@ public class FloatBallService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         goForeground();
         if (Rescue.away(this)) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
+        if (intent != null && STOP_ROAR.equals(intent.getAction()) && Howl.playing()) {
+            Howl.get(this).emergency();
+            goForeground();
+            redraw();
+        }
         boolean boot = intent != null && intent.getBooleanExtra("boot", false);
         boolean ball = sp.getBoolean("ball", true) && (!boot || sp.getBoolean("autostart", false));
         boolean scenes = Scenes.get(this).anyOn();
@@ -128,7 +133,7 @@ public class FloatBallService extends Service {
             else addBall();
         }
         if (!sp.getBoolean("ball", true)) removeBall();
-        if (!ball && !scenes && !phone && !key) { stopForeground(true); stopSelf(); }
+        if (!ball && !scenes && !phone && !key && !Howl.playing()) { stopForeground(true); stopSelf(); }
         else TalkHost.get(this).standby();
         return START_STICKY;
     }
@@ -148,12 +153,16 @@ public class FloatBallService extends Service {
         NotificationChannel ch = new NotificationChannel("cartalk_ball", "后台运行", NotificationManager.IMPORTANCE_MIN);
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
-        startForeground(20261129, new Notification.Builder(this, "cartalk_ball")
+        boolean roar = Howl.playing();
+        Notification.Builder notice = new Notification.Builder(this, "cartalk_ball")
                 .setSmallIcon(Own.icon(this))
-                .setContentTitle("车外喊话正在运行")
-                .setContentText("悬浮球、场景音、手机连接、方向盘按键需要后台运行")
-                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, BoardActivity.class), 0))
-                .setOngoing(true).build());
+                .setContentTitle(roar ? "鸣野 · 声浪正在播放" : "鸣野正在运行")
+                .setContentText(roar ? "点「停止声浪」可立即关闭" : "悬浮球、场景音、手机连接、方向盘按键需要后台运行")
+                .setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, BoardActivity.class), PendingIntent.FLAG_IMMUTABLE))
+                .setOnlyAlertOnce(true).setOngoing(true);
+        if (roar) notice.addAction(0, "停止声浪", PendingIntent.getService(this, 1,
+                new Intent(this, FloatBallService.class).setAction(STOP_ROAR), PendingIntent.FLAG_IMMUTABLE));
+        startForeground(20261129, notice.build());
     }
 
     // ---------------------------------------------------------------- 球
@@ -289,14 +298,15 @@ public class FloatBallService extends Service {
     // ---------------------------------------------------------------- 状态与绘制
 
     private static final int NONE = -2, MIC = -1;
-    private static final int IDLE = 0, WAIT = 1, TALK = 2, SOUND = 3, REC = 4;
+    private static final int IDLE = 0, WAIT = 1, TALK = 2, SOUND = 3, REC = 4, ROAR = 5;
+    private static final String STOP_ROAR = "com.car.talk.STOP_ROAR";
 
     private int state() {
         if (RecShout.get(this).state() == RecShout.RECORDING) return REC;
         BallTalk t = BallTalk.CURRENT;
         /* 松手播出时还在录，车外没有声音，和录音一样是白的 */
         if (BallTalk.isLive() && t != null) return t.deferred() ? REC : t.isStarted() ? TALK : WAIT;
-        return ExtPlayer.get().busy() ? SOUND : IDLE;
+        return Howl.playing() ? ROAR : ExtPlayer.get().busy() ? SOUND : IDLE;
     }
 
     /** 正在放的是旁边的第几句；不是就返回 -1 */
@@ -313,9 +323,10 @@ public class FloatBallService extends Service {
             int s = state();
             MusicEngine m = MusicEngine.peek();
             String now = s + "|" + (m != null && m.claims());
-            boolean moving = s != IDLE;
+            boolean moving = s != IDLE && s != ROAR;
+            if (!now.equals(shown)) orb.setContentDescription(s == ROAR ? "停止声浪" : "鸣野悬浮球");
             if (moving || !now.equals(shown)) {
-                orb.setAlpha(moving ? 1 : idleAlpha);
+                orb.setAlpha(s == IDLE ? idleAlpha : 1);
                 orb.invalidate();
             }
             shown = now;
@@ -343,7 +354,7 @@ public class FloatBallService extends Service {
             line.setStrokeCap(Paint.Cap.ROUND);
             text.setTextAlign(Paint.Align.CENTER);
             text.setTypeface(Typeface.DEFAULT_BOLD);
-            setContentDescription("车外喊话悬浮球");
+            setContentDescription("鸣野悬浮球");
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -361,7 +372,7 @@ public class FloatBallService extends Service {
             for (int i = 0; i < words; i++) word(c, spots[i], names[i], card, i == on, i == pressed);
 
             /* 上得快下得慢，外圈才不会一闪一闪 */
-            float lv = s == IDLE || s == SOUND ? 0 : LiveMeter.level();
+            float lv = s == IDLE || s == SOUND || s == ROAR ? 0 : LiveMeter.level();
             level = lv > level ? lv : level * 0.8f;
             if (level > 0.03f) {
                 fill.setColor(s == REC ? 0x80FFFFFF : 0x80FF6A13);
@@ -372,7 +383,7 @@ public class FloatBallService extends Service {
             c.scale(k, k, cx, cy);
             Bitmap pic = s == IDLE || s == SOUND && on >= 0 ? BallPic.get(FloatBallService.this) : null;
             boolean loud = s == TALK || s == SOUND && on < 0;
-            fill.setColor(loud ? ORANGE : s == REC ? WHITE : card ? CELL : DARK);
+            fill.setColor(s == ROAR ? 0xFFBC2636 : loud ? ORANGE : s == REC ? WHITE : card ? CELL : DARK);
             c.drawCircle(cx, cy, R, fill);
             if (pic != null) {
                 r.set(cx - R, cy - R, cx + R, cy + R);
@@ -387,7 +398,14 @@ public class FloatBallService extends Service {
                 c.drawCircle(cx, cy, R - w / 2, line);
             }
             int ink = loud || s == REC ? INK : s == WAIT ? ORANGE : WHITE;
-            if (loud && s == SOUND) {
+            if (s == ROAR) {
+                fill.setColor(WHITE);
+                r.set(cx - R * .23f, cy - R * .56f, cx + R * .23f, cy - R * .10f);
+                c.drawRoundRect(r, R * .06f, R * .06f, fill);
+                text.setColor(WHITE);
+                text.setTextSize(R * .41f);
+                c.drawText("停声浪", cx, cy + R * .48f, text);
+            } else if (loud && s == SOUND) {
                 fill.setColor(ink);
                 r.set(cx - R * 0.3f, cy - R * 0.3f, cx + R * 0.3f, cy + R * 0.3f);
                 c.drawRoundRect(r, R * 0.07f, R * 0.07f, fill);
@@ -444,7 +462,7 @@ public class FloatBallService extends Service {
     private final class Touch implements View.OnTouchListener {
         private float downX, downY;
         private int startX, startY;
-        private boolean moved, held;
+        private boolean moved, held, stopRoar;
         private long lastTap;
 
         private final Runnable hold = new Runnable() {
@@ -475,7 +493,13 @@ public class FloatBallService extends Service {
                     startY = lp.y;
                     moved = held = false;
                     orb.pressed = hit(e.getX(), e.getY());
+                    stopRoar = orb.pressed == MIC && state() == ROAR;
                     orb.invalidate();
+                    if (stopRoar) {
+                        ui.removeCallbacks(tap);
+                        lastTap = 0;
+                        return true;
+                    }
                     /* 车外正在响时按住：松手播出可以接着说下一句，别的方式松手就停 */
                     if (orb.pressed == MIC && (state() == IDLE || state() == SOUND && !TalkHost.get(FloatBallService.this).recMode())) ui.postDelayed(hold, HOLD_MS);
                     return true;
@@ -505,7 +529,11 @@ public class FloatBallService extends Service {
                     if (held) endHold();
                     else if (moved) dropped();
                     else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                        if (on == MIC) tapped();
+                        if (stopRoar) {
+                            if (Howl.playing()) Howl.get(FloatBallService.this).emergency();
+                            Log.did("悬浮球", "紧急关闭声浪");
+                            redraw();
+                        } else if (on == MIC) tapped();
                         else if (on >= 0) { Log.did("悬浮球", "点第 " + (on + 1) + " 句"); TalkHost.get(FloatBallService.this).tap(refs[on]); redraw(); }
                     }
                     return true;
@@ -549,6 +577,7 @@ public class FloatBallService extends Service {
         Log.did("悬浮球", "点一下" + (s == TALK || s == WAIT ? "，正在喊话" : s == SOUND ? "，车外正在响" : s == REC ? "，正在录" : ""));
         BallTalk t = BallTalk.CURRENT;
         if (BallTalk.isLive() && t != null && "phone".equals(t.src()) || s == TALK || s == WAIT) { TalkHost.get(this).stopTalk(); return; }
+        if (s == ROAR) { Howl.get(this).emergency(); return; }
         if (s == SOUND) { TalkHost.get(this).stopSound(); return; }
         if (s == REC) { endHold(); return; }
         TalkHost h = TalkHost.get(this);

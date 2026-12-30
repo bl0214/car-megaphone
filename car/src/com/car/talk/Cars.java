@@ -32,7 +32,7 @@ final class Cars {
     private static final String TAG = "Cars", KEY = "car_file", MENDED = "car_mended", FITTED = "car_fitted";
     /** 没选过的用它，车机型号对得上别的，第一次打开时换过去，见 {@link #mend}；没有适配过的车用 OTHER */
     private static final String FIRST = CarFile.FIRST, OTHER = "stock";
-    private static final String[] BUILT = {FIRST, "tank300-2025", OTHER};
+    private static final String[] BUILT = {FIRST, "tank300-2025", "tank500-2023-2024", OTHER};
     private static final int MOST = 30;
 
     private static volatile CarFile now;

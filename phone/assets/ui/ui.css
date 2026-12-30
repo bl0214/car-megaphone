@@ -36,7 +36,7 @@ body.pic.light #sheet{--s1:#FFFFFF;--s2:#DFE2E6;--s3:#BFC5CC;--line:#D3D7DC;--t2
 
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
 html,body{height:100%;overflow:hidden}
-body{display:flex;flex-direction:column;background:var(--bg);color:var(--t1);font:400 .16rem/1.45 sans-serif}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--t1);font:400 .16rem/1.45 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}
 button,input{font:inherit;color:inherit;border:0;background:none;outline:0}
 input{-webkit-user-select:text;user-select:text}
 svg{display:block;fill:currentColor}
@@ -547,3 +547,13 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 #toast button{flex:none;width:.5rem;height:.5rem;margin:-.08rem -.14rem -.08rem auto;padding:0;background:none;color:inherit;display:flex;align-items:center;justify-content:center;pointer-events:none}
 #toast.show button{pointer-events:auto}
 #toast.warn button svg{width:.2rem;height:.2rem;margin:0}
+
+/* 常见问题 */
+.qa{border-bottom:1px solid var(--line)}
+.qa>button{display:flex;align-items:center;width:100%;min-height:.60rem;padding:.12rem 0;font-size:.17rem;line-height:1.4;text-align:left;white-space:normal}
+.qa>button span{flex:1;min-width:0}
+.qa>button b{margin-left:.12rem;font:500 .25rem/1 sans-serif;color:var(--t2)}
+.qa.current>button span{font-family:H,sans-serif;font-weight:700}
+.qa .answer{font-size:.15rem;line-height:1.65;color:var(--t2);padding-bottom:.14rem}
+.qa .answer p+p{margin-top:.1rem}
+.qa .answer .btn{margin-top:.12rem}

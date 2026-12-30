@@ -64,6 +64,25 @@ final class CarLog {
     /** 刹车踩没踩（0、1）；变速箱在第几挡：0 没挂上，1～9，{@link #BACK} 倒挡。-1 = 还没听到过 */
     volatile int foot = -1, cog = -1;
     static final int BACK = -8;
+    volatile int gas = -1, brake = -1;
+    volatile boolean manual;
+    volatile long gasAt, brakeAt, paceAt, speedAt, liveAt;
+    private boolean leverSeen;
+
+    static int percent(double v) { return v >= 0 && v <= 100 ? (int) Math.round(v) : -1; }
+    static boolean recent(long at, long now, long limit) { return at > 0 && now >= at && now - at <= limit; }
+    /** 标准 Android 挡位是位标志。8 是 D，16 起才有序号。 */
+    static int numbered(int g) {
+        return g >= 16 && g <= 4096 && (g & (g - 1)) == 0 ? Integer.numberOfTrailingZeros(g) - 3 : -1;
+    }
+    /** 挡杆的 P/R/N 优先于变速箱尚未更新的挡位。只有明确选择了 1～9 挡，才显示 M。 */
+    static int selected(int selector, int actual) {
+        return selector == 1 || selector == 2 || selector == 4 || selector == 8 || numbered(selector) > 0 ? selector : actual;
+    }
+    static int forward(int selector, int actual) {
+        if (selector == 1 || selector == 2 || selector == 4) return -1;
+        return numbered(actual) > 0 ? numbered(actual) : numbered(selector);
+    }
     /** 开起来看出来的：停着时是 0、跑起来是 3，那就是 P R N D 按 0 1 2 3 排 */
     volatile boolean prnd;
     /** 听懂过哪几种 */
@@ -103,13 +122,26 @@ final class CarLog {
         boolean on = is.equals("on");
         switch (r.what) {
             case "":
-                if (r.live.length() > 0) live(r.live, CarFile.value(v) * r.scale);
+                if (r.live.length() > 0) live(r.live, CarFile.value(v) * r.scale, now);
                 show(r.show, r.unit, CarFile.neat(v, r.scale), now);
                 return false;
-            case "speed": speed((float) (CarFile.value(v) * r.scale)); return know("speed");
+            case "speed":
+                float summary = (float) (CarFile.value(v) * r.scale);
+                if (!(summary >= 0 && summary < 500)) return false;
+                if (!recent(paceAt, now, 1500)) {
+                    speed(summary);
+                    pace = summary;
+                }
+                speedAt = liveAt = now;
+                return know("speed");
             case "battery": return battery((int) Math.round(CarFile.value(v) * r.scale));
             case "gear":
-                if (!r.bare() && is.length() == 0) return false;
+                if (r.bare() ? leverSeen : is.length() == 0) return false;
+                if (!r.bare()) {
+                    leverSeen = true;
+                    manual = r.manual != null && r.manual.has(v);
+                    if (!"D".equals(is)) cog = -1;
+                }
                 gear = v;
                 return know(r.bare() ? "gear" : "lever");
         }
@@ -131,11 +163,28 @@ final class CarLog {
     }
 
     /** 变速箱报的数：0 没挂上，1～7 前进挡，8 是倒挡，所以第 8、9 挡应该是 9、10（还没在实车上见过） */
-    private void live(String what, double v) {
+    private void live(String what, double v, long now) {
         int n = (int) Math.round(v);
-        if (what.equals("speed")) pace = kmh = (float) v;          // 另一条车速半分钟才报一次，场景也用这个新的
-        else if (what.equals("brake")) foot = n > 0 ? 1 : 0;
-        else cog = n < 0 || n > 10 ? -1 : n < 8 ? n : n == 8 ? BACK : n - 1;
+        liveAt = now;
+        switch (what) {
+            case "speed":
+                if (v >= 0 && v < 500) { pace = kmh = (float) v; speedAt = paceAt = now; }
+                break;
+            case "brake": foot = v == 0 || v == 1 ? n : -1; break;
+            case "brakePct": brake = percent(v); brakeAt = now; break;
+            case "gas": gas = percent(v); gasAt = now; break;
+            case "manual":
+                manual = n >= 1 && n <= 9 && n == v;
+                cog = manual ? n : -1;
+                break;
+            case "gear":
+                cog = n < 0 || n > 10 || n != v ? -1 : n < 8 ? n : n == 8 ? BACK : n - 1;
+                break;
+        }
+    }
+
+    int pedal(boolean accelerator, long now) {
+        return recent(accelerator ? gasAt : brakeAt, now, 1500) ? (accelerator ? gas : brake) : -1;
     }
 
     /** 这一处开没开着，空 = 还没听到过 */
@@ -188,7 +237,13 @@ final class CarLog {
 
     private boolean power(int v) {
         power = v;
-        if (power == 0) { kmh = pace = 0; foot = cog = -1; belted = null; }      // 仪表灭了，下一趟重新听
+        if (power == 0) {
+            kmh = pace = 0;
+            foot = cog = gas = brake = -1;
+            speedAt = paceAt = liveAt = gasAt = brakeAt = 0;
+            leverSeen = manual = false;
+            belted = null;
+        }
         return know("power");
     }
 
@@ -225,7 +280,14 @@ final class CarLog {
     synchronized boolean flashing(long now) { return !left.quiet(now) || !right.quiet(now); }
 
     /** 连接断过，灯灭了那一行可能没听到 */
-    synchronized void lost() { left.clear(); right.clear(); }
+    synchronized void lost() {
+        left.clear();
+        right.clear();
+        /* 重连后先听新的状态摘要，旧踏板和挡位不再参与声浪。 */
+        leverSeen = manual = false;
+        foot = cog = gas = brake = -1;
+        speedAt = paceAt = liveAt = gasAt = brakeAt = 0;
+    }
 
     private static final class Lamp {
         /** 一闪一闪的灯，亮这么久还没灭，是灭的那一行没听到（车断电了、日志断了），不能当它一直亮着 */

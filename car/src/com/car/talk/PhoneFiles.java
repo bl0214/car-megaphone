@@ -74,7 +74,7 @@ final class PhoneFiles {
         if ("pic".equals(kind) && size > 30 * MB) throw new IOException("图片超过 30 MB");
         if ("bg".equals(kind) && size > 320 * MB) throw new IOException("视频太大，请剪短");
         if ("song".equals(kind) && size > 1024 * MB) throw new IOException("超过 1 GB");
-        if ("update".equals(kind) && size > 200 * MB) throw new IOException("这不是「车外喊话」的安装包");
+        if ("update".equals(kind) && size > 200 * MB) throw new IOException("这不是「鸣野」的安装包");
         if ("pack".equals(kind) && size > Pack.ALL) throw new IOException("超过 " + Pack.ALL / MB + " MB");
     }
 
@@ -140,7 +140,7 @@ final class PhoneFiles {
         String ext = dot > 0 && n.length() - dot < 12 ? n.substring(dot) : "", base = n.substring(0, n.length() - ext.length());
         if (base.length() > 80) base = base.substring(0, 80);
         File dir = downloads();
-        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("车机端没有存储权限，请在车机上打开「车外喊话」并允许");
+        if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("车机端没有存储权限，请在车机上打开「鸣野」并允许");
         if (dir.getUsableSpace() < size + 200 * MB) throw new IOException("车机存储空间不足");
         File part = new File(dir, "." + System.nanoTime() + ".part"), f = new File(dir, base + ext);
         for (int i = 2; f.exists(); i++) f = new File(dir, base + " " + i + ext);     // 同名的不覆盖
@@ -219,10 +219,10 @@ final class PhoneFiles {
                 size = made.length();
                 name = made.getName();
             } else if ("log".equals(kind)) {
-                File f = LogPack.make(c, "");
-                in = new FileInputStream(f);
-                size = f.length();
-                name = f.getName();
+                made = LogPack.make(c, "");
+                in = new FileInputStream(made);
+                size = made.length();
+                name = "logs.zip";
             } else {
                 File f = find(c, kind, name);
                 in = new FileInputStream(f);
@@ -242,8 +242,8 @@ final class PhoneFiles {
                 left -= k;
             }
         } finally {
-            in.close();
-            if (made != null) made.delete();
+            try { in.close(); }
+            finally { if (made != null) made.delete(); }
         }
     }
 

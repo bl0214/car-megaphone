@@ -42,7 +42,7 @@ public class PureCheck {
         if (only.isEmpty() || only.equals("runs")) runs();
         if (only.isEmpty() || only.equals("long")) tooLong();
         if (only.isEmpty() || only.equals("fit")) fit();
-        if (only.isEmpty() || only.equals("said")) { said(); latest(); }
+        if (only.isEmpty() || only.equals("said")) { said(); latest(); packets(); }
         if (only.isEmpty() || only.equals("fuse")) { fuse(); autoOff(); often(); }
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
@@ -104,6 +104,20 @@ public class PureCheck {
         check(longer[2] <= 90 && longer[1] <= 45, String.format("倒车音挑了一首歌，信号卡住：%d 秒后停，一共响 %d 秒", longer[2], longer[1]));
         check(turn[2] <= 20 && turn[1] <= 20, String.format("转向灯一直开着：%d 秒后停，响了 %d 秒", turn[2], turn[1]));
         check(Fuse.gap(Fuse.REVERSE_MS, 8000, 9000, 4000, 0) == 0, "平常倒车，一遍接一遍不打折");
+        for (int ms : new int[]{3500, 11170, 20000}) {
+            Fuse.reset();
+            long at = 1000000, rang = 0, hottest = 0;
+            for (int n = 0; n < 60; n++) {
+                Fuse.ring(ms, at);
+                at += ms;
+                rang += ms;
+                hottest = Math.max(hottest, Fuse.heat(at));
+                at += Fuse.sceneGap(rang, ms, 0);
+            }
+            check(hottest < Fuse.FULL_MS + ms && Fuse.sceneGap(rang, ms, 0) == 2 * ms,
+                    "双闪连放 60 遍，持续放慢后不积热，单遍 " + ms + "ms，最多记到 " + hottest + "ms");
+        }
+        check(Fuse.sceneGap(11170, 11170, 0) == 0, "上传的 11.17 秒双闪音，第二遍不用等");
         Fuse.reset();
     }
 
@@ -346,6 +360,46 @@ public class PureCheck {
         check(got.size() == 1 && got.get(0).length == 1920 * MS, "一片将近一秒的，开口前留一片"); got.clear();
         y.go(70000, true, true); s.cut();
         check(got.size() == 1 && got.get(0).length == 60000 * MS, "一句最长留 60 秒");
+    }
+
+    static void packets() throws Exception {
+        final List<byte[]> sent = new ArrayList<>();
+        final List<Boolean> voiced = new ArrayList<>();
+        LiveTalk.Packets p = new LiveTalk.Packets() {
+            @Override void send(byte[] b, int hz, boolean v) { sent.add(b); voiced.add(v); }
+        };
+        // 重采样首包少 28 字节。一包跨两片，后一片仍要记为有声音。
+        byte[] raw = new byte[480 * 16 * 3 + 70];
+        new java.util.Random(1).nextBytes(raw);
+        for (int i = 0; i < raw.length;) {
+            int end = Math.min(raw.length, i + 96 * 16 - (i == 0 ? 28 : 0));
+            p.put(Arrays.copyOfRange(raw, i, end), 8000, i <= 480 * 16 && end > 480 * 16);
+            i = end;
+        }
+        p.flush();
+        java.io.ByteArrayOutputStream joined = new java.io.ByteArrayOutputStream();
+        for (byte[] b : sent) joined.write(b);
+        check(sent.size() == 4 && joined.size() == 3 * 480 * 16 + 48 * 16
+                && voiced.equals(Arrays.asList(true, true, false, false))
+                && Arrays.equals(raw, Arrays.copyOf(joined.toByteArray(), raw.length)), "手机重采样零头跨片保留，只在句末补到 48ms，采样不丢不重");
+        long launch = 0, gap = 0;
+        int[] took = {268, 268, 321, 334, 315, 318};
+        for (int i = 0; i < took.length; i++) {
+            long ready = (i + 1L) * LiveTalk.VOICE_MS + took[i];
+            long at = LiveTalk.nextLaunchTime(launch, LiveTalk.VOICE_MS, ready);
+            if (i == 0) at = Math.max(1037, at + LiveTalk.CUSHION_MS);
+            if (i > 0) gap += Math.abs(at - launch - LiveTalk.VOICE_MS);
+            launch = at;
+        }
+        check(gap == 0, "回放实车首片和上传耗时，第三片不再多等，前六片没有排程空隙");
+        Said a = new Said();
+        byte[] one = new byte[96 * 16];
+        a.put(one, true, 100);
+        check(a.take(one.length, 160) != null && a.take(one.length, 256) == null, "首句仍按低延时启动");
+        a.put(one, true, 320);
+        a.put(one, true, 330);
+        check(a.take(one.length, 380) == null && a.take(one.length, 470) != null && a.cuts() == 1, "Wi-Fi 成批到达，断过以后增加一小段缓冲");
+        check(a.rest().length == one.length, "降级播放时能取回所有未播放的声音");
     }
 
     /** 声浪排队：一直响着，晚了要自己跳到最新的，跳的地方不能有「哒」一声 */
@@ -825,6 +879,10 @@ public class PureCheck {
 
     static void wav() throws Exception {
         System.out.println("== wav");
+        check(CabinAudio.need(false, false, 0) && !CabinAudio.need(false, true, 0) && CabinAudio.need(true, true, 0)
+                && !CabinAudio.need(true, false, 2), "车内默认不打断音乐，兼容模式申请临时焦点，通话中不申请");
+        check(LocalSpeaker.pad(800, 6400) == 5600 && LocalSpeaker.pad(8000, 6400) == 0, "短提示音补足启动缓冲，长录音不额外拖尾");
+        check(java.util.Arrays.equals(LocalSpeaker.stereo(new byte[]{1, -2, 3, 4}), new byte[]{1, -2, 1, -2, 3, 4, 3, 4}), "车内兼容模式左右声道同相");
         Object[][] all = {
                 {"44.1k 立体声 16 位", 1, 44100, 2, 16, false, false, null}, {"48k 单声道 24 位", 1, 48000, 1, 24, false, true, null},
                 {"96k 立体声 32 位浮点", 3, 96000, 2, 32, true, false, null}, {"16k 32 位整数", 1, 16000, 1, 32, false, false, null},
@@ -1161,6 +1219,23 @@ public class PureCheck {
         check(r.startsWith("door@5") && !r.contains("door@9"), "停着开门才提醒：" + r);
 
         l = new SceneLogic();
+        l.powerSure = true;
+        a = snap(1, "D", 50, 4, true); b = snap(5, "D", 50, 1, true); c = snap(5, "", 50, 1, true); d = snap(6, "", 0, 1, true);
+        c.now += 80; c.open = Arrays.asList("doorfl"); d.door = true; d.open = Arrays.asList("doorfl", "doorfr");
+        r = play(l, a, b, c, d);
+        check(r.equals("off@5 door@5"), "刚断电仪表停报、上次车速还在，按独立门信号只响一次：" + r);
+        l = new SceneLogic(); l.powerSure = true;
+        c.open = Arrays.asList("trunk", "winfl"); d.now = 18000;
+        check(play(l, a, b, c, d).equals("off@5"), "尾门和车窗不算开车门，过时的首帧也不补");
+        l = new SceneLogic(); l.powerSure = true;
+        b.open = Arrays.asList("doorrr"); c.open = b.open;
+        check(play(l, a, b, c).equals("door@5 off@5"), "断电与开门在同一帧");
+        l = new SceneLogic(); l.powerSure = true;
+        b.open = java.util.Collections.emptyList();
+        l.settle(b);
+        check(play(l, c).isEmpty(), "重连后的未知门状态不补响");
+
+        l = new SceneLogic();
         a = snap(0, "D", 20, 4, true); b = snap(5, "D", 20, 4, true); c = snap(9, "D", 20, 4, true); d = snap(12, "D", 60, 4, true);
         a.turn = 0; b.turn = 2; c.turn = 1; d.turn = 1;
         r = play(l, a, b);
@@ -1173,6 +1248,21 @@ public class PureCheck {
         b = snap(200, "N", 0, 4, true); b.hazard = false; c = snap(201, "N", 0, 4, true); c.hazard = true;
         r = play(new SceneLogic(), a, b, c);
         check(r.equals("start@0 hazard@201 neutral@201"), "刚开机就通着电算启动，空挡、双闪也认：" + r);
+        l = new SceneLogic();
+        l.step(b);
+        boolean blinking = true;
+        int fires = 0;
+        for (int sec = 201; sec <= 325; sec++) {
+            c = snap(sec, "P", 0, 4, true);
+            c.hazard = true;
+            if (l.step(c).contains("hazard")) fires++;
+            blinking &= holds(l, "hazard");
+        }
+        boolean stale = l.holds("hazard", c.now + 5000);
+        c = snap(326, "P", 0, 4, true);
+        c.hazard = false;
+        l.step(c);
+        check(blinking && fires == 1 && !stale && !holds(l, "hazard"), "双闪连续两分钟只启动一次，关灯或失去读数即停");
         r = play(new SceneLogic(), snap(0, "P", 0, 4, true), snap(9, "P", 0, 4, true));
         check(r.isEmpty(), "开着车时重开软件，不当成启动" + r);
         belt();
@@ -1752,6 +1842,11 @@ public class PureCheck {
         boolean early = Boolean.TRUE.equals(h.state(t));
         t = blink(new Sig[]{h, h}, new int[]{0, 1}, t + 350, 3);
         check(!early && Boolean.TRUE.equals(h.state(t)) && Boolean.FALSE.equals(h.state(t + 1500)), "两盏一起闪够 2.5 秒才算，停了就算关掉");
+        Sig hz = new Sig("hazard", "log:a hazard:#@0", "1", "0", false, 0, 1);
+        hz.set(0, "1", t);
+        boolean lost = !hz.recent(t + 91000);
+        hz.set(0, "1", t + 89000);
+        check(lost && hz.recent(t + 91000), "学过的双闪开关不能用旧读数一直响，相同的新读数仍算数");
 
         Sig d = new Sig("door", "log:a door opened@*", "*", "", false, 3000, 1), p = new Sig("door", "prop:16400b00:1", "1", "0", false, 0, 1), s = new Sig("door", "log:a door #@0", "1", "0", true, 0, 1);
         check(d.known(1) == Boolean.FALSE && p.known(1) == null && s.known(1) == null && d.set(0, "*", 5000) && Boolean.TRUE.equals(d.state(5100)) && Boolean.FALSE.equals(d.state(8001)), "只在开门时打一行的：听到算开，过 3 秒算关；属性和反复打印的，没读到就是不知道");

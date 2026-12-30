@@ -250,18 +250,15 @@ public final class ChannelProbe {
                 writeLine(out, ChannelConfig.user());
                 String afterUser = readUntil(in, out, plain,
                         new String[]{"#", "Password:", "password:"}, 3500);
-                if (afterUser.contains("Password:") || afterUser.contains("password:")) {
-                    writeLine(out, ChannelConfig.pass());
-                    String afterPass = readUntil(in, out, plain, new String[]{"#"}, 3500);
-                    if (!afterPass.contains("#")) {
-                        o.put("state", "need_password");
-                        o.put("hint", tail(afterPass));
-                        o.put("ms", System.currentTimeMillis() - t0);
-                        return o;
-                    }
+                if (QnxClient.asksForAuth(afterUser)) {
+                    // 发现的设备并非已配置的目标，不能把保存的密码发给它。
+                    o.put("state", "need_password");
+                    o.put("hint", ChannelConfig.Result.AUTH.text);
+                    o.put("ms", System.currentTimeMillis() - t0);
+                    return o;
                 } else if (!afterUser.contains("#")) {
                     o.put("state", "login_refused");
-                    o.put("hint", tail(afterUser));
+                    o.put("hint", ChannelConfig.Result.REJECTED.text);
                     o.put("ms", System.currentTimeMillis() - t0);
                     return o;
                 }

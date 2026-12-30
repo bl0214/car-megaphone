@@ -157,7 +157,7 @@ public final class Pair {
 
     private static Map<String, String> get(Wire w) throws IOException {
         Wire.Msg m = w.read();
-        if (m.type != Wire.HELLO || m.data.length > 4096) throw new IOException("对方不是「车外喊话」");
+        if (m.type != Wire.HELLO || m.data.length > 4096) throw new IOException("对方不是「鸣野」");
         Map<String, String> r = new LinkedHashMap<String, String>();
         for (String p : m.text().split("&")) {
             int i = p.indexOf('=');

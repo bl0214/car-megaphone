@@ -163,8 +163,8 @@ const S = {
   },
   /** 识别信号：车机上正要开始，手机上已经认出来了 */
   async learn() {
-    await car(); await tab('scene'); await act('scene:belt'); await act('learn:belt'); await sleep(300); const a = await grab();
-    await phone(); await tab('setup'); await act('page:scene'); await sleep(200); await act('scene:charge'); await sleep(200); await act('learn:charge'); await act('learnOp:start');
+    await car(); await js('__mock.api.settings({debug:true})'); await tab('scene'); await act('scene:belt'); await act('learn:belt'); await sleep(300); const a = await grab();
+    await phone(); await js('__mock.api.settings({debug:true})'); await tab('setup'); await act('page:scene'); await sleep(200); await act('scene:charge'); await sleep(200); await act('learn:charge'); await act('learnOp:start');
     await till(`/识别成功，已启用/.test(document.querySelector('#sheet').textContent)`); await sleep(400);
     await duo('learn', a, await grab());
   },

@@ -4,6 +4,7 @@ import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
+import android.os.SystemClock;
 
 import com.car.talk.link.Log;
 
@@ -46,67 +47,119 @@ final class LocalSpeaker {
     }
 
     private final AudioTrack track;
-    private volatile boolean stopped = false;
+    private final int rate, frame;
+    private final RateStream convert;
+    private volatile boolean stopped;
+    private long wrote;
+    private int peak;
 
-    LocalSpeaker(int rate) { this(rate, 500); }
+    LocalSpeaker(int rate) { this(rate, 140); }
 
-    /** @param ms 缓冲多少毫秒：攒满了才出声，越大越稳、越晚 */
-    LocalSpeaker(int rate, int ms) {
-        track = open(rate, AudioFormat.CHANNEL_OUT_MONO, ms);
-        track.play();
-    }
-
-    /** 流式分片：AudioTrack.write 是阻塞写，正好当背压，别丢片 */
-    void write(byte[] pcm) {
-        if (pcm == null || pcm.length == 0 || stopped) return;
-        int off = 0;
-        while (off < pcm.length && !stopped) {
-            int n = track.write(pcm, off, Math.min(2048, pcm.length - off));
-            if (n <= 0) break;
-            off += n;
+    /** 兼容模式走 48 kHz 双声道媒体通道，分块转换，长录音也不会一次分配整段立体声。 */
+    LocalSpeaker(int hz, int ms) {
+        boolean stereo = CabinAudio.compatible();
+        rate = stereo ? 48000 : hz;
+        frame = stereo ? 4 : 2;
+        convert = rate == hz ? null : new RateStream(hz, 1, rate, false);
+        track = open(rate, stereo ? AudioFormat.CHANNEL_OUT_STEREO : AudioFormat.CHANNEL_OUT_MONO, ms);
+        try {
+            CabinAudio.attach(track);
+            track.play();
+        } catch (RuntimeException e) {
+            CabinAudio.detach(track);
+            track.release();
+            throw e;
         }
     }
 
-    /**
-     * 一次性播完整段 PCM（试听、场景提示音），支持外部中断停止。
-     * 不申请音频焦点，和正在放的音乐一起响：坦克 400 上一申请，音乐就被停掉，放完也不会接着放（R1230-ZQ9Q）。
-     */
-    static void playOnce(byte[] pcm, int rate) {
-        playOnce(pcm, rate, null);
+    static byte[] stereo(byte[] pcm) {
+        byte[] b = new byte[pcm.length * 2];
+        for (int i = 0; i + 1 < pcm.length; i += 2) {
+            b[2 * i] = b[2 * i + 2] = pcm[i];
+            b[2 * i + 1] = b[2 * i + 3] = pcm[i + 1];
+        }
+        return b;
     }
+
+    void write(byte[] pcm) {
+        if (pcm != null && pcm.length > 0 && !stopped) send(convert == null ? pcm : convert.feed(pcm, pcm.length));
+    }
+
+    private void send(byte[] mono) {
+        for (int i = 1; i < mono.length; i += 2)
+            peak = Math.max(peak, Math.abs((short) ((mono[i] << 8) | (mono[i - 1] & 255))));
+        byte[] pcm = frame == 4 ? stereo(mono) : mono;
+        int off = 0;
+        while (off < pcm.length && !stopped) {
+            int n = track.write(pcm, off, Math.min(4096, pcm.length - off));
+            if (n <= 0) {
+                if (!stopped) Log.w("LocalSpeaker", "写入中断 " + n);
+                break;
+            }
+            off += n;
+            wrote += n / frame;
+        }
+    }
+
+    static long pad(long frames, int buffer) { return Math.max(0, buffer - frames); }
+
+    /** 短音效可能填不满启动阈值。补足静音后按播放头等尾音，兼容播放头失效的车机。 */
+    private void drain(CancelCheck cancel) {
+        if (convert != null) send(convert.flush());
+        long sound = wrote;
+        int buffer = track.getBufferSizeInFrames();
+        long need = pad(sound, buffer);
+        if (need > 0 && need <= rate) send(new byte[(int) need * 2]);
+        long until = SystemClock.elapsedRealtime() + Math.min(2000, 450 + buffer * 1000L / rate);
+        while (!stopped && (track.getPlaybackHeadPosition() & 0xffffffffL) < sound && SystemClock.elapsedRealtime() < until) {
+            if (cancel != null && cancel.isCancelled()) return;
+            SystemClock.sleep(15);
+        }
+    }
+
+    static void playOnce(byte[] pcm, int rate) { playOnce(pcm, rate, null); }
 
     interface CancelCheck { boolean isCancelled(); }
 
     static void playOnce(byte[] pcm, int rate, CancelCheck cancel) {
-        if (pcm == null || pcm.length == 0) return;
-        LocalSpeaker s = new LocalSpeaker(rate);
+        if (pcm == null || pcm.length < 2 || (cancel != null && cancel.isCancelled())) return;
+        LocalSpeaker s = null;
         try {
-            int off = 0;
-            while (off < pcm.length) {
+            s = new LocalSpeaker(rate);
+            byte[] part = new byte[Math.min(2048, Math.max(2, (rate / 40) * 2))];
+            for (int off = 0; off + 1 < pcm.length;) {
                 if (cancel != null && cancel.isCancelled()) return;
-                int len = Math.min(2048, pcm.length - off);
-                int n = s.track.write(pcm, off, len);
-                if (n <= 0) break;
-                off += n;
+                int size = Math.min(part.length, (pcm.length - off) & ~1);
+                if (size < part.length) part = new byte[size];
+                System.arraycopy(pcm, off, part, 0, size);
+                s.write(part);
+                off += size;
             }
-            // 等待尾音播完，期间每 60ms 响应一次取消请求
-            int remain = Math.min(400, Math.max(60, pcm.length * 1000 / (rate * 2)));
-            long endAt = System.currentTimeMillis() + remain;
-            while (System.currentTimeMillis() < endAt) {
-                if (cancel != null && cancel.isCancelled()) return;
-                try { Thread.sleep(50); } catch (InterruptedException ignore) { break; }
-            }
+            s.drain(cancel);
+        } catch (RuntimeException e) {
+            Log.w("LocalSpeaker", "车内播放失败 " + e.getClass().getSimpleName());
         } finally {
-            s.stop();
+            if (s != null) s.stop();
         }
     }
 
-    void stop() {
-        if (!stopped) exit(track, "提示音、试听");
+    /** 正常松手要播完队列里的尾音，取消时立即停止。 */
+    void finish(boolean drop) {
+        try { if (!drop && !stopped && wrote > 0) drain(null); }
+        catch (RuntimeException e) { Log.w("LocalSpeaker", "收尾失败 " + e.getClass().getSimpleName()); }
+        finally { stop(); }
+    }
+
+    synchronized void stop() {
+        if (stopped) return;
         stopped = true;
-        try { track.pause(); } catch (Throwable ignore) { }
-        try { track.flush(); } catch (Throwable ignore) { }
-        try { track.stop(); } catch (Throwable ignore) { }
-        try { track.release(); } catch (Throwable ignore) { }
+        try {
+            String path = exit(track, "提示音、试听");
+            Log.w("LocalSpeaker", path + " " + rate + "Hz×" + (frame / 2) + "，峰值 " + peak
+                    + "，已播帧/写入帧 " + (track.getPlaybackHeadPosition() & 0xffffffffL) + "/" + wrote);
+        } catch (RuntimeException ignore) { }
+        try { track.pause(); track.flush(); } catch (RuntimeException ignore) { }
+        CabinAudio.detach(track);
+        try { track.release(); } catch (RuntimeException ignore) { }
     }
 }

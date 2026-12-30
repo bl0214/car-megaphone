@@ -7,7 +7,7 @@
 终端按最不讲情面的情况来：命令回显；一行最多 255 字节，多的丢掉；
 接收程序没说「可以发了」之前到的音频数据全部丢掉。
 
-用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2] [--jam-up 1] [--flow-jam 2] [--stdio 4096]
+用法: python -I fake_qnx.py --port 2323 --dir <共享目录> [--bash <bash.exe>] [--no-n] [--stale] [--full] [--stall 3,14] [--stall-up 1] [--max 3] [--lose 4] [--lose-up 1] [--no-go] [--slow-go] [--no-cksum] [--no-ftp] [--ftp-hang 2] [--jam-up 1] [--flow-jam 2] [--stdio 4096] [--password tank] [--lock-after 2]
 """
 import argparse, os, re, socket, subprocess, sys, threading, time
 
@@ -33,6 +33,8 @@ ap.add_argument("--lose-up", default="", help="第几次整段上传时丢一个
 ap.add_argument("--flow-jam", default="", help="第几次一块一块接着写时，写到一半就不收了，连接也不断")
 ap.add_argument("--stdio", type=int, default=1024, help="wave 一次从文件里读多少字节")
 ap.add_argument("--login-ms", type=int, default=1200, help="登录耗时")
+ap.add_argument("--password", default=None, help="模拟 root 要密码（坦克 500 那类）：只有这个密码能进")
+ap.add_argument("--lock-after", type=int, default=0, help="累计几次密码错后锁定，之后登录直接拒")
 a = ap.parse_args()
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -87,7 +89,7 @@ fakewave() { if [ "$BASHPID" = "$$" ]; then (runwave "$@"); else runwave "$@"; f
 """.strip()
 
 
-writes, ups, flows, users, count = [0], [0], [0], [0, 0], threading.Lock()
+writes, ups, flows, users, fails, count = [0], [0], [0], [0, 0], [0], threading.Lock()
 
 
 def serve(c, peer):
@@ -115,7 +117,27 @@ def serve(c, peer):
                 return
             buf += d
         time.sleep(a.login_ms / 1000 * 0.4)
-        c.sendall(b"root\r\n# ")
+        if a.password is not None:                          # 模拟 root 要密码
+            with count:
+                over = a.lock_after > 0 and fails[0] >= a.lock_after
+            if over:
+                c.sendall(b"Maximum number of login attempts exceeded, account locked.\r\n")
+                return
+            c.sendall(b"Password for root@localhost: ")
+            pb = b""
+            while b"\n" not in pb:
+                d = c.recv(4096)
+                if not d:
+                    return
+                pb += re.sub(rb"\xff[\xfb-\xfe].", b"", d, flags=re.S)
+            if pb.split(b"\n", 1)[0].replace(b"\r", b"").strip() != a.password.encode():
+                with count:
+                    fails[0] += 1
+                c.sendall(b"\r\nLogin incorrect\r\n")       # telnetd 这时会断开
+                return
+            c.sendall(b"\r\n# ")
+        else:
+            c.sendall(b"root\r\n# ")
         env = dict(os.environ, FAKE_SHARE=posix(SHARE), FAKE_SHARE_WIN=SHARE, FAKE_PY=posix(sys.executable),
                    FAKE_WAVE=os.path.join(HERE, "wave_stub.py"), FAKE_NO_N="1" if a.no_n else "", FAKE_FULL="1" if a.full else "",
                    FAKE_NO_CKSUM="1" if a.no_cksum else "", FAKE_NO_FTP="1" if a.no_ftp else "",

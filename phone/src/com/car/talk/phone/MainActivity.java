@@ -133,12 +133,11 @@ public class MainActivity extends Activity {
         } });
     }
 
-    /** 把现在这一版重新安装一次，桌面图标才会换成新的 */
-    void again() {
-        runOnUiThread(new Runnable() { @Override public void run() {
-            String why = hub.mine.again(MainActivity.this);
-            if (why != null) hub.toast(why);
-        } });
+    /** 把现在这一版重新安装一次，桌面名称和图标才会换成新的。 */
+    void again(boolean download) {
+        hub.mine.again(this, download, new Update.Message() {
+            @Override public void say(String text) { hub.toast(text); }
+        });
     }
 
     // ---------------------------------------------------------------- 权限

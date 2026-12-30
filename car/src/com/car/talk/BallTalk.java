@@ -33,9 +33,8 @@ final class BallTalk {
     private static final int REC_RATE = Mic.RATE;
     private static final int OUT_RATE = LiveTalk.SAMPLE_RATE;
 
-    /** 首两片 480 ms，之后 960 ms：先出声再拉长，摊薄每片的固定开销 */
-    private static final int FIRST_MS = 480;
-    private static final int STD_MS = LiveTalk.CHUNK_MS;
+    /** 一直按同一节拍交给播放器，避免第 3 片突然多等半秒。 */
+    private static final int STD_MS = LiveTalk.VOICE_MS;
     /** 手机的话筒：处理是连着的，切小片不影响声音，车外能早点响 */
     private static final int NEAR_MS = 96;
 
@@ -91,6 +90,7 @@ final class BallTalk {
     private volatile int why = AutoOff.NO;
     /** 录了又不想播了 */
     private volatile boolean dropped;
+    private int lostMs;
     /** 边说边播的也留一份，说完能存下来（见 Takes） */
     private final Spoken tap = new Spoken(new Spoken.Ear() {
         @Override public void one(final byte[] raw) {
@@ -284,7 +284,7 @@ final class BallTalk {
         if (fail.length() > 0) return false;
         try {
             if (TalkHost.isSandbox()) {
-                local = new LocalSpeaker(OUT_RATE, phone != null ? 200 : 500);
+                local = new LocalSpeaker(OUT_RATE, phone != null ? 180 : 560);
             } else {
                 LiveTalk s = new LiveTalk(true, phone != null);
                 s.start();
@@ -314,7 +314,7 @@ final class BallTalk {
         if (s != null) s.stop(dropped);
         LocalSpeaker spk = local;
         local = null;
-        if (spk != null) spk.stop();
+        if (spk != null) spk.finish(dropped);
     }
 
     // ---------------------------------------------------------------- 采集
@@ -333,7 +333,6 @@ final class BallTalk {
             /* 一次读 20ms：音波才跟得上嘴，不会一顿一顿 */
             byte[] buf = new byte[REC_RATE / 50 * 2];
             ByteArrayOutputStream acc = new ByteArrayOutputStream();
-            int pieces = 0;
             long frames = 0;          // 已经读到的采样数
             boolean gap = false;
 
@@ -341,10 +340,9 @@ final class BallTalk {
             while (!stopFlag || phone != null && !phone.drained()) {
                 int n = mic.read(buf);
                 if (n == Mic.GAP) {   // 手机那边一句说完了：把手里不满一片的先送出去，下一句重新从短片开始
-                    if (acc.size() > 2) emit(tail(acc, pieces), frames - acc.size() / 2, mic, frames);
+                    if (acc.size() > 2) emit(tail(acc), frames - acc.size() / 2, mic, frames);
                     if (kind() != HOLD) tap.cut();
                     acc.reset();
-                    pieces = 0;
                     gap = true;
                     while (queue.size() > WAITING * NEAR - 1) queue.poll();
                     queue.offer(GAP);
@@ -360,19 +358,18 @@ final class BallTalk {
                 acc.write(buf, 0, n);
                 frames += n / 2;
 
-                int need = pieceBytes(pieces);
+                int need = pieceBytes();
                 while (acc.size() >= need) {
                     byte[] all = acc.toByteArray();
                     byte[] chunk = Arrays.copyOf(all, need);
                     acc.reset();
                     if (all.length > need) acc.write(all, need, all.length - need);
-                    pieces++;
                     emit(chunk, frames - all.length / 2, mic, frames);
                 }
             }
 
             if (take != null) take.write(acc.toByteArray(), 0, acc.size());
-            else if (acc.size() > 2) emit(tail(acc, pieces), frames - acc.size() / 2, mic, frames);
+            else if (acc.size() > 2) emit(tail(acc), frames - acc.size() / 2, mic, frames);
         } catch (Exception e) {
             Log.w(TAG, "录音异常 " + e);
             fail = TalkHost.plain(e, "录音出错");
@@ -407,11 +404,11 @@ final class BallTalk {
         return Math.abs(at - guess) < 300 ? at : guess;
     }
 
-    private int pieceBytes(int pieces) { return phone != null ? REC_RATE * NEAR_MS / 1000 * 2 : REC_RATE * (pieces < 2 || song() != null ? FIRST_MS : STD_MS) / 1000 * 2; }
+    private int pieceBytes() { return REC_RATE * (phone != null ? NEAR_MS : STD_MS) / 1000 * 2; }
 
     /** 尾片补静音成完整片：不补的话最后半句会被丢掉 */
-    private byte[] tail(ByteArrayOutputStream acc, int pieces) {
-        return Arrays.copyOf(acc.toByteArray(), Math.max(pieceBytes(pieces), acc.size()));
+    private byte[] tail(ByteArrayOutputStream acc) {
+        return Arrays.copyOf(acc.toByteArray(), Math.max(pieceBytes(), acc.size()));
     }
 
     /**
@@ -477,7 +474,7 @@ final class BallTalk {
             out = Rates.bytes(x);
         } else {
             dsp.setMusicMode(kind() == SING || want == WavUtil.VOICE_KTV);
-            dsp.setContinuous(m != null);
+            dsp.setContinuous(m != null || TalkHost.isSandbox());
             byte[] y = fx.process(dsp.process(raw));
             /* 叠在歌上的、带混响的不压平：那是唱歌，要留住轻重 */
             out = m == null && want != WavUtil.VOICE_KTV
@@ -493,7 +490,10 @@ final class BallTalk {
         else {
             tap.feed(pcm16k, spoke, kind() == HOLD);
             /* 接通以后队列满了丢最旧，保实时不越拖越久；还没接通时先都留着 */
-            for (int most = (live != null || local != null ? LiveTalk.MAX_QUEUE : WAITING) * (phone != null ? NEAR : 1); queue.size() >= most; ) queue.poll();
+            for (int most = (live != null || local != null ? LiveTalk.MAX_QUEUE : WAITING) * (phone != null ? NEAR : 1); queue.size() >= most; ) {
+                Out old = queue.poll();
+                if (old != null && old.pcm != null) lostMs += old.pcm.length * 500 / OUT_RATE;
+            }
             queue.offer(new Out(out, spoke));
         }
 
@@ -573,7 +573,7 @@ final class BallTalk {
                         : local != null ? "只在车里响" : fail.length() > 0 ? fail : "叠在歌上";
                 disconnect();
                 Log.w(TAG, "喊话结束 " + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + "s · "
-                        + tail + (why == AutoOff.NO ? "" : " · 自动关麦"));
+                        + tail + " · 采集排队丢失 " + lostMs + "ms" + (why == AutoOff.NO ? "" : " · 自动关麦"));
                 Log.did("软件", "关麦：" + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + " 秒" + (why == AutoOff.NO ? "" : "，自己关的，" + AutoOff.NAMES[why]) + (fail.length() > 0 ? "，" + fail : ""));
                 /* 只清自己：收尾期间用户可能已经开了新会话，不能把新的顶掉 */
                 if (CURRENT == BallTalk.this) CURRENT = null;

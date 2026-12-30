@@ -221,7 +221,12 @@ final class ExtPlayer {
                 j.rang += j.durMs;
                 if (j.round == 1) first = Fuse.now() - j.durMs - j.lead;          // 头一遍可能要先传文件，传的工夫不算
                 if (j.rounds == 0 || j.round < j.rounds) {
-                    long gap = j.rounds == 0 ? Fuse.gap(j.most, j.rang, Fuse.now() - first, j.durMs, j.gapMs) : j.gapMs;
+                    long gap = j.gapMs;
+                    if (j.rounds == 0) {
+                        if (j.kind == SCENE && "hazard".equals(j.id) && j.hold != null) {
+                            gap = Math.max(Fuse.sceneGap(j.rang, j.durMs, gap), Fuse.rest(j.durMs, Fuse.now()));
+                        } else gap = Fuse.gap(j.most, j.rang, Fuse.now() - first, j.durMs, gap);
+                    }
                     if (gap < 0) {
                         if (!j.stop) j.over = j.most > 0 ? "已重复 " + j.most / 1000 + " 秒，自动停止" : "已循环 " + Fuse.LOOP_MS / 1000 + " 秒，自动停止";
                         break;
@@ -543,7 +548,10 @@ final class ExtPlayer {
 
     private static void pause(Job j, int ms) {
         long end = Fuse.now() + ms;
-        while (!j.stop && Fuse.now() < end) sleep(Math.min(20, Math.max(1, end - Fuse.now())));
+        while (!j.stop && Fuse.now() < end) {
+            if (j.hold != null && !j.hold.ok()) { j.stop = true; break; }
+            sleep(Math.min(20, Math.max(1, end - Fuse.now())));
+        }
     }
 
     private static void sleep(long ms) {

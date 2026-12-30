@@ -99,6 +99,7 @@ public class TalkHost {
     private TalkHost(Context c) {
         app = c;
         sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
+        CabinAudio.init(app, sp.getBoolean("cabin_fix", false));
         ChannelStore.init(app);
         Tell.load(app);
         loadSettings();
@@ -228,7 +229,7 @@ public class TalkHost {
     /** 车外喇叭还没适配的车，隔一阵试着连一次，连上了就能用。刚打开时勤一点，车外系统可能还没起来；以后十分钟一次 */
     private void knock() {
         long now = SystemClock.elapsedRealtime();
-        if (ChannelConfig.ready() || SAND.equals(mode) || knocks > 0 && now - knockAt < (knocks < 4 ? 40000 : 600000)) return;
+        if (ChannelConfig.ready() || ChannelConfig.needsAuth() || SAND.equals(mode) || knocks > 0 && now - knockAt < (knocks < 4 ? 40000 : 600000)) return;
         knocks++;
         knockAt = now;
         try { tryOutside(); } catch (IOException e) { Log.i(TAG, "车外喇叭还没适配，这次也没连上: " + e.getMessage()); }
@@ -761,7 +762,7 @@ public class TalkHost {
             case "/api/volume": return sync(setVolume(b));
             case "/api/listen": {
                 String ref = b.optString("ref");
-                Clip p = clipOf(ref);
+                Clip p = "cabin-test".equals(ref) ? BuiltinSounds.scene("park") : clipOf(ref);
                 if (p == null) return sync(errObj("声音读取失败"));
                 cabin(ref, p);
                 return sync(ok());
@@ -838,11 +839,16 @@ public class TalkHost {
                 return sync(sceneJson());
             case "/api/scene/test": Scenes.get(app).test(b.optString("key")); return sync(ok());
             case "/api/scene/learn":
+                if (!Scenes.get(app).debugging()) return sync(errObj(Scenes.DEBUG_OFF));
                 if (b.optString("op").matches("ai|prompt|answer")) return async(new Task() { @Override public JSONObject run() throws Exception { return askSignal(b); } }, id);       // 要翻几万条变化
                 Scenes.get(app).learn(b);
                 return sync(sceneJson());
-            case "/api/scene/trial": Scenes.get(app).trial(b); return sync(sceneJson());
-            case "/api/book": return sync(bookJson(b));
+            case "/api/scene/trial":
+                if (!Scenes.get(app).debugging() && (b.optBoolean("on") || b.has("mark"))) return sync(errObj(Scenes.DEBUG_OFF));
+                Scenes.get(app).trial(b); return sync(sceneJson());
+            case "/api/book":
+                if (!Scenes.get(app).debugging() && b.optString("op").matches("mark|use")) return sync(errObj(Scenes.DEBUG_OFF));
+                return sync(bookJson(b));
 
             /* ---- 自动播放。权限和重新安装要在车机屏幕上点 ---- */
             case "/api/auto": {
@@ -850,7 +856,7 @@ public class TalkHost {
                 if (op.matches("grant|again")) {
                     BoardActivity a = inline.get() != null ? null : ui;
                     if (a == null) return sync(errObj("请在车机上操作"));
-                    if (op.equals("grant")) a.askPlace(); else a.again();
+                    if (op.equals("grant")) a.askPlace(); else a.again(false);
                     return sync(ok());
                 }
                 if (op.equals("keep")) return async(new Task() { @Override public JSONObject run() throws Exception { return keepApk(update.current()); } }, id);
@@ -866,12 +872,25 @@ public class TalkHost {
             /* ---- 设置 ---- */
             case "/api/settings": return sync(settings(b));
             case "/api/permission":
-                if (ui != null) ui.requestPermission();
+                if (ui != null && b.optBoolean("pedals")) ui.askPedals();
+                else if (ui != null) ui.requestPermission();
                 return sync(ok());
             case "/api/update": return b.optString("op").equals("keep") ? async(new Task() { @Override public JSONObject run() throws Exception { return keepApk(update.ready()); } }, id) : sync(update(b));
             case "/api/logs": PhoneLink.get(app).logs(); return sync(ok());
             case "/api/overlay/grant": return sync(grantOverlay());
             case "/api/channel/probe": return async(new Task() { @Override public JSONObject run() { return ChannelProbe.scan(app, null); } }, id);
+            case "/api/channel/trypass": return async(new Task() { @Override public JSONObject run() {
+                // 车主勾选并知道风险后，试几个固定通用密码。找到了才落到本机并接通。
+                JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
+                if ("hit".equals(r.optString("state"))) {
+                    ChannelStore.save(app, ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user(), ChannelConfig.pass(),
+                            ChannelConfig.device(), ChannelConfig.frag(), ChannelConfig.shareDir());
+                    ChannelConfig.worked();
+                    ChannelStore.found(app);
+                    channelChanged();
+                }
+                return r;
+            } }, id);
             case "/api/channel/set": return sync(setChannel(b));
             case "/api/channel/reset":
                 ChannelStore.reset(app);
@@ -891,9 +910,12 @@ public class TalkHost {
             /* 上报问题：现打一包，连同哪里不对发给作者，换回编号 */
             case "/api/report": return async(new Task() {
                 @Override public JSONObject run() throws Exception {
-                    String no = Tell.send(LogPack.make(app, b.optString("what")));
-                    Log.i(TAG, "问题上报好了 " + no);
-                    return ok().put("no", no);
+                    File report = LogPack.make(app, b.optString("what"));
+                    try {
+                        String no = Tell.send(report);
+                        Log.i(TAG, "问题上报好了 " + no);
+                        return ok().put("no", no);
+                    } finally { report.delete(); }
                 }
             }, id);
             case "/api/ball_pic": return async(new Task() {
@@ -1143,6 +1165,7 @@ public class TalkHost {
     /** 没认准时请 AI 挑。ai 用车机上的 AI 问 / prompt 拿去问的话，手机用它自己的 AI 时来取 / answer 手机问来的回答 */
     private JSONObject askSignal(JSONObject b) throws Exception {
         final Scenes s = Scenes.get(app);
+        if (!s.debugging()) return errObj(Scenes.DEBUG_OFF);
         String op = b.optString("op");
         if (op.equals("answer")) {
             s.asked(s.asking(), b.optString("text"), "");
@@ -1152,6 +1175,7 @@ public class TalkHost {
         if (q == null) return errObj("没有收到信号变化，无法分析。请重新识别，听到提示再操作");
         if (op.equals("prompt")) return ok().put("messages", q);
         final int no = s.asking();
+        if (no < 0) return errObj(Scenes.DEBUG_OFF);
         String why = mind.once(q, new Mind.Then() {
             @Override public void on(String text, String bad) { s.asked(no, text, bad); }
         });
@@ -1237,7 +1261,7 @@ public class TalkHost {
 
     /**
      * op: check 查一次 / go 更新，big = 要带全部音色的 / cancel 不下了 / later 忽略 / skip 忽略此版本 / now 不等了，马上换 / install 走系统安装器 /
-     *     shown 界面画出来了 / 空 = 只看现在的情况
+     *     moved 请换新安装包的提示看过了 / shown 界面画出来了 / 空 = 只看现在的情况
      */
     private JSONObject update(JSONObject b) throws Exception {
         switch (b.optString("op")) {
@@ -1249,6 +1273,13 @@ public class TalkHost {
             case "cancel": update.cancel(); break;
             case "later": update.later(); break;
             case "skip": update.skip(); break;
+            case "moved": update.moved(); break;
+            case "again": case "reload": {
+                BoardActivity a = inline.get() != null ? null : ui;
+                if (a == null) return errObj("请在车机上操作");
+                a.again("reload".equals(b.optString("op")));
+                break;
+            }
             case "shown": {
                 String s = update.shown(), m = Cars.mended();
                 notice(s + (s.length() > 0 && m.length() > 0 ? "，" : "") + m);
@@ -1261,7 +1292,7 @@ public class TalkHost {
                 break;
             case "install": {
                 BoardActivity a = ui;
-                if (a == null) return errObj("请先打开「车外喊话」");
+                if (a == null) return errObj("请先打开「鸣野」");
                 a.install(false);
             }
         }
@@ -1356,8 +1387,13 @@ public class TalkHost {
     private JSONObject settings(JSONObject b) throws Exception {
         if (b.optBoolean("music_on") && !b.optBoolean("sure")) return errObj("放歌和唱歌可能损坏车外喇叭，需要确认后打开");
         if (b.has("loud")) return errObj("响度已经合并到音量里，直接调音量就行");          // 1.9.1 和更早的手机端还有这一项
+        if (b.has("debug")) Scenes.get(app).debug(b.optBoolean("debug"));
+        if (b.has("cabin_fix")) {
+            CabinAudio.init(app, b.optBoolean("cabin_fix"));
+            if (howl.on() && !howl.outside()) howl.reopen();
+        }
         SharedPreferences.Editor e = sp.edit();
-        String[] flags = {"autostart", "nr", "vb", "phone", "ext_play", "guided", "said_rev", "said_song"};          // said_…：换到车外前的提醒，选了不再提示
+        String[] flags = {"autostart", "nr", "vb", "phone", "cabin_fix", "ext_play", "guided", "said_rev", "said_song"};          // said_…：换到车外前的提醒，选了不再提示
         for (String f : flags) if (b.has(f)) e.putBoolean(f, b.optBoolean(f));
         if (b.optBoolean("noticed")) e.putInt("noticed", AppVersion.CODE);          // 使用声明看过了。记的是哪一版，更新以后再看一次
         String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl", "ball_form", "quick"};
@@ -1435,7 +1471,8 @@ public class TalkHost {
         String in = Scenes.get(app).speaking();
         o.put("inside", in.length() == 0 ? AutoPlay.get(app).title() : Scenes.name(in));
         JSONObject u = update.json(AppVersion.NAME);
-        o.put("news", u.optBoolean("skip") || u.optBoolean("fell") ? "" : u.optString("ver")).put("ask", u.optBoolean("ask"));
+        o.put("news", u.optBoolean("skip") || u.optBoolean("fell") ? "" : u.optString("ver")).put("ask", u.optBoolean("ask")).put("move", u.optBoolean("move") && !driving());
+        o.put("debug", Scenes.get(app).debugging());
         o.put("song", music.playing()).put("music", musicOn()).put("sing", true).put("ktv", true).put("mics", Sing.get(app).count()).put("ai", mind.on());
         o.put("rev", new JSONObject().put("on", howl.on()).put("out", howl.outside()).put("follow", howl.follow()).put("name", howl.title()));
         o.put("vol", new JSONObject().put("talk", WavUtil.volumeLevel).put("sfx", WavUtil.sfxVolumeLevel).put("scene", Scenes.get(app).level()));
@@ -1456,7 +1493,7 @@ public class TalkHost {
         o.put("notice", new JSONObject().put("seq", noticeSeq).put("text", noticeText).put("warn", noticeWarn));
         o.put("mic", granted(android.Manifest.permission.RECORD_AUDIO));
         o.put("store", granted(android.Manifest.permission.READ_EXTERNAL_STORAGE));
-        o.put("sandbox", isSandbox()).put("noext", !ChannelConfig.ready());
+        o.put("sandbox", isSandbox()).put("noext", !ChannelConfig.ready()).put("linkReason", ChannelConfig.hint());
         o.put("link", ExtPlayer.linkState);
         o.put("theme", sp.getString("theme", "auto"));
         o.put("dark", dark());
@@ -1508,6 +1545,7 @@ public class TalkHost {
                 .put("form", sp.getString("ball_form", "one")).put("op", sp.getInt("ball_op", 10)).put("pic", BallPic.dataUrl(app)));
         o.put("phone", PhoneLink.get(app).json().put("list", PhoneLink.get(app).list()));
         o.put("ext_play", sp.getBoolean("ext_play", false));
+        o.put("debug", Scenes.get(app).debugging()).put("cabin_fix", CabinAudio.compatible());
         o.put("autostart", sp.getBoolean("autostart", false));
         o.put("nr", sp.getBoolean("nr", false));
         o.put("vb", sp.getBoolean("vb", false));

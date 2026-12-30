@@ -44,7 +44,7 @@ print(json.dumps({'ver': ver, 'notes': notes, 'car': one(car), 'phone': one(phon
 PY
 cat "$DIR/update.json"
 # pre 版也标成最新：软件问的就是「最新的那个发布」，标成预发布的它看不到，谁也收不到更新
-gh release create "v$V" "${FILES[@]}" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "车外喊话 $SHOW" --notes "$N"
+gh release create "v$V" "${FILES[@]}" "$DIR/update.json" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "鸣野 $SHOW" --notes "$N"
 
 # 发布页上不显示文件名，显示这几句话，一看就知道该下哪个。没标成也不碍事，已经发出去了
 label() {

@@ -32,6 +32,8 @@ TOP = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 def shell(manifest):
     s = re.sub(r'<!--.*?-->', '', manifest, flags=re.S)
     s = re.sub(r'\sandroid:(versionCode|versionName|priority)="[^"]*"', '', s)
+    # 可选踏板读数和定位一样，旧壳可用原功能，只有系统安装并授权后才读踏板。
+    s = re.sub(r'<uses-permission android:name="android\.car\.permission\.READ_CAR_PEDALS"\s*/>', '', s)
     for p in LATER:
         s = re.sub(r'<uses-permission android:name="android\.permission\.%s"\s*/>' % p, '', s)
     s = re.sub(r'\s+', ' ', s).replace(' >', '>').replace(' />', '/>').replace('> <', '><').strip()

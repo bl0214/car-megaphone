@@ -13,11 +13,21 @@ final class Said {
     private int have, used;
     private boolean on;
     private long since, last;
+    private int wait = WAIT_MS, lastMs, cuts;
 
     /** @param voice 里面有人说话 @param now 毫秒 */
     synchronized void put(byte[] pcm, boolean voice, long now) {
         if (pcm.length == 0 || !voice && have > LAG) return;
-        if (have == 0 && !on) since = now;
+        if (have == 0 && !on) {
+            since = now;
+            // 手机省电时，Wi-Fi 会把几包攒到一起送。只在刚断过时多等一点，不拖慢正常首句。
+            long late = now - last - lastMs;
+            if (lastMs > 0 && late > 0 && late < 350) {
+                wait = Math.min(192, Math.max(wait + 24, (int) late + 24));
+                cuts++;
+            } else wait = WAIT_MS;
+        }
+        lastMs = pcm.length / B;
         last = now;
         q.add(pcm);
         have += pcm.length;
@@ -30,6 +40,7 @@ final class Said {
 
     /** 声浪从这里进。它没有停顿，晚了不会自己追上来，只能跳。接缝处揉 8 毫秒，不会「哒」一声。会改 pcm 里的数 */
     synchronized void latest(byte[] pcm, long now) {
+        lastMs = 0;
         put(pcm, true, now);
         if (have <= (on ? PILE : KEEP)) return;
         byte[] was = q.peek();
@@ -48,7 +59,7 @@ final class Said {
 
     /** 取 n 个字节，没有就是空。后面不来了的，剩下的不满一块也给 */
     synchronized byte[] take(int n, long now) {
-        if (!on && have > 0 && now - since >= WAIT_MS && (have >= n || now - last > 150)) on = true;
+        if (!on && have > 0 && now - since >= wait && (have >= n || now - last > 150)) on = true;
         if (!on) return null;
         if (have == 0) { on = false; return null; }
         byte[] b = new byte[n];
@@ -68,7 +79,8 @@ final class Said {
     synchronized int ms() { return have / B; }
     /** 正在放 */
     synchronized boolean on() { return on || have > 0; }
-    synchronized void clear() { q.clear(); have = used = 0; on = false; }
+    synchronized int cuts() { return cuts; }
+    synchronized void clear() { q.clear(); have = used = lastMs = 0; wait = WAIT_MS; on = false; }
     /** 剩下的都拿走 */
     synchronized byte[] rest() { on = have > 0; byte[] b = have > 0 ? take(have, 0) : new byte[0]; clear(); return b; }
 }

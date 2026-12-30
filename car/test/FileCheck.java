@@ -22,6 +22,25 @@ public class FileCheck {
         CarFile raw = CarFile.read(text(root.resolve("car/assets/cars/tank300-2025.json")));
         built(CarFile.read(tank), CarFile.read(stock));
         ready(CarFile.read(tank), raw, CarFile.read(stock));
+        CarFile five = CarFile.read(text(root.resolve("car/assets/cars/tank500-2023-2024.json")));
+        check(five.fits("noch sa8155_v35_p03") && !five.fits("noch sa8155_v35_p02") && !five.fits("TANK")
+                && !five.ready && five.locked && five.rules.isEmpty() && same(five, CarFile.read(five.json().toString())), "坦克 500 的试配模板不借用 400 的信号");
+        check(QnxClient.asksForAuth("Password for example: ") && QnxClient.asksForAuth("password:") && !QnxClient.asksForAuth("password expired")
+                && !QnxClient.asksForAuth("No password for example\nok:") && !QnxClient.asksForAuth("login:"), "识别认证提示，不误判普通文字");
+        check("hit".equals(AuthScan.verdict(AuthScan.Try.OK, false)) && "locked".equals(AuthScan.verdict(AuthScan.Try.LOCKED, false))
+                && "busy".equals(AuthScan.verdict(AuthScan.Try.BUSY, false)) && AuthScan.verdict(AuthScan.Try.WRONG, false) == null
+                && "locked".equals(AuthScan.verdict(AuthScan.Try.DOWN, true)) && "down".equals(AuthScan.verdict(AuthScan.Try.DOWN, false)),
+                "试密码：先前到过登录又连不上算疑似锁，一开始就连不上只是地址问题");
+        check(AuthScan.locked("Maximum number of login attempts exceeded") && AuthScan.locked("account is locked") && AuthScan.locked("请稍后再试")
+                && !AuthScan.locked("Login incorrect") && !AuthScan.locked("login:"), "只把锁定字样当锁定，密码错不算");
+        check(AuthScan.CANDS.length == 4 && AuthScan.CANDS[0][0].isEmpty()
+                && !java.util.Arrays.deepToString(AuthScan.CANDS).toUpperCase().contains("VIN"), "候选是写死的小清单，不含隐私");
+        check(HeadUnit.exterior("BUS16_AVAS") && HeadUnit.exterior("bus_exterior_output") && !HeadUnit.exterior("BUS08_CHIME_TTS")
+                && !HeadUnit.exterior("BUS00_MEDIA") && !HeadUnit.exterior("external") && !HeadUnit.exterior("NAVAS"), "只将明确的车外音频总线列为候选");
+        ChannelConfig.record(ChannelConfig.Result.AUTH, 42);
+        check(ChannelConfig.needsAuth() && ChannelConfig.history().contains("42 ms"), "需要认证时暂停后台重试");
+        ChannelConfig.reset();
+        check(!ChannelConfig.needsAuth() && !ChannelConfig.history().contains("认证"), "更换设置后清除旧状态");
         unit();
         lines();
         logs(CarFile.read(tank), CarFile.read(stock));
@@ -155,9 +174,37 @@ public class FileCheck {
         int down = c.foot;
         c.line(raw("avasSvr.1749122", "[signalAdapter][222]BCM1_BrkPedalSts_BCM value:0"), 7500);
         check(c.tells("brake") && c.tells("gear") && c.tells("speed") && gears.equals("-1-1 0 1 5 7 " + CarLog.BACK + " 8 9 -1") && down == 1 && c.foot == 0, "刹车、实际挡位读得出，8 是倒挡：" + gears);
+        c.line(raw("avasSvr.1", "[signalAdapter][1]DCT5_TGS_LEVER value:8"), 7510);
+        c.line(raw("avasSvr.1", "[AVAS-OTHER]gear:3, speed:5, speedValid:1"), 7520);
+        check(c.manual && c.lever().equals("D") && c.kmh > 7, "手动挡仍按前进挡处理，低频摘要不覆盖当前挡杆和更近的车速");
+        for (int g = 1; g <= 9; g++) check(CarLog.numbered(16 << (g - 1)) == g, "安卓实际挡位 " + g);
+        check(CarLog.selected(8, 64) == 8 && CarLog.forward(8, 64) == 3 && CarLog.numbered(8) < 0, "自动挡三挡保持 D3，不误报 M3");
+        check(CarLog.selected(64, 64) == 64 && CarLog.forward(4096, 0) == 9, "挡杆选了 M3 或 M9，变速箱还没报也能读出来");
+        check(CarLog.selected(4, 64) == 4 && CarLog.forward(2, 64) < 0 && CarLog.forward(1, 64) < 0, "P、R、N 不延用先前的前进挡");
+        check(CarLog.numbered(8) < 0 && CarLog.numbered(48) < 0 && CarLog.numbered(8192) < 0, "D、混杂、超出九挡都不当成实测挡位");
+        c.line(raw("avasSvr.1", "[signalAdapter][1]ABM2_VehLgtAccel value:22"), 7530);
+        check(c.pedal(true, 7530) < 0, "纵向加速度不是油门");
+        c.line(raw("avasSvr.1", "[signalAdapter][1]ECU_AccelPedalPosPct value:31.5"), 7540);
+        check(c.pedal(true, 7550) == 32 && c.pedal(true, 10000) == -1, "只用新鲜的踏板百分比");
+        c.line(raw("avasSvr.1", "[signalAdapter][1]ECU_AccelPedalPosPct value:255"), 7560);
+        check(c.pedal(true, 7600) == -1, "踏板越界值不当作满油门");
+        CarFile direct = CarFile.read("{\"format\":1,\"id\":\"test\",\"name\":\"test\",\"lines\":[{\"show\":\"挡\",\"prog\":\"tcm\",\"line\":\"mode M{v}$\",\"live\":\"manual\"},{\"show\":\"刹\",\"prog\":\"tcm\",\"line\":\"brake raw {v}$\",\"live\":\"brakePct\",\"scale\":0.1}]}");
+        CarLog other = new CarLog(direct);
+        other.line(raw("tcm.1", "mode M8"), 7600);
+        other.line(raw("tcm.1", "brake raw 288"), 7610);
+        check(other.manual && other.cog == 8 && other.pedal(false, 7700) == 29, "明确的 M8 和刹车开度按车型规则换算");
+        c.line(raw("avasSvr.1", "[signalAdapter][1]PEPS1_SysPowerMod value:0"), 7620);
+        check(!c.manual && c.foot < 0 && c.cog < 0 && c.pace == 0, "断电清掉上一趟的挡位和踏板");
+        c.line(raw("avasSvr.1", "[AVAS-OTHER]gear:5, speed:56.925, speedValid:1"), 10000);
+        check(Math.abs(c.pace - 56.925f) < .01 && c.speedAt == 10000, "匀速时状态摘要也更新跟车车速");
+        c.line(raw("avasSvr.1", "[signalAdapter][1]BCM1_BrkPedalSts_BCM value:1"), 54000);
+        c.line(raw("avasSvr.1", "[signalAdapter][1]ESP_FD2_VehSpd value:999"), 55000);
+        check(!CarLog.recent(c.speedAt, 55001, 45000), "踏板和无效速度不能延长跟车的有效期");
+        c.lost();
+        check(!c.manual && c.cog < 0 && c.foot < 0 && c.liveAt == 0 && c.speedAt == 0, "通道断开，不沿用上一次挡位和速度");
         String asked = "";
         for (CarFile.Rule r : CarFile.read(tank.json().toString()).rules) if (r.live.length() > 0) asked += r.show + "=" + r.live + " ";
-        check(asked.equals("刹车踏板=brake 实际挡位=gear 实时车速=speed ") && tank.json().toString().contains("\"live\":true"), "导出再导入还在，车速照旧写 true，旧版也认得：" + asked);
+        check(asked.equals("刹车踏板=brake 油门踏板=gas 实际挡位=gear 实时车速=speed ") && tank.json().toString().contains("\"live\":true"), "导出再导入还在，车速照旧写 true，旧版也认得：" + asked);
         CarFile odd = CarFile.read("{\"format\":1,\"id\":\"abc\",\"name\":\"n\",\"lines\":[{\"show\":\"a\",\"prog\":\"prog\",\"line\":\"throttle pos {v}\",\"live\":\"throttle\"},{\"what\":\"lock\",\"prog\":\"prog\",\"line\":\"central lock {v}\",\"on\":\"1\",\"off\":\"0\",\"live\":\"gear\"}]}");
         check(odd.rules.get(0).live.isEmpty() && odd.rules.get(1).live.isEmpty(), "以后的版本多写的、写错地方的，当没写");
         CarLog n = new CarLog(stock);

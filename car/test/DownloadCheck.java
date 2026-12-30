@@ -1,0 +1,140 @@
+package com.car.talk.link;
+
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLStreamHandler;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.json.JSONObject;
+
+/** 在独立的 JVM 里拦下所有 HTTPS。只使用内存中的响应，不能连外网。 */
+public final class DownloadCheck {
+    private static final String API = Down.API + "asset", WEB = Down.WEB + "asset";
+    private static final String SHA = "bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721";
+    private static final AtomicInteger api = new AtomicInteger(), web = new AtomicInteger(), closed = new AtomicInteger();
+    private static volatile String mode, range;
+    private static volatile CountDownLatch waiting;
+
+    private static void setup(String value) {
+        mode = value;
+        range = null;
+        api.set(0); web.set(0); closed.set(0);
+        waiting = new CountDownLatch(1);
+    }
+
+    private static class Fake extends HttpURLConnection {
+        final boolean primary;
+        final String scenario;
+        volatile boolean stopped;
+        Fake(URL url) {
+            super(url);
+            primary = url.getHost().equals("api.github.com");
+            scenario = mode;
+            (primary ? api : web).incrementAndGet();
+        }
+        @Override public void connect() {}
+        @Override public boolean usingProxy() { return false; }
+        @Override public void disconnect() { stopped = true; closed.incrementAndGet(); }
+        @Override public int getResponseCode() {
+            range = getRequestProperty("Range");
+            return scenario.startsWith("range") ? 206 : 200;
+        }
+        @Override public String getHeaderField(String field) {
+            if (field.equals("Content-Range")) return scenario.equals("range-bad") ? "bytes 3-5/7" : "bytes 3-5/6";
+            return null;
+        }
+        @Override public InputStream getInputStream() throws IOException {
+            if (primary && scenario.equals("slow")) {
+                waiting.countDown();
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (!stopped && System.nanoTime() < end) try { Thread.sleep(5); }
+                catch (InterruptedException e) { throw new IOException(e); }
+                throw new IOException("cancelled");
+            }
+            String bytes = "abcdef";
+            if (scenario.startsWith("range")) bytes = "def";
+            if (scenario.equals("ignore-truncated")) bytes = "ab";
+            if (scenario.equals("release")) {
+                if (primary) bytes = "{\"tag_name\":\"v1.10.6\",\"assets\":[]}";
+                else bytes = "{\"ver\":\"1.10.6\",\"phone\":{\"name\":\"CarTalk-phone-1.10.6.apk\",\"size\":6,\"sha\":\"" + SHA + "\"}}";
+            }
+            return new ByteArrayInputStream(bytes.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    static void check(boolean ok, String note) {
+        if (!ok) throw new AssertionError(note);
+        System.out.println("  通过  " + note);
+    }
+
+    private static String text(File f) throws Exception { return new String(Files.readAllBytes(f.toPath()), StandardCharsets.UTF_8); }
+    private static void partial(File f) throws Exception { Files.write(f.toPath(), "abc".getBytes(StandardCharsets.UTF_8)); }
+    private static void reject(File f) throws Exception {
+        try { new Down().get(API, WEB, f, 6); throw new AssertionError("错误的附件被接受"); }
+        catch (IOException expected) { check(text(f).equals("abc"), "范围或长度错误时保留已有进度 " + mode); }
+    }
+
+    public static void main(String[] args) throws Exception {
+        System.out.println("== 更新与下载");
+        URL.setURLStreamHandlerFactory(proto -> new URLStreamHandler() {
+            @Override protected HttpURLConnection openConnection(URL u) {
+                if (!Down.ours(u)) throw new AssertionError("不应连接站外");
+                return new Fake(u);
+            }
+        });
+        check(Update.legacy(true, 10801) && !Update.legacy(true, 10810) && !Update.legacy(false, 10801)
+                && !Update.legacy(true, 0), "旧包热更新才提示换包，1.8.1 及已覆盖安装的用户不受影响");
+        check(Down.ours(new URL(API)) && Down.ours(new URL("https://release-assets.githubusercontent.com/a"))
+                && !Down.ours(new URL("https://github.com.example.org/a")) && !Down.ours(new URL("http://github.com/a"))
+                && !Down.ours(new URL("https://github.com:8080/a")), "更新只允许官方 HTTPS 地址");
+        File part = File.createTempFile("download-check", ".part");
+        try {
+            setup("normal");
+            new Down().get(API, WEB, part, 6);
+            check(api.get() == 1 && web.get() == 0 && Down.sha(part).equals(SHA), "首选入口畅通只取一次，文件摘要正确");
+            setup("slow");
+            Files.write(part.toPath(), new byte[0]);
+            long t = System.nanoTime();
+            new Down().get(API, WEB, part, 6);
+            long elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - t);
+            check(web.get() == 1 && elapsed < 4000 && closed.get() >= 2 && text(part).equals("abcdef"),
+                    "主入口首字节卡住，副入口接手，两个连接都释放，耗时 " + elapsed + "ms");
+            setup("range");
+            partial(part);
+            new Down().get(API, WEB, part, 6);
+            check("bytes=3-".equals(range) && text(part).equals("abcdef"), "206 响应从正确位置续传");
+            setup("range-bad"); partial(part); reject(part);
+            setup("ignore-truncated"); reject(part);
+            setup("ignore");
+            new Down().get("", WEB, part, 6);
+            check(text(part).equals("abcdef"), "没有 API 地址且只返回整包也不重复追加");
+            setup("release");
+            JSONObject f = Update.find(new Down(), "phone", "1.10.6");
+            check(f.getString("ver").equals("1.10.6") && api.get() == 1 && web.get() == 1, "缺少附件时从官方发布清单取得同版安装信息");
+            boolean wrong = false;
+            try { Update.find(new Down(), "phone", "1.10.7"); } catch (IOException ok) { wrong = true; }
+            check(wrong, "指定版本不符时拒绝安装");
+            setup("slow");
+            Down download = new Down();
+            Files.write(part.toPath(), new byte[0]);
+            AtomicInteger cancelled = new AtomicInteger();
+            Thread thread = new Thread(() -> {
+                try { download.get(API, WEB, part, 6); } catch (IOException e) { cancelled.incrementAndGet(); }
+            });
+            thread.start();
+            check(waiting.await(2, TimeUnit.SECONDS), "模拟连接已开始");
+            download.cancel();
+            thread.join(1500);
+            check(!thread.isAlive() && web.get() == 0 && part.length() == 0 && cancelled.get() == 1, "取消后不再重试，也没有第二个写文件的线程");
+        } finally { Files.deleteIfExists(part.toPath()); }
+        System.out.println("全部通过");
+    }
+}

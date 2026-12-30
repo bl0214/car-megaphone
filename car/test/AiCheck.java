@@ -315,7 +315,7 @@ public class AiCheck {
         check(t.length() == 2 && t.getJSONObject(0).optString("text").equals("声音太小") && t.getJSONObject(1).optString("who").equals("ai") && t.getJSONObject(1).optString("text").contains("操作：page voice"), "一问一答");
         JSONArray sent = new JSONObject(last()[2]).getJSONArray("messages");
         String sys = sent.getJSONObject(0).optString("content");
-        check(sent.length() == 2 && sys.startsWith("你是「车外喊话」的助手") && sys.contains("page voice") && sys.contains("现在的情况") && !sys.contains("192.168") && !sys.contains("小明"), "说明书、能做的操作、现在的情况都带上了，地址和名字抹掉了");
+        check(sent.length() == 2 && sys.startsWith("你是「鸣野」的助手") && sys.contains("page voice") && sys.contains("现在的情况") && !sys.contains("192.168") && !sys.contains("小明"), "说明书、能做的操作、现在的情况都带上了，地址和名字抹掉了");
         check(m.look("page voice").equals(sys), "「看看会发什么」看到的就是发出去的");
         for (int i = 0; i < 6; i++) { m.handle(op("ask").put("text", "第 " + i + " 问")); wait(m); }
         sent = new JSONObject(last()[2]).getJSONArray("messages");

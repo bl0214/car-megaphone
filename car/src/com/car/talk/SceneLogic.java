@@ -46,6 +46,9 @@ final class SceneLogic {
     private static final long BELT_GAP = 20000;
     /** 车门要关着这么久，再开才算一次：仪表的警告灯刷新时会灭一下又亮 */
     private static final long SHUT_MS = 1500;
+    /** 刚断电时仪表可能先停报，独立门开关仍会报告。只在本次下电的短时间内补第一条。 */
+    private static final long EXIT_MS = 10000;
+    private long exitUntil;
     /** 这么久没人来看过车的样子，手里的就不作数了 */
     private static final long STALE = 4000;
     /** 在 N 挡停这么久才算空挡：换挡时会路过它 */
@@ -105,6 +108,7 @@ final class SceneLogic {
 
     /** 刚接上，这是现在的样子，不当成变化 */
     synchronized void settle(Snap s) {
+        exitUntil = 0;
         trust(s, prev);
         prev = s;
         rule.settle(s);
@@ -184,7 +188,17 @@ final class SceneLogic {
         if (moved && "D".equals(s.gear) && "P".equals(p.gear) && s.now - parkedAt > 5000) hits.add(once("drive", s.now, 20000));
         if (moved && "P".equals(s.gear) && p.gear.length() > 0) hits.add(once("park", s.now, 10000));
         if (rose(s.charge, p.charge)) hits.add(once("charge", s.now, 6000));
-        if (rose(s.door, p.door) && s.now - shutAt >= SHUT_MS && (s.kmh <= 3.5f || "P".equals(s.gear))) hits.add(once("door", s.now, 5000));
+        if (s.ignition >= 4) exitUntil = 0;
+        else if (off(s) && p.ignition >= 3 && s.old <= LATE_MOST) exitUntil = s.now + EXIT_MS - s.old;
+        // 总门灯断电后可能保持旧值。只认车门从全关到有一扇开的边沿，排除后备箱、车窗、故障重连的历史状态。
+        boolean opened = doors(s) && !doors(p);
+        boolean leaving = off(s) && exitUntil > 0 && s.now <= exitUntil && s.old <= LATE_MOST;
+        if ((rose(s.door, p.door) || opened && (leaving || Boolean.FALSE.equals(p.door)))
+                && (shutAt == 0 || s.now - shutAt >= SHUT_MS || leaving && opened)
+                && (off(s) || s.kmh <= 3.5f || "P".equals(s.gear))) {
+            hits.add(once("door", s.now, 5000));
+            exitUntil = 0;
+        }
         if (Boolean.TRUE.equals(p.door) && !Boolean.TRUE.equals(s.door)) shutAt = s.now;
         if (s.turn > 0 && s.turn != p.turn && p.turn >= 0 && s.kmh <= TURN_KMH) hits.add(once(s.turn == 2 ? "left" : "right", s.now, 1000));
         if (rose(s.hazard, p.hazard)) hits.add(once("hazard", s.now, 3000));
@@ -348,5 +362,10 @@ final class SceneLogic {
 
     private static boolean rose(Boolean now, Boolean before) {
         return Boolean.TRUE.equals(now) && Boolean.FALSE.equals(before);
+    }
+
+    private static boolean doors(Snap s) {
+        for (String k : s.open) if (k.startsWith("door") && !"door".equals(k)) return true;
+        return false;
     }
 }
