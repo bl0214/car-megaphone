@@ -75,9 +75,9 @@ LOOK.grid = {
     for (i = 0; i < LINE * COL; i++) dot.push('M' + dNum(-504 + (i % COL - 16) * P) + ' ' + dNum(817 + (Math.floor(i / COL) - 10.5) * P) + 'h.01');
     function road(v) {
       var r = dRoad({x: 0, y: 0, f: 250, eye: 4.2, near: 4, far: 130}, v), w = '', q = '', g = '', j, k, z, y, c, h, m, p, n, sun;
-      turn += dBend(v.dist) * dLim(v.dist - was, 0, 20) * 26; was = v.dist; sun = Math.round(((24 - turn) % 66 + 82) % 66 - 16);
+      turn += dBend(v.way) * dLim(v.way - was, 0, 20) * 26; was = v.way; sun = Math.round(((24 - turn) % 66 + 82) % 66 - 16);
       for (j = 6; j < LINE; j++) {
-        y = (j - 5.2) * P; z = 1050 / y; c = r.at(0, z)[0]; h = 3.9 * 250 / z; m = v.dist + z;
+        y = (j - 5.2) * P; z = 1050 / y; c = r.at(0, z)[0]; h = 3.9 * 250 / z; m = v.way + z;
         p = Math.round((c - h) / P) + 16; n = Math.round((c + h) / P) + 16; var side = j > 8 && Math.floor(m / 4) % 2, band = Math.floor(m / 9) % 2;
         for (k = 0; k < COL; k++) { var o = dot[j * COL + k]; if (k === p || k === n) { if (side) q += o; else w += o; } else if ((k < p || k > n) && band) g += o; }
         if (j > 7 && m % 12 < 5) { k = Math.round(c / P) + 16; if (k >= 0 && k < COL) w += dot[j * COL + k]; }
@@ -158,10 +158,10 @@ LOOK.grid = {
     u.add('<defs><linearGradient id="grg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".10"/><stop offset="1" stop-color="#fff" stop-opacity=".015"/></linearGradient></defs><path d="M28 34H400L250 386H28zM-728 442H-250L-330 612H-728zM-728 668H-480L-610 966H-728zM28 668H210L80 966H28zM406 668H600L470 966H406z" fill="url(#grg)"/>');
 
     return function (v) {
-      var f = dLim(v.rpm / R.most, 0, 1), kmh = Math.round(v.kmh), k, x, beat = 0.6 + 0.4 * Math.sin(v.t * 38);
-      setKmh(kmh);
+      var f = dLim(v.rpm / R.most, 0, 1), k, x;
+      setKmh(v.spd);
       fast.go(0, 0, 0, dLim(v.kmh / K.most, 0, 1), 1);
-      gear.say(dGear(v)); setRpm(Math.round(v.rpm / 10) * 10); rpm.a('fill', v.cut || v.rpm >= R.red ? RED : WHITE).a('opacity', v.cut ? dNum(0.4 + 0.6 * beat) : 1);
+      gear.say(dGear(v)); setRpm(v.num); rpm.a('fill', v.cut || v.rpm >= R.red ? RED : WHITE);
       x = Math.round(f * N); white(Math.min(x, cr)); red(Math.max(x - cr, 0)); needle.go(0, SX + SL * f - 730, 0); top.box.go(0, at(v.peak), 0);
       setBar([v.gas, v.brake, (blow ? v.boost : v.load) / 100, Math.hypot(v.g, v.lat) / 1.5].map(function (n) { return Math.round(dLim(n, 0, 1) * 14); }).join());
       if (due(0, v.t, 0.045)) road(v);
@@ -169,7 +169,7 @@ LOOK.grid = {
 
       /* 声音从中间往外一圈圈传 */
       var up = v.on ? 1.1 + 8.4 * f * (0.45 + 0.55 * v.load / 100) : 0;
-      wave += v.dt * (5 + 24 * f);
+      wave += v.dt * (4 + 9 * f);
       odd = 1 - odd;
       for (k = odd; k < 9; k += 2) ring[k].fade(Math.max(dLim(up - k, 0, 1) * (0.7 + 0.3 * Math.sin(wave - k * 0.95)), v.flash * (0.3 + k * 0.08)));
       if (odd) glow.fade(Math.round(Math.max(up / 9.5 * (0.5 + 0.5 * f) - 0.08, v.flash * 0.8) * 20) / 20);
@@ -179,7 +179,7 @@ LOOK.grid = {
       from += (to - from) * 0.28; hand.box.go(from);
       for (k = 0; k <= G; k++) mark[k].a('fill', k === g ? MARK : INK);
 
-      [v.shift, v.launch, v.flash > 0.08, v.cut].forEach(function (on, j) { hold[j] = on ? 0.3 : Math.max(0, hold[j] - v.dt); lit[j].fade(hold[j] > 0 ? (j === 3 ? 0.45 + 0.55 * beat : 1) : 0); });
+      [v.shift, v.launch, v.flash > 0.08, v.cut].forEach(function (on, j) { hold[j] = on ? 0.3 : Math.max(0, hold[j] - v.dt); lit[j].fade(hold[j] > 0 ? (j === 3 ? v.beat : 1) : 0); });
       if (wing) wing(v, f, due(2, v.t, 0.045));
     };
   }

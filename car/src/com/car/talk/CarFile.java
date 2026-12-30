@@ -244,8 +244,8 @@ final class CarFile {
         final Line line;
         /** 后备的：同一样有别的规则听到过，就不用它 */
         final boolean spare, often;
-        /** 一秒报好多次的车速，声浪跟着它走。旧版软件不认这一项，只当是拿来看的 */
-        final boolean live;
+        /** 声浪的「跟随车速」用的：speed 实时车速（文件里写 true）、brake 刹车、gear 变速箱在几挡。空 = 不用，只拿来看 */
+        final String live;
         final double scale;
         /** 同一样东西的规则共用一个号：一行里先对上的那条说了算 */
         final int slot;
@@ -262,7 +262,7 @@ final class CarFile {
             line = new Line(o.optString("line"));
             spare = o.optBoolean("spare");
             often = o.optBoolean("often");
-            live = o.optBoolean("live");
+            live = what.length() > 0 ? "" : o.optBoolean("live") ? "speed" : o.optString("live").matches("brake|gear") ? o.optString("live") : "";
             scale = o.optDouble("scale", 1);
             if (!(scale > 0 && scale <= 1000)) throw new IOException("倍数要在 0 到 1000 之间");
             find = o.has("find") ? safe(o, "find", "[\\w= .:-]{0,40}", "", "要找的词") : what.length() == 0 ? "" : line.name();
@@ -307,7 +307,7 @@ final class CarFile {
             if (scale != 1) o.put("scale", scale);
             if (spare) o.put("spare", true);
             if (often) o.put("often", true);
-            if (live) o.put("live", true);
+            if (live.length() > 0) o.put("live", live.equals("speed") ? (Object) true : live);
             if (!find.equals(what.length() == 0 ? "" : line.name())) o.put("find", find);
             if (note.length() > 0) o.put("note", note);
             return o;
@@ -452,21 +452,32 @@ final class CarFile {
     // ---------------------------------------------------------------- 识别出来的信号，和规则是不是同一行
 
     /**
-     * 识别出来的信号读到 value 时，这款车的规则说是什么（on、off、P……）。不是同一行返回 null，认不得这个数是空。
+     * 识别出来的信号读到 value 时，这款车的规则说是什么（on、off、P……）。不是同一行、不是同一个数返回 null，认不得这个数是空。
      * @param key log: 开头的写法，见 SignalMatch
      */
-    String says(String what, String key, String value) {
+    String says(String what, String key, String value) { return says(what, key, value, null); }
+    /** @param other 是同一行、读的却是别的数时返回什么 */
+    private String says(String what, String key, String value, String other) {
         int cut = key.indexOf(' '), at = key.lastIndexOf('@');
         if (!key.startsWith("log:") || cut < 0 || at < cut || !key.substring(at + 1).matches("\\d{1,2}")) return null;
         int n = Integer.parseInt(key.substring(at + 1));
+        String mark = "987654321";
         StringBuilder b = new StringBuilder();
-        for (char c : key.substring(cut + 1, at).toCharArray()) if (c != '#') b.append(c); else b.append(n-- == 0 ? value.split("\\|")[0] : "0");
+        for (char c : key.substring(cut + 1, at).toCharArray()) if (c != '#') b.append(c); else b.append(n-- == 0 ? mark : "0");
         for (Rule r : rules) {
             if (!r.what.equals(what) || r.spare || r.bare() || !key.startsWith("log:" + r.prog + " ")) continue;
             String[] v = r.line.read(b.toString());
-            if (v != null) return r.of(v[0]);
+            if (v != null) return mark.equals(v[0]) ? r.of(value.split("\\|")[0]) : other;
         }
         return null;
+    }
+
+    /** 识别出来的这一条，是不是规则里的那一个数：TRUE 意思也一样，FALSE 意思不同、或者是同一行里别的数，null 规则不认得这一行 */
+    Boolean same(String topic, String key, String on) {
+        String gear = "";
+        for (String[] k : Sig.GEARS) if (k[0].equals(topic)) gear = k[1];
+        String say = topic.equals("low") || topic.equals("power") ? null : says(gear.length() > 0 ? "gear" : topic, key, on, "");
+        return say == null ? null : say.equals(gear.length() > 0 ? gear : "on");
     }
 
     /** 识别出来的锁车信号和规则说的是同一行：TRUE 方向也一样，FALSE 正好相反，null 说不上 */

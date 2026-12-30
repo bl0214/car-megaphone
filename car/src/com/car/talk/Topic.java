@@ -30,7 +30,9 @@ final class Topic {
     }
 
     private static final String GEAR = "gear|prnd|shi?ft|lvr|lever", TURN = "turn|blink|winker|indicat", NONE = "(?!)", DOOR = "door|ajar", GLASS = "win(?:dow)?_?",
-            SIDE = "turn_?(?:sig(?:nal)?|ind|lamp|lmp|light)?_?";
+            SIDE = "turn_?(?:sig(?:nal)?|ind|lamp|lmp|light)?_?",
+            /* 只说在不在 P 挡的：挂 R、挂 D 都一样，分不出是哪个 */
+            PARK = "gear[ _]?p(?:ark)?(?![a-z])|(?<![a-z])p(?:ark)?[ _]?gear";
     static final Pattern LEFT = Pattern.compile("lturn|left|lft|" + SIDE + "l(?![a-z])"), RIGHT = Pattern.compile("rturn|right|rgt|" + SIDE + "r(?![a-z])");
 
     static final Topic[] ALL = {
@@ -40,11 +42,11 @@ final class Topic {
             new Topic(SignalMatch.BELT, "安全带", "系上", "解开", "belt", "unbelt", 2500, 8000, false, false,
                     "15200b82", "belt|buckle|seatwarn", "seat|sbr", NONE),
             new Topic(SignalMatch.REVERSE, "倒挡", "挂倒挡", "挂回 P 挡", "reverse", "park", 2500, 9000, false, false,
-                    "1140040[01]", GEAR + "|reverse", "rvs|rvc|avm|camera", NONE),
+                    "1140040[01]", GEAR + "|reverse", "rvs|rvc|avm|camera", PARK),
             new Topic("drive", "前进挡", "挂 D 挡", "挂回 P 挡", "drive", "park", 2500, 9000, false, false,
-                    "1140040[01]", GEAR, "drive(?!r)", "mode|reverse"),
+                    "1140040[01]", GEAR, "drive(?!r)", "mode|reverse|" + PARK),
             new Topic("neutral", "空挡", "挂 N 挡", "挂回 P 挡", "neutral", "park", 2500, 9000, false, false,
-                    "1140040[01]", GEAR, "neutral", "mode|reverse"),
+                    "1140040[01]", GEAR, "neutral", "mode|reverse|" + PARK),
             new Topic("left", "左转灯", "打开左转灯", "关掉", "left", "unturn", 2500, 8000, false, true,
                     "11400408", TURN, "lamp|lmp|light|flash|left", RIGHT.pattern()),
             new Topic("right", "右转灯", "打开右转灯", "关掉", "right", "unturn", 2500, 8000, false, true,

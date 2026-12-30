@@ -44,10 +44,11 @@ function dKmh(E) {
   var most = [120, 160, 200, 240, 280, 320, 360, 400].filter(function (x) { return x >= E.fast * 1.02; })[0] || 440, each = most > 240 ? 40 : 20;
   return {most: most, each: each, n: most / each, say: function (i) { return String(i * each); }};
 }
-function dGear(v) { return v.gear > 0 ? String(v.gear) : 'N'; }
+/** 几挡。挡杆在哪从车上读得到时，P、R、N 照实写 */
+function dGear(v) { return ['', 'P', 'R', 'N'][v.lever || 0] || (v.gear > 0 ? String(v.gear) : 'N'); }
 function dClock() { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
 
-/* ---- 路：假想的一条弯路，跟着里程往前走。每套主题看到的是同一条 ---- */
+/* ---- 路：假想的一条弯路，跟着 v.way 往前走。每套主题看到的是同一条 ---- */
 
 /** 走到第几米时，路往右弯多少（1/米） */
 function dBend(s) { return 0.0042 * Math.sin(s / 83) * Math.sin(s / 47 + 1) + 0.0022 * Math.sin(s / 29 + 2) * Math.sin(s / 131); }
@@ -65,7 +66,7 @@ function dNext(dist) {
  */
 function dRoad(o, v) {
   var n = 22, Z = [], X = [], x = 0, h = 0, was = 0, near = o.near || 4, far = o.far || 220;
-  for (var i = 0; i <= n; i++) { var z = near * Math.pow(far / near, i / n), dz = z - was; h += dBend(v.dist + (z + was) / 2) * dz; x += h * dz; was = z; Z.push(z); X.push(x); }
+  for (var i = 0; i <= n; i++) { var z = near * Math.pow(far / near, i / n), dz = z - was; h += dBend(v.way + (z + was) / 2) * dz; x += h * dz; was = z; Z.push(z); X.push(x); }
   function mid(z) { var i = dLim(Math.log(z / near) / Math.log(far / near) * n, 0, n), j = Math.min(n - 1, Math.floor(i)); return X[j] + (X[j + 1] - X[j]) * (i - j); }
   function at(off, z) { var k = o.f / z; return [o.x + (mid(z) + off) * k, o.y + o.eye * k]; }
   function side(off, back) { var d = ''; for (var i = 0; i <= n; i++) d += (i ? 'L' : '') + dPt(at(off, Z[back ? n - i : i])); return d; }
@@ -75,8 +76,8 @@ function dRoad(o, v) {
     face: function (l, r) { return 'M' + side(l) + 'L' + side(r, true) + 'z'; },
     dash: function (off, w, len, gap) {
       var d = '';
-      for (var s = Math.floor((v.dist + near) / gap) * gap; s < v.dist + far * 0.7; s += gap) {
-        var a = Math.max(near, s - v.dist), b = s + len - v.dist;
+      for (var s = Math.floor((v.way + near) / gap) * gap; s < v.way + far * 0.7; s += gap) {
+        var a = Math.max(near, s - v.way), b = s + len - v.way;
         if (b > near) d += 'M' + dPt(at(off - w / 2, a)) + 'L' + dPt(at(off - w / 2, b)) + 'L' + dPt(at(off + w / 2, b)) + 'L' + dPt(at(off + w / 2, a)) + 'z';
       }
       return d;

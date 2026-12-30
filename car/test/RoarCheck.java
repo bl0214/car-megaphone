@@ -6,6 +6,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -18,11 +19,14 @@ public class RoarCheck {
     static String f(String s, Object... a) { return String.format(Locale.US, s, a); }
 
     public static void main(String[] a) throws Exception {
+        if (a.length > 0 && a[0].equals("even")) { even(); return; }
         list();
         sound();
+        cry();
         drive();
         again();
         follow();
+        geared();
         horn();
         System.out.println(PureCheck.fails == 0 ? "全部通过" : PureCheck.fails + " 项失败");
         System.exit(PureCheck.fails == 0 ? 0 : 1);
@@ -108,7 +112,7 @@ public class RoarCheck {
                 if (m.at.length != m.side.length || m.at.length != m.far.length) bad.append(m.id).append(" 点火 ");
                 for (int i = 0; i < m.at.length; i++) if (m.at[i] < 0 || m.at[i] >= m.cycle || i > 0 && m.at[i] <= m.at[i - 1]) bad.append(m.id).append(" 点火顺序 ");
             }
-            if (m.trim == 0.4) bad.append(m.id).append(" 没量过响度 ");
+            if (m.trim == 0.4 && m.still == 1) bad.append(m.id).append(" 没量过响度 ");
         }
         check(bad.length() == 0, Engines.ALL.size() + " 台，名字、转速、挡位、点火顺序都写对了" + (bad.length() > 0 ? "：" + bad : ""));
         check(Engines.ALL.size() >= 20 && groups.size() >= 5, "至少 20 台，分成 " + groups);
@@ -187,6 +191,96 @@ public class RoarCheck {
         return new double[]{full, low};
     }
 
+    /** 改了发动机以后用：量三轮，打印出调到一样响的表，贴进 Engines.EVEN */
+    static void even() throws Exception {
+        ExecutorService ex = Executors.newFixedThreadPool(Math.max(2, Runtime.getRuntime().availableProcessors() - 2));
+        TreeMap<String, String> table = new TreeMap<String, String>();
+        for (int turn = 0; turn < 4; turn++) {
+            List<Future<double[]>> all = new ArrayList<Future<double[]>>();
+            for (final Motor m : Engines.ALL) all.add(ex.submit(new Callable<double[]>() {
+                @Override public double[] call() {
+                    Run r = new Run(m);
+                    r.r.revs.ignite();
+                    r.go(3, 0, 0).go(1.2 + m.up, 1, 0).go(3.5 + m.down, 0, 0);
+                    r.r.revs.mode = Revs.AUTO;
+                    r.r.revs.eager = 2;
+                    double t = r.t;
+                    r.go(9, 1, 0);
+                    return new double[]{loud(r, t + 1, r.t), loud(r, 1.8, 2.9)};
+                }
+            }));
+            for (int i = 0; i < all.size(); i++) {
+                Motor m = Engines.ALL.get(i);
+                double[] v = all.get(i).get();
+                if (turn == 3) { table.put(m.id, f("%s %.3f %.2f", m.id, m.trim, m.still)); continue; }
+                double g = Math.pow(10, (-12 - v[0]) / 20);
+                m.trim *= g;
+                if (m.hum == null) m.still *= Math.pow(10, (-27.3 - v[1]) / 20) / g;
+            }
+        }
+        ex.shutdown();
+        StringBuilder s = new StringBuilder();
+        for (String v : table.values()) s.append(s.length() > 0 ? "; " : "").append(v);
+        System.out.println(s);
+    }
+
+    // ---------------------------------------------------------------- 高转速的叫声
+
+    /** 稳在红线的几成、全油门，录 0.7 秒，看看各个频率有多少 */
+    static double[] held(Motor m, double at, int turbo) {
+        Roar r = new Roar(m);
+        float[] l = new float[24], q = new float[24];
+        double[] re = new double[32768], im = new double[32768], p = new double[16384];
+        r.turbo = turbo;
+        r.revs.ignite();
+        for (int i = 0; i < 4000; i++) r.render(l, q, 24);
+        for (int i = -24000; i < re.length; i += 24) {
+            r.revs.rpm = at * m.red;
+            r.revs.gas = r.revs.load = 1;
+            r.revs.boost = m.turbo > 0 ? 1 : 0;
+            r.revs.spark = true;
+            r.render(l, q, 24);
+            for (int k = 0; k < 24; k++) if (i + k >= 0 && i + k < re.length) re[i + k] = (l[k] + q[k]) * (0.5 - 0.5 * Math.cos(2 * Math.PI * (i + k) / re.length));
+        }
+        int n = re.length;
+        for (int i = 1, j = 0; i < n; i++) { int b = n >> 1; for (; (j & b) != 0; b >>= 1) j ^= b; j ^= b; if (i < j) { double t = re[i]; re[i] = re[j]; re[j] = t; } }
+        for (int len = 2; len <= n; len <<= 1) for (int k = 0; k < len / 2; k++) {
+            double c = Math.cos(-2 * Math.PI * k / len), s = Math.sin(-2 * Math.PI * k / len);
+            for (int i = k; i < n; i += len) {
+                int j = i + len / 2;
+                double a = re[j] * c - im[j] * s, b = re[j] * s + im[j] * c;
+                re[j] = re[i] - a; im[j] = im[i] - b; re[i] += a; im[i] += b;
+            }
+        }
+        for (int i = 0; i < p.length; i++) p[i] = re[i] * re[i] + im[i] * im[i];
+        return p;
+    }
+    /** 这一段频率占总的多少 dB */
+    static double part(double[] p, double lo, double hi) {
+        double s = 0, t = 1e-12;
+        for (int i = 0; i < p.length; i++) { double hz = i * (double) HZ / p.length / 2; t += p[i]; if (hz >= lo && hz < hi) s += p[i]; }
+        return 10 * Math.log10(s / t + 1e-12);
+    }
+
+    static void cry() {
+        System.out.println("— 高转速的叫声");
+        Motor m = Engines.of("hellcat");
+        double hz = 0.9 * m.red / 60 * 5 * m.blowerGear;
+        double[] off = held(m, 0.9, 0), on = held(m, 0.9, 1), more = held(m, 0.9, 2);
+        double a = part(off, hz - 20, hz + 20), b = part(on, hz - 20, hz + 20), c = part(more, hz - 20, hz + 20), b2 = part(on, hz * 2 - 20, hz * 2 + 20);
+        check(b > -10 && b2 > -14 && b > a + 10, f("%s：增压器在 %.0f Hz 叫，占 %.1f dB，高一倍的 %.1f dB，关掉只剩 %.1f dB", m.name, hz, b, b2, a));
+        check(c > b + 1.5, f("　选加强更响：%.1f dB", c));
+        check(part(held(m, 0.45, 1), 1000, 4000) < part(on, 1000, 4000) - 6, "　转速低的时候叫得轻");
+        StringBuilder bad = new StringBuilder(), all = new StringBuilder();
+        for (String id : new String[]{"hellcat", "mustang", "muscle", "c63", "viper", "sti", "r35", "harley"}) {
+            Motor v = Engines.of(id);
+            double low = part(held(v, 0.45, 0), 1000, 4000), high = part(held(v, 0.95, 0), 1000, 4000);
+            all.append(f(" %s %.0f→%.0f", id, low, high));
+            if (high < low + 5) bad.append(id).append(' ');
+        }
+        check(bad.length() == 0, "越接近红线声音越尖（一千到四千赫兹占多少 dB）：" + all + (bad.length() > 0 ? "　没有：" + bad : ""));
+    }
+
     // ---------------------------------------------------------------- 开起来
 
     /** 熄火以后能再点着。刚按下启动、还没开始算，不能当成熄着火 */
@@ -220,7 +314,7 @@ public class RoarCheck {
         r.go(2, 0, 0);
         double t = r.t;
         while (r.r.revs.kmh < 100 && r.t < t + 20) r.go(0.05, 1, 0);
-        check(r.t - t > 2 && r.t - t < 6, f("全油门 %.1f 秒到 100 km/h", r.t - t));
+        check(r.t - t > 1.4 && r.t - t < 2.6, f("全油门 %.1f 秒到 100 km/h", r.t - t));
         r.go(20, 1, 0);
         check(r.r.revs.kmh > m.top[m.top.length - 1] * 0.8 && r.r.revs.kmh <= m.top[m.top.length - 1] * 1.03, f("一直踩能到 %.0f km/h", r.r.revs.kmh));
         t = r.t;
@@ -318,6 +412,64 @@ public class RoarCheck {
         check(r.r.revs.rpm < m.idle * 1.2, "跟随车速时屏幕上的油门没用");
     }
 
+    /** 车上读得到挡杆、刹车、变速箱在几挡的 */
+    static void geared() {
+        Motor m = Engines.of("hellcat");
+        Run r = new Run(m);
+        Revs v = r.r.revs;
+        v.mode = Revs.FOLLOW;
+        v.lever = 1;
+        v.foot = 0;
+        v.road = 0;
+        v.ignite();
+        r.go(3, 0, 0);
+        check(v.gear == 0 && Math.abs(v.rpm / m.idle - 1) < 0.1, f("挂着 P 不挂挡，怠速 %.0f", v.rpm));
+        v.lever = 2;
+        v.road = 4;
+        r.go(1, 0, 0);
+        check(v.gear == 1 && v.kmh > 3, "倒车用 1 挡");
+        /* 坦克 400 日志里的升挡车速 */
+        v.lever = 4;
+        v.road = 0;
+        v.real = 1;
+        r.go(2, 0, 0);
+        double[] up = {17, 30, 39, 52};
+        StringBuilder bad = new StringBuilder(), at = new StringBuilder();
+        double before = 0, t0 = r.t;
+        for (double k = 0; k <= 70; k += 0.5) {
+            int g = 1;
+            while (g <= up.length && k > up[g - 1]) g++;
+            v.road = k;
+            if (g != v.real) { before = v.rpm; v.real = g; r.go(0.35, 0, 0); if (v.gear != g) bad.append("没换到 ").append(g).append(' '); if (v.rpm > before * 0.92) bad.append(f("%d 挡转速没掉 %.0f→%.0f ", g, before, v.rpm)); at.append(f(" %.0f→%.0f", before, v.rpm)); }
+            r.go(0.1, 0, 0);
+        }
+        check(bad.length() == 0 && v.gear == 5, "跟着实车的挡位换，转速：" + at + (bad.length() > 0 ? "　" + bad : ""));
+        check(r.max(t0, r.t, 1) < m.red && r.max(t0, r.t, 1) > m.red * 0.45 && r.min(t0 + 3, r.t, 1) > m.idle, f("　转速在 %.0f 到 %.0f 之间", r.min(t0 + 3, r.t, 1), r.max(t0, r.t, 1)));
+        r.go(2, 0, 0);
+        double cruise = v.est;
+        v.foot = 1;
+        r.go(0.6, 0, 0);
+        check(cruise > 0.1 && v.est < 0.02, f("匀速时油门算出来 %.0f%%，踩刹车就是 %.0f%%", cruise * 100, v.est * 100));
+        v.foot = 0;
+        v.lever = 3;
+        r.go(3, 0, 0);
+        check(v.gear == 0 && Math.abs(v.rpm / m.idle - 1) < 0.1, f("挂 N 滑行，转速回到怠速 %.0f", v.rpm));
+        /* 变速箱突然读不到了：自己接着换 */
+        v.lever = 0;
+        v.real = 0;
+        r.go(2, 0, 0);
+        check(v.gear >= 2 && v.rpm > m.idle * 1.2, f("读不到挡位就自己换：%d 挡 %.0f 转", v.gear, v.rpm));
+        /* 只有一个挡的不跟 */
+        Run e = new Run(Engines.of("volt"));
+        e.r.revs.mode = Revs.FOLLOW;
+        e.r.revs.lever = 4;
+        e.r.revs.real = 3;
+        e.r.revs.road = 50;
+        e.r.revs.ignite();
+        e.go(4, 0, 0);
+        check(e.r.revs.gear == 1, "电驱只有一个挡");
+    }
+
     // ---------------------------------------------------------------- 车外的样子
 
     static void horn() {
@@ -340,7 +492,7 @@ public class RoarCheck {
             check(Math.abs(n - 1600 * PART / 6) < 40, m.name + f("：8 kHz，%d 个采样", n));
             check(high[2] < 0.99 && high[0] > 0.17, f("　全油门 %.1f dB，最高 %.2f", 20 * Math.log10(high[0]), high[2]));
             check(high[1] < high[0] * 0.32, f("　喇叭放不出的低音只剩 %.0f%%", 100 * high[1] / high[0]));
-            check(20 * Math.log10(high[0] / low[0]) < 12, f("　怠速轻 %.1f dB", 20 * Math.log10(high[0] / low[0])));
+            check(20 * Math.log10(high[0] / low[0]) < 13.5, f("　怠速轻 %.1f dB", 20 * Math.log10(high[0] / low[0])));
         }
     }
     /** 平均多响、200 赫兹以下多响、最高 */

@@ -72,7 +72,7 @@ LOOK.rally = {
     var c = D.svg(-GX - 110, GY - 110, 220, 220, 1), e = D.svg(GX - 110, GY - 110, 220, 220, 1);
     c.add(word(-GX, GY - 62, R.unit, 28, DIM, {font: 'Chakra'})); e.add(word(GX, GY + 74, 'km/h', 32, DIM, {font: 'Chakra'}));
     var digit = function (box, x, y, z, f) { return box.el('text', {x: x, y: y, 'text-anchor': 'middle', 'font-family': 'Chakra', 'font-size': z, fill: f || INK}); };
-    var gear = digit(c, -GX, GY + 42, 132), rpm = digit(c, -GX, GY + 84, 36, '#cfd6d0'), kmh = digit(e, GX, GY + 32, 112);
+    var gear = digit(c, -GX, GY + 42, 132), rpm = digit(c, -GX, GY + 87, 45, '#e6ebe7'), kmh = digit(e, GX, GY + 32, 112);
 
     /* ---- 路书：下一个弯往哪边、多急、还有多远 ---- */
     var P = D.svg(-230, 78, 460, 220, 1);
@@ -172,10 +172,10 @@ LOOK.rally = {
 
     var yaw = 0, was = null, turn = 0, power = 0, next;
     return function (v) {
-      var live = v.on ? 1 : 0, full = dLim(v.load / 100, 0, 1), hot = dLim(v.rpm / E.red, 0, 1), dist = v.dist, run = Math.min(0.4, v.kmh / 3.6 * 0.009), i, z, p, k, d, x, y, q, r, n;
+      var live = v.on ? 1 : 0, full = dLim(v.load / 100, 0, 1), hot = dLim(v.rpm / E.red, 0, 1), dist = v.way, run = Math.min(0.4, v.kmh / 3.6 * 0.009), i, z, p, k, d, x, y, q, r, n;
       /* 车身：给油抬头，刹车点头，拐弯侧倾 */
       yaw = dLim(yaw * (1 - v.dt * 0.7) - dBend(dist) * v.kmh / 3.6 * v.dt * F * 0.55, -60, 60);
-      out.go(dLim(v.lat, -1.5, 1.5) * 1.1, 0, dLim(v.g, -1.5, 1.5) * 11 + (live ? Math.sin(v.t * 41) * 0.5 * hot : 0));
+      out.go(dLim(v.lat, -1.5, 1.5) * 1.1, 0, dLim(v.g, -1.5, 1.5) * 11 + (live ? Math.sin(v.t * 12) * 0.5 * hot : 0));
       far.go(0, Math.round(yaw * 2) / 2, 0);
       lay(v);
       /* 路面、路边的草和牌子变得慢，一帧画一样，轮着来 */
@@ -183,11 +183,11 @@ LOOK.rally = {
       if (turn % 2 || !turn) { verge(dist); if (turn % 6 < 2) next = dNext(dist); }
       turn++;
       stones(dist, run);
-      for (i = 0; i < 2; i++) { k = (dist / 6.5 + i / 2) % 1; grit[i].go(0, mid(9) * 60 * k, 0, Math.pow(2, k)).fade((1 - Math.abs(2 * k - 1)) * (live ? 0.8 : 0.35)); }
+      for (i = 0; i < 2; i++) { k = (dist / 13 + i / 2) % 1; grit[i].go(0, mid(9) * 60 * k, 0, Math.pow(2, k)).fade((1 - Math.abs(2 * k - 1)) * (live ? 0.8 : 0.35)); }
       for (i = 0; i < N; i++) wood(trees[i], i, dist, live);
       /* 灯光：怠速时暗，油门越大越亮，熄火就灭；空中的灰尘 */
       power += (live * (0.35 + 0.65 * full * (0.4 + 0.6 * hot)) - power) * (turn < 3 ? 1 : 0.12);
-      night.fade(0.92 - power); haze.fade(0.72 * power * power); fire.box.fade(v.flash);
+      night.fade(0.92 - power); haze.fade(0.72 * power * power); fire.box.fade(v.flash * 0.8);
       if (turn % 2) {
       d = '';
       for (i = 0; i < 9; i++) {
@@ -201,9 +201,9 @@ LOOK.rally = {
       n = dLim(v.rpm, 0, R.most);
       if (n !== last[0]) { last[0] = n; for (i = 0; i < 3; i++) sweep(arc[i], fan[i], -GX, zone[i][0] < n ? rev(zone[i][0]) : null, rev(Math.min(n, zone[i][1]))); }
       if (v.kmh !== last[1]) { last[1] = v.kmh; sweep(arc2, fan2, GX, v.kmh > 0.5 ? A : null, spd(v.kmh)); }
-      limit.a('opacity', v.cut ? dNum(0.55 + 0.35 * Math.sin(v.t * 40)) : 0);
-      pin.go(rev(v.rpm) + (v.cut ? Math.sin(v.t * 90) * 0.7 : 0)); pin2.go(spd(v.kmh));
-      gear.say(dGear(v)).a('fill', v.shift ? AMBER : v.cut ? '#ff8a72' : INK); rpm.say(Math.round(v.rpm / 10) * 10); kmh.say(Math.round(v.kmh));
+      limit.a('opacity', dNum(v.lim * v.beat));
+      pin.go(rev(v.rpm)); pin2.go(spd(v.kmh));
+      gear.say(dGear(v)).a('fill', v.shift ? AMBER : v.cut ? '#ff8a72' : INK); rpm.say(v.num); kmh.say(v.spd);
       fill(b1, 2, -GX, 211, 62, blow ? v.boost / 140 : full); fill(b2, 3, GX, 211, 27, v.gas); fill(b3, 4, GX, 176, 27, v.brake);
 
       /* 路书 */
@@ -211,7 +211,7 @@ LOOK.rally = {
       if (k !== was) { was = k; d = bend(p.right, p.tight); q = p.tight < 3 ? '#ff6a4a' : p.tight < 5 ? AMBER : GREEN; shaft.a('d', d[0]).a('stroke', q); tip.a('d', d[1]).a('fill', q); note.say(p.right ? '右' : '左'); num.say(p.tight); way.a('stroke', q); }
       left.say(p.far + ' 米'); way.a('d', 'M22 254h' + dNum(Math.max(0.1, 170 * dLim(1 - p.far / 200, 0, 1))));
 
-      t1.say(Math.round(v.peak)); t2.say((dist / 1000).toFixed(dist < 9950 ? 2 : 1) + ' km'); t3.say(v.best ? v.best.toFixed(1) + ' s' : '-.-');
+      t1.say(Math.round(v.peak)); t2.say((v.dist / 1000).toFixed(v.dist < 9950 ? 2 : 1) + ' km'); t3.say(v.best ? v.best.toFixed(1) + ' s' : '-.-');
       go.fade(v.launch ? 1 : 0); cut.fade(v.cut ? 1 : 0);
       if (W2) {
         x = Math.round(W2.x + dLim(v.lat, -1.5, 1.5) * 62); y = Math.round(W2.y + dLim(v.g, -1.5, 1.5) * 62);

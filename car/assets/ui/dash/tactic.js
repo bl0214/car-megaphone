@@ -130,9 +130,9 @@ LOOK.tactic = {
     function strip(a, b) { for (var i = 0, s = 'M', e = ''; i < M; i++) { s += (mid[i] + a * KK[i] | 0) + KY[i]; e = (mid[i] + b * KK[i] | 0) + KY[i] + e; } return s + e + 'z'; }
     /** 两边起伏的网格，左右轮流算 */
     function ground(w) {
-      for (var d = '', col = ['', '', '', '', ''], z = 6 - v.dist % 6 + 6, j, p; z < 74; z += 6) {
+      for (var d = '', col = ['', '', '', '', ''], z = 13 - v.way % 13, j, p; z < 74; z += 13) {
         if (z < NEAR + 0.05) continue;
-        for (var c = cx(z), k = F / z * 10, q = v.dist + z, a = 0.5 + 0.5 * Math.sin(q / 19 + w), b = 0.55 + 0.45 * Math.sin(q / 7.1 + w), j = 0; j < 5; j++) { p = (c + HX[j] * w * k | 0) + high(k, HT[j] * (j % 2 ? a : 1 - a * 0.7) * b); d += (j ? '' : 'M') + p; col[j] += p; }
+        for (var c = cx(z), k = F / z * 10, q = v.way + z, a = 0.5 + 0.5 * Math.sin(q / 19 + w), b = 0.55 + 0.45 * Math.sin(q / 7.1 + w), j = 0; j < 5; j++) { p = (c + HX[j] * w * k | 0) + high(k, HT[j] * (j % 2 ? a : 1 - a * 0.7) * b); d += (j ? '' : 'M') + p; col[j] += p; }
       }
       for (j = 0; j < 5; j++) d += 'M' + col[j];
       net[w < 0 ? 0 : 1].a('d', d);
@@ -140,10 +140,10 @@ LOOK.tactic = {
     /** 路两边的短横和标杆，看得出在走 */
     function marks() {
       var d = '', e = '', z, c, k, m, j, y, y2;
-      for (z = 5 - v.dist % 5 + 5; z < 60; z += 5) { if (z < NEAR + 0.05) continue; c = cx(z); k = F / z * 10; y = high(k, 0); y2 = high(F / (z + 0.2) * 10, 0); for (j = -1; j < 2; j += 2) d += 'M' + (c + j * 2.1 * k | 0) + y + (c + j * 1.62 * k | 0) + y + (c + j * 1.62 * k | 0) + y2 + (c + j * 2.1 * k | 0) + y2 + 'z'; }
+      for (z = 13 - v.way % 13; z < 60; z += 13) { if (z < NEAR + 0.05) continue; c = cx(z); k = F / z * 10; y = high(k, 0); y2 = high(F / (z + 0.2) * 10, 0); for (j = -1; j < 2; j += 2) d += 'M' + (c + j * 2.1 * k | 0) + y + (c + j * 1.62 * k | 0) + y + (c + j * 1.62 * k | 0) + y2 + (c + j * 2.1 * k | 0) + y2 + 'z'; }
       if (n % 2 || !rail) rail = strip(-2.13, -2.075) + strip(2.075, 2.13);                                                 // 长线变得慢，隔一帧算一次
       side.a('d', d + rail); d = '';
-      for (z = 18 - v.dist % 18 + NEAR; z < 100; z += 18) {
+      for (z = 26 - v.way % 26 + NEAR; z < 100; z += 26) {
         c = cx(z); k = F / z * 10; y = high(k, 0); y2 = high(k, 1.05); m = high(k, 1.22);
         for (j = -1; j < 2; j += 2) { d += 'M' + (c + (j * 3.3 - 0.04) * k | 0) + y + (c + (j * 3.3 - 0.04) * k | 0) + y2 + (c + (j * 3.3 + 0.04) * k | 0) + y2 + (c + (j * 3.3 + 0.04) * k | 0) + y + 'z'; e += 'M' + (c + (j * 3.3 - 0.09) * k | 0) + y2 + (c + (j * 3.3 - 0.09) * k | 0) + m + (c + (j * 3.3 + 0.09) * k | 0) + m + (c + (j * 3.3 + 0.09) * k | 0) + y2 + 'z'; }
       }
@@ -161,7 +161,7 @@ LOOK.tactic = {
       fire = dLim(0.16 * rev + 0.5 * pull * (0.35 + 0.65 * rev) + 0.4 * rev * pull, 0, 1);
       /* 远处的山往反方向移一点 */
       var c1 = 1 / 83, c2 = 1 / 47;
-      far.go(0, dLim(-0.3 * (Math.sin((c1 - c2) * v.dist - 1) / (c1 - c2) - Math.sin((c1 + c2) * v.dist + 1) / (c1 + c2)), -40, 40), 0);
+      far.go(0, dLim(-0.3 * (Math.sin((c1 - c2) * v.way - 1) / (c1 - c2) - Math.sin((c1 + c2) * v.way + 1) / (c1 + c2)), -40, 40), 0);
       if (n % 2) { lit.fade(0.06 * on + 0.8 * fire + 0.2 * v.flash); rim.box.fade(0.16 + 0.84 * fire); glow.fade(0.25 + 0.75 * fire); } else { G.fade(0.45 + 0.55 * fire); beam.fade((0.4 + 0.6 * fire) * on); }
 
       /* 雷达、地面 */
@@ -172,15 +172,15 @@ LOOK.tactic = {
       marks(); ground(n % 2 ? 1 : -1);
 
       /* 车 */
-      a = on * (0.35 + 0.9 * pull) * Math.sin(v.t * (30 + 50 * rev)); b = 6 * dLim(v.g, -1.4, 1.4) + a;
+      b = 6 * dLim(v.g, -1.4, 1.4) + on * (0.3 + 0.6 * pull) * Math.sin(v.t * 11);
       s = -2.4 * dLim(v.lat, -1.4, 1.4);
       cabin.go(s, 0, b); stop.fade(v.brake);
       a = dNum(-97 - 9 * v.lat + 1.4 * Math.sin(v.t * 9)); if (n % 2) mast.a('d', 'M-97 549Q-97 500 ' + a + ' ' + dNum(452 + 5 * Math.abs(v.g)));
-      roll = (roll + dLim(v.kmh * 32, 0, 330) * dt) % 360;
+      roll = (roll + dLim(v.kmh * 4, 0, 45) * dt) % 360;
       if (v.kmh > 0.3 || n < 3) tread();
       if (n % 2 && on) puff.a('d', v.kmh > 60 ? '' : dRun(3, function (i) { var p = (v.t * (0.7 + 0.8 * rev) + i / 3) % 1, r = 5 + 20 * p; return 'M' + dNum(102 + 34 * p + i * 3 - r) + ' ' + dNum(800 - 34 * p) + 'a' + dNum(r) + ' ' + dNum(r) + ' 0 1 1 ' + dNum(2 * r) + ' 0a' + dNum(r) + ' ' + dNum(r) + ' 0 1 1 ' + dNum(-2 * r) + ' 0z'; }));
-      pop.fade(v.flash); pulse.box.fade(v.flash * 0.9);
-      if (v.flash > 0.02) pulse.box.go(0, 0, 0, 1 + (1 - v.flash) * 1.0);
+      pop.fade(v.flash); pulse.box.fade(v.puff * 0.8);
+      if (v.puff) pulse.box.go(0, 0, 0, 2 - v.puff);
 
       /* 三条灯 */
       a = Math.round(dLim(v.rpm / R.most, 0, 1) * N);
@@ -190,10 +190,10 @@ LOOK.tactic = {
       a = Math.round(dLim((blow ? v.boost * 0.7 : v.load) / 100, 0, 1) * 26);
       if (a !== was.c) { was.c = a; climb3(866 - 346 * a / 26, !a); }
       a = up(dLim(v.rpm / R.most, 0, 1)); tip.box.go(0, -edge(0, a), a);
-      hot.box.fade(v.cut ? 0.6 + 0.4 * Math.sin(v.t * 36) : dLim((rev - 0.94) * 8, 0, 0.5) * pull);
+      hot.box.fade(Math.max(v.lim * 0.85, dLim((rev - 0.94) * 8, 0, 0.5) * pull));
 
       /* 字 */
-      if (n % 2) cells(kmh, Math.round(v.kmh), 0, 118); else cells(rpm, Math.round(v.rpm / 10) * 10, -430, 55); rpm.a('fill', v.rpm >= R.red * 0.985 ? '#ff9a90' : '#fff');
+      if (n % 2) cells(kmh, v.spd, 0, 118); else cells(rpm, v.num, -430, 55); rpm.a('fill', v.cut || v.rpm >= R.red * 0.985 ? '#ff9a90' : '#fff');
       gear.say(dGear(v));
       slot += (v.gear - slot) * Math.min(1, dt * 14); belt.go(0, Math.round(-slot * STEP), 0);
       box.box.go(0, 0, 0, v.shift ? 1.06 : 1);
@@ -203,7 +203,7 @@ LOOK.tactic = {
       /* 瞄准框越拉越近，红线时锁住 */
       a = Math.round(dMix(318, 212, dLim((rev - 0.25) / 0.75, 0, 1)) / 2) * 2; b = Math.round(dMix(98, 82, dLim((rev - 0.25) / 0.75, 0, 1)));
       if (a !== was.d) { was.d = a; lock.a('d', [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(function (q) { return 'M' + q[0] * a + ' ' + (290 + q[1] * (b - 40)) + 'V' + (290 + q[1] * (b - 10)) + 'L' + q[0] * (a - 10) + ' ' + (290 + q[1] * b) + 'H' + q[0] * (a - 46); }).join('')); }
-      lock.a('stroke', rev > 0.985 || v.cut ? RE : rev > 0.8 ? AM : CY).fade(v.cut ? 0.6 + 0.4 * Math.sin(v.t * 40) : 0.55 + 0.45 * rev);
+      lock.a('stroke', rev > 0.985 || v.cut ? RE : rev > 0.8 ? AM : CY).fade(0.55 + 0.45 * rev);
       a = v.launch ? 5 : dLim(Math.floor((v.rpm / R.red - 0.55) / 0.45 * 5 + 0.4), 0, 5);
       if (a !== was.e) { was.e = a; leds.a('d', chev(a)); }
       leds.a('fill', v.launch ? '#4dff9a' : a > 4 ? RE : a > 2 ? AM : CY);
@@ -219,7 +219,7 @@ LOOK.tactic = {
       if (a) state.say(a).a('fill', a === '弹射' ? '#4dff9a' : a === '断油' || a === '刹车' ? '#ff8377' : a === '换挡' || a === '回火' ? AM : ICE);
       if (D.wide && (v.t >= tick || v.t < tick - 1)) {
         tick = v.t + 0.1; T1.push(v.rpm / R.most); T2.push(v.kmh / K.most); line1.a('d', T1.path(-1112, 420, 228, 234)); line2.a('d', T2.path(884, 420, 228, 234));
-        now1.say(Math.round(v.rpm / 10) * 10); now2.say(Math.round(v.kmh));
+        now1.say(v.num); now2.say(v.spd);
       }
     };
   }

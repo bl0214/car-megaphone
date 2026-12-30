@@ -51,7 +51,8 @@ LOOK.gothic = {
     };
     s.add('<path d="' + dRing(-GX, GY, 228, 237, rev(R.red), B) + '" fill="#d3182a"/>'
       + face(-GX, R.n, sub, R.say, function (i) { return i * R.each >= R.red; }, R.n > 9 ? 52 : 60) + face(GX, K.n, kn, K.say, function () { return false; }, K.n > 10 ? 36 : K.n > 7 ? 41 : 46));
-    s.add(word(-GX, GY + 208, R.unit, 32, 'Gotisch', {fill: DIM, edge: 6}) + word(GX, GY + 208, 'km/h', 32, 'Gotisch', {fill: DIM, edge: 6}));
+    var rpm = D.svg(-GX - 110, GY + 148, 220, 56, 1).el('text', {x: -GX, y: GY + 198, 'font-size': 60, 'text-anchor': 'middle', 'font-family': 'Gotisch', fill: INK});
+    s.add(word(-GX, GY + 226, R.unit, 27, 'Gotisch', {fill: DIM, edge: 6}) + word(GX, GY + 208, 'km/h', 32, 'Gotisch', {fill: DIM, edge: 6}));
 
     var pin = D.part('gothic-sword', -GX, GY, 32, 250), pin2 = D.part('gothic-sword', GX, GY, 32, 250);
     D.pic('gothic-hub', -GX, GY); D.pic('gothic-hub', GX, GY);
@@ -84,11 +85,11 @@ LOOK.gothic = {
     var power = 0, flare = 0, turn = 0, last = [];
     return function (v) {
       var live = v.on ? 1 : 0, full = dLim(v.load / 100, 0, 1), hot = dLim(v.rpm / E.red, 0, 1), i, j, z, k, x, y, a, b, c, d, w, n, p, q;
-      power += (live * (0.10 + 0.90 * full * (0.35 + 0.65 * hot)) - power) * (turn < 2 ? 1 : 0.14); flare = live * dLim(power + 0.35 * v.flash, 0, 1);
+      power += (live * (0.10 + 0.90 * full * (0.35 + 0.65 * hot)) - power) * (turn < 2 ? 1 : 0.14); flare = live * dLim(power + 0.2 * v.flash, 0, 1);
       turn++;
 
       /* 长廊：第几道拱就是第几层，走到身后才搬到最前面、换个号；远的隔一帧动一次 */
-      w = dRoad({x: 0, y: HOR, f: F, eye: 1.7, near: 2.5, far: 100}, v); q = v.dist * 0.7;
+      w = dRoad({x: 0, y: HOR, f: F, eye: 1.7, near: 2.5, far: 100}, v); q = v.way * 0.3;
       for (i = 0; i < N; i++) {
         n = Math.ceil((q - i * GAP) / (N * GAP)) * N + i; z = 8 + n * GAP - q;
         if (n !== num[i]) { num[i] = n; arch[i].css('zIndex', 1000000 - n); } else if (z > 35 && (i + turn) % 2) continue;
@@ -102,10 +103,10 @@ LOOK.gothic = {
         p = y; n = x;
       }
       tile.a('d', d); if (turn % 2) floor.a('d', w.face(-6.8, 6.8));
-      c = w.at(0, 78)[0]; far.go(0, c, 0, 0.55 + 0.45 * flare + 0.4 * v.flash).fade(0.25 + 0.75 * flare); end.go(0, c, 0).fade(0.3 + 0.7 * flare); gloom.fade(0.75 - 0.75 * flare);
+      c = w.at(0, 78)[0]; far.go(0, c, 0, 0.55 + 0.45 * flare + 0.2 * v.flash).fade(0.25 + 0.75 * flare); end.go(0, c, 0).fade(0.3 + 0.7 * flare); gloom.fade(0.75 - 0.75 * flare);
 
       /* 透过花格的光 */
-      k = flare * (0.94 + 0.06 * Math.sin(v.t * 23));
+      k = flare;
       if (turn % 2 || turn < 3) { glass[0].fade(k * (0.3 + 0.7 * hot)); glass[1].fade(k * (0.45 + 0.55 * full)); rim.fade(k); }
       if (turn % 2 === 0 || turn < 3) { halo[0].fade(k * k * hot); halo[1].fade(k * k * full); for (i = 0; i < panes.length; i++) panes[i].fade(0.08 + 0.9 * k); }
 
@@ -113,16 +114,16 @@ LOOK.gothic = {
       n = dLim(v.rpm, 0, R.most);
       if (n !== last[0]) { last[0] = n; sweep.a('d', n > 0 ? dRing(-GX, GY, 159, 237, A, rev(Math.min(n, R.red))) : ''); over.a('d', n > R.red ? dRing(-GX, GY, 159, 237, rev(R.red), rev(n)) : ''); }
       if (v.kmh !== last[1]) { last[1] = v.kmh; sweep2.a('d', v.kmh > 0.5 ? dRing(GX, GY, 159, 237, A, spd(v.kmh)) : ''); }
-      limit.a('opacity', v.cut ? dNum(0.5 + 0.4 * Math.sin(v.t * 40)) : 0);
-      pin.go(rev(v.rpm) + (v.cut ? Math.sin(v.t * 90) * 0.7 : 0)); pin2.go(spd(v.kmh));
-      y = Math.round(v.kmh); kmh.say(y); kmhGlow.say(y).a('stroke-opacity', dNum(0.15 + 0.5 * flare));
-      y = v.gear > 0 ? ROMAN[v.gear] || String(v.gear) : 'N'; gear.say(y).a('font-size', [122, 122, 104, 84, 68][y.length]).a('y', [966, 966, 963, 958, 954][y.length]).a('fill', v.shift ? '#ffb03a' : v.cut ? '#ff7a66' : INK);
+      limit.a('opacity', dNum(v.lim * v.beat));
+      pin.go(rev(v.rpm)); pin2.go(spd(v.kmh));
+      rpm.say(v.num); y = v.spd; kmh.say(y); kmhGlow.say(y).a('stroke-opacity', dNum(0.15 + 0.5 * flare));
+      y = dGear(v); y = y > 0 ? ROMAN[y] || y : y; gear.say(y).a('font-size', [122, 122, 104, 84, 68][y.length]).a('y', [966, 966, 963, 958, 954][y.length]).a('fill', v.shift ? '#ffb03a' : v.cut ? '#ff7a66' : INK);
 
       /* 烛火：一半一半轮着抖 */
       for (i = 0; i < 20; i++) {
         j = i % 10; q = i < 10 ? (blow ? v.boost / 140 : full) * 10 - j : j < 5 ? v.gas * 5 - j : v.brake * 5 - (j - 5); q = live * dLim(q, 0, 1);
         z = fire[i]; if (q === z.k && (q === 0 || (i + turn) % 3)) continue;
-        z.k = q; z.n.fade(q > 0.04 ? 1 : 0); if (q > 0.04) z.n.go(4 * Math.sin(v.t * 9 + i * 1.7), 0, 0, 0.55 + 0.4 * q, (0.5 + 0.45 * q) * (1 + 0.10 * Math.sin(v.t * 17 + i * 2.3)) + 0.5 * v.flash);
+        z.k = q; z.n.fade(q > 0.04 ? 1 : 0); if (q > 0.04) z.n.go(4 * Math.sin(v.t * 9 + i * 1.7), 0, 0, 0.55 + 0.4 * q, (0.5 + 0.45 * q) * (1 + 0.10 * Math.sin(v.t * 17 + i * 2.3)) + 0.3 * v.flash);
       }
 
       /* 火星：油门大了才飞，回火时多一把 */
@@ -130,7 +131,7 @@ LOOK.gothic = {
       if (k > 0.01) {
         d = ''; w = '';
         for (i = 0; i < 34; i++) { p = (v.t * (0.12 + 0.16 * rnd(i)) + rnd(i + 40)) % 1; x = (i % 3 ? (i % 2 ? GX : -GX) : 0) + (rnd(i + 80) - 0.5) * 420 + 30 * Math.sin(v.t * 1.3 + i) * p; y = 880 - 660 * p; a = 'M' + Math.round(x) + ' ' + Math.round(y) + 'l' + Math.round(4 * Math.cos(v.t * 1.3 + i)) + ' ' + -Math.round((2 + 6 * rnd(i + 9)) * (1 + 1.5 * v.flash)); if (i % 5) d += a; else w += a; }
-        if (v.flash > 0.04) for (i = 0; i < 26; i++) { a = i * 2.4; b = 22 + (40 + 105 * rnd(i + 120)) * (1.15 - v.flash * 0.75); k = 8 + 22 * v.flash * rnd(i + 160); x = Math.cos(a); y = Math.sin(a); a = 'M' + Math.round(c + b * x) + ' ' + Math.round(HOR - 26 + b * y * 1.25) + 'l' + Math.round(k * x) + ' ' + Math.round(k * y * 1.25); if (i % 3) w += a; else d += a; }
+        if (v.puff > 0.04) for (i = 0; i < 26; i++) { a = i * 2.4; b = 22 + (40 + 105 * rnd(i + 120)) * (1.15 - v.puff * 0.75); k = 8 + 22 * v.puff * rnd(i + 160); x = Math.cos(a); y = Math.sin(a); a = 'M' + Math.round(c + b * x) + ' ' + Math.round(HOR - 26 + b * y * 1.25) + 'l' + Math.round(k * x) + ' ' + Math.round(k * y * 1.25); if (i % 3) w += a; else d += a; }
         hot1.a('d', d); hot2.a('d', w);
       }
       i = turn % 5; if (i < 3) smoke[i].n.go(8 * Math.sin(v.t * 0.05 + i), 200 * Math.sin(v.t * (0.05 + 0.013 * i) + i * 2), 24 * Math.sin(v.t * 0.07 + i)).fade(0.28 + 0.24 * flare); else fog[i - 3].go(0, 70 * Math.sin(v.t * 0.11 + i * 2), 0).fade(0.35 + 0.35 * flare);

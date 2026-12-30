@@ -52,7 +52,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
 
     /** 前三种的名字是 1.7 以前定的，换回旧版还要能用 */
     private static String pre(String topic) { return SignalMatch.LOCK.equals(topic) ? "scene_sig" : SignalMatch.BELT.equals(topic) ? "belt_sig" : SignalMatch.REVERSE.equals(topic) ? "rev_sig" : "sig_" + topic; }
-    private static final String[] TAILS = {"_key", "_lock", "_unlock", "_steady", "_hold", "_scale"};
+    private static final String[] TAILS = {"_key", "_lock", "_unlock", "_steady", "_hold", "_scale", "_mine"};
     private Sig load(String topic) {
         String p = pre(topic), key = sp.getString(p + "_key", "");
         double scale = 1;
@@ -166,7 +166,17 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     void learned(String topic, SignalMatch.Hit h, String from) {
         keep(topic, h.key, h.on, h.off, h.seen > 8, h.hold, h.scale);
         jot(topic, from);
+        mine(topic);
         bind();
+    }
+    /**
+     * 自带的读得到，识别前也提示过不用识别，还是识别了，认出来的又不是自带的那一行：说明自带的在这辆车上不对，照识别的来。
+     * 1.10.2 和更早的版本没有提示，也没有这一笔，更新后都改用自带的。
+     */
+    private void mine(String topic) { if (heard(topic)) sp.edit().putBoolean(pre(topic) + "_mine", true).apply(); }
+    /** 车型配置里写了怎么读，这辆车也真的报过 */
+    private boolean heard(String topic) {
+        return known.contains(Topic.gear(topic) ? "lever" : topic.equals("left") || topic.equals("right") || topic.equals("hazard") ? "turn" : topic.equals("low") ? "battery" : topic);
     }
     /** 把正用着的这一条记进记忆库 */
     private void jot(String topic, String from) {
@@ -180,6 +190,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 用记忆库里的这一条 */
     synchronized void adopt(JSONObject o) {
         keep(o.optString("topic"), o.optString("key"), o.optString("on"), o.optString("off"), o.optBoolean("steady"), o.optInt("hold"), o.optDouble("scale", 1));
+        mine(o.optString("topic"));
         bind();
     }
     /** 记忆库变了，看看有没有能顶上的 */
@@ -231,6 +242,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 识别时参考以前的经验 */
     final SignalMatch.Memory memory = new SignalMatch.Memory() {
         @Override public double of(String topic, SignalMatch.Hit h) {
+            /* 车型配置里写着的那一个，又正好跟着提示变，就是它 */
+            Boolean own = file.same(topic, h.key, h.on);
+            if (own != null) return own ? 60 : -60;
             /* 别的动作正用着同一个值：左转灯和双闪、倒挡和前进挡不会是同一个 */
             for (Sig x : sigs.values()) if (!x.topic.equals(topic) && x.key.equals(h.key) && x.on(h.on)) return -200;
             JSONObject o = book.get(topic, h.key);
@@ -260,6 +274,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         return VehicleMonitor.battery() >= 0 || known.contains("battery");
     }
 
+    /** 换挡杆自己报得出是哪个挡，挡位都不用识别 */
+    boolean levered() { return known.contains("lever"); }
     /** 挡位不用学就知道 */
     private boolean builtGear() { return VehicleMonitor.gearCanonical().length() > 0 || known.contains("lever") || car.prnd; }
 
@@ -268,7 +284,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         List<JSONObject> l = new ArrayList<JSONObject>();
         for (Topic t : Topic.ALL) if (!sigs.containsKey(t.id) && !sourced(t.id)) for (JSONObject o : book.of(t.id, Build.MODEL)) {
             String from = o.optString("from");
-            if (!"built".equals(from) && !file.foreign(o) && !("seed".equals(from) && file.covers(t.id))) l.add(o);
+            if (!"built".equals(from) && !file.foreign(o) && !("seed".equals(from) && file.covers(t.id)) && !odd(t.id, o.optString("key"), o)) l.add(o);
         }
         spare = l;
     }
@@ -309,19 +325,42 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         catch (RuntimeException e) { return null; }
     }
 
-    /** 学会的和自带的其实是同一行：换成自带的，那个更准。锁车学出来是反着的就听学会的，别的车可能真是那样 */
+    /**
+     * 自带的听得到就用自带的，那是在实车上核对过的。识别是碰运气的：好几行日志一起变，认成哪一行都有过，
+     * 「不在 P 挡」当过倒挡，安全带取过上一次的数。锁车学出来是反着的就听学会的，别的车可能真是那样。
+     */
     private void tidy() {
+        for (Topic t : Topic.ALL) {
+            Sig x = load(t.id);
+            if (x == null) continue;
+            if (odd(t.id, x.key, book.get(t.id, x.key))) book.mark(t.id, x.key, "bad");
+            else if (Topic.gear(t.id) || !heard(t.id) || sp.getBoolean(pre(t.id) + "_mine", false) || t.id.equals(SignalMatch.LOCK) && Boolean.FALSE.equals(agrees())) continue;
+            forgetQuietly(t.id);
+        }
         Sig b = load(SignalMatch.BELT);
         if (Boolean.TRUE.equals(agrees())) forgetQuietly(SignalMatch.LOCK);
-        if (b != null && file.says("belt", b.key, b.on[0]) != null) forgetQuietly(SignalMatch.BELT);
+        if (b != null && file.same(SignalMatch.BELT, b.key, b.on[0]) != null) forgetQuietly(SignalMatch.BELT);
         for (Topic t : Topic.ALL) {
             Sig c = t.id.equals("charge") || Topic.part(t.id) ? load(t.id) : null;
-            if (c != null && file.says(t.id, c.key, c.on[0]) != null) forgetQuietly(t.id);
+            if (c != null && file.same(t.id, c.key, c.on[0]) != null) forgetQuietly(t.id);
         }
+        lever();
+    }
+    /**
+     * 换挡杆自己报得出是哪个挡，就不用识别来的。识别倒挡只在 P 和 R 之间换，「不在 P 挡」也对得上，
+     * 有人就认成了它，一挂 D 就响倒车。是同一行、认出了别的数的才留着，别的车可能真是那样。
+     */
+    private void lever() {
         if (known.contains("lever")) for (String[] k : Sig.GEARS) {
             Sig g = load(k[0]);
-            if (g != null && g.part.length == 1 && k[1].equals(file.says("gear", g.key, g.on[0]))) forgetQuietly(k[0]);
+            if (g == null) continue;
+            String say = g.part.length > 1 ? null : file.says("gear", g.key, g.on[0]);
+            if (say == null || say.equals(k[1])) forgetQuietly(k[0]);
         }
+    }
+    /** 自动认出来的一对日志，其实两句没关系。自己挑的、AI 挑的不管 */
+    private static boolean odd(String topic, String key, JSONObject o) {
+        return SignalMatch.odd(topic, key) && (o == null || !o.optString("from").matches("pick|ai"));
     }
     /** 学会的锁车信号和自带的方向一不一样 */
     private Boolean agrees() {
@@ -329,7 +368,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         return file.agrees(sp.getString(p + "_key", ""), sp.getString(p + "_lock", ""), sp.getString(p + "_unlock", ""));
     }
     private void forgetQuietly(String topic) {
-        Log.i(TAG, "学过的" + topic + "信号就是自带的那一行，用自带的");
+        Log.i(TAG, "以前识别的" + topic + "信号不用了，用自带的");
         drop(topic);
     }
 
@@ -441,9 +480,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
                 }
             }
             if (!got) return;
-            boolean first = car.charge != null && !known.contains("charge");
             if (known.addAll(car.heard)) remember();
-            if (first && has("charge")) replace();
             if (car.flashAt != flash) {
                 flash = car.flashAt;
                 Log.i(TAG, "两边的转向灯一起亮了" + (age > 1000 ? "，" + age / 1000 + " 秒前" : ""));
@@ -471,18 +508,11 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         logic.explicitLock |= known.contains("lock");
         logic.powerSure |= known.contains("power");
         logic.guarded(known.contains("guard"));
+        /* 头一回听到配置里写的：以前自己识别的那条换掉。充电枪就容易认成仪表的提示音，只在通电时才有，熄火后插枪就不响 */
+        tidy();
+        load();
         recall();
         Log.i(TAG, "车外日志里报得出的：" + b);
-    }
-
-    /**
-     * 头一回听到配置里写的充电枪信号：以前自己识别的那条换掉。那时配置里还没有，容易认成仪表的提示音，只在通电时才有，熄火后插枪就不响。
-     * 换过以后再识别的，照识别的来。
-     */
-    private void replace() {
-        Log.i(TAG, "配置里的充电枪信号听到了，不再用以前识别的那条");
-        drop("charge");
-        load();
     }
 
     @Override public synchronized void lost() {
@@ -692,6 +722,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         float v = VehicleMonitor.speedKmh();
         return car.paced() ? car.pace : v;
     }
+    /** 刹车、变速箱在几挡，见 {@link CarLog#foot}。只有声浪跟着车速时用 */
+    int foot() { return car.foot; }
+    int cog() { return car.cog; }
+    boolean tells(String live) { return car.tells(live); }
 
     private Boolean locked() {
         Sig x = sigs.get(SignalMatch.LOCK);
@@ -709,8 +743,10 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     }
 
     /** 车辆状态一变就记一行，事后才查得出「那一下为什么没响」。车速只记停着、慢、快 */
+    private boolean fast;
     private void record(SceneLogic.Snap s) {
-        String now = "挡位 " + (s.gear.length() == 0 ? "?" : s.gear) + (car.gear.length() > 0 ? "(" + car.gear + ")" : "") + (s.kmh < 1 ? "" : s.kmh <= SceneLogic.TURN_KMH ? " 慢" : " 快") + "，电源 " + s.ignition + "，屏幕 " + (s.screen ? "亮" : "黑")
+        fast = s.kmh > SceneLogic.TURN_KMH - (fast ? 4 : 0);          // 在 30 上下来回时，不要一秒记一行
+        String now = "挡位 " + (s.gear.length() == 0 ? "?" : s.gear) + (car.gear.length() > 0 ? "(" + car.gear + ")" : "") + (s.kmh < 1 ? "" : fast ? " 快" : " 慢") + "，电源 " + s.ignition + "，屏幕 " + (s.screen ? "亮" : "黑")
                 + "，锁 " + tell(s.locked) + "，防盗 " + tell(s.guard) + "，门 " + tell(s.door) + "，转向 " + s.turn + "，双闪 " + tell(s.hazard) + "，充电枪 " + tell(s.charge) + "，安全带 " + tell(s.belted) + "，电量 " + s.battery + (s.open.isEmpty() ? "" : "，开着 " + names(s.open));
         if (now.equals(seen)) return;
         seen = now;

@@ -21,7 +21,7 @@
     music: {track: null, playing: false, at: 0, pos: 0, level: 6, scanning: false, cut: false, way: 0, key: 0, wait: [], voices: 1, mono: false, testing: false}, stage: {on: false, drive: false, note: ''},
     sing: {mics: [], most: 4, vol: 7, echo: 4, song: 7},
     set: {ball: true, ball_sz: 'm', ball_tap: 'open', ball_dbl: '', ball_form: 'one', ball_op: 10, ball_pic: '', hd: 0, say_who: 'f', ext_play: false, autostart: true, nr: false, vb: false, vrkey: true, music_on: false},
-    noticed: !q.get('notice'), guided: !q.get('guide'), up: {on: false, keep: false}, store: q.get('store') !== '0', seq: 0, wave: []
+    noticed: !q.get('notice'), guided: !q.get('guide'), said: {rev: false, song: false}, up: {on: false, keep: false}, store: q.get('store') !== '0', seq: 0, wave: []
   };
   /* 最近说过的 10 句 */
   var takes = [[3, '', 3200], [9, '小米 14', 2100], [14, '小米 14', 4700], [31, '', 1800], [47, '', 6400], [66, '小米 14', 2600]].map(function (x, i) {
@@ -88,7 +88,8 @@
     trial: {on: false, left: 0, lines: 0, file: ''},
     past: [[42, 'lock', '锁车', '已播放'], [43, 'door', '开门', '已识别，场景未打开'], [180, 'unlock', '解锁', '已播放'], [1500, 'lock', '锁车', '正在喊话，未播放']].map(function (x) { return {at: now() - x[0] * 60000, key: x[1], name: x[2], did: x[3]}; }),
     now: [['车门锁', '未锁'], ['防盗', '未设防'], ['电源', '通电'], ['挡位', 'P 挡'], ['车速', '0 km/h'], ['转向灯', '未打开'], ['安全带', '暂无数据'], ['车门', '关闭'], ['后备箱', '打开'], ['充电枪', '未插'], ['电量', '未读到']],
-    list: KEYS.map(function (k) { return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8], teach: TEACH[k[0]] || '', learn: k[0] === 'ajar' ? '' : TOPIC[k[0]] || k[0],
+    /* 没关好是一处一处识别的；挡位从换挡杆上就读得到，四个挡位的场景不用识别 */
+    list: KEYS.map(function (k) { var none = k[0] === 'ajar' || /^能读取挡位/.test(k[8]); return {key: k[0], name: k[1], when: k[2], on: k[3], sound: k[4], sound_name: k[5], loop: k[6], sig: k[7], sig_text: k[8], teach: none ? '' : TEACH[k[0]] || '', learn: none ? '' : TOPIC[k[0]] || k[0],
       out: !/^(belt|low|start|off)$/.test(k[0]), parts: k[0] === 'ajar' ? PARTS : null, at: k[0] === 'low' ? 20 : null}; })};
   /*
    * 软件更新，规矩和 Update.java 一样：查一次就发现新版，两秒下完，闲下来就换上。
@@ -144,7 +145,7 @@
       cabin: d.cabin, inside: d.inside || (auto.now ? auto.now.title : ''), news: up.skip || up.fell ? '' : up.ver, ask: up.ask, song: d.music.playing, music: d.set.music_on, sing: true, ktv: true, mics: d.sing.mics.length, rev: {on: W.state > 0, out: W.state > 0 && W.out, follow: W.mode === 3, name: motor().name}, vol: Object.assign({scene: scene.level}, d.vol), sounds: sounds, notice: d.notice, mic: q.get('mic') !== '0', store: d.store, sandbox: d.sandbox || !!d.noext, noext: !!d.noext, link: d.noext ? '' : d.link, theme: d.theme,
       home: d.home, quick: d.quick.split(',').filter(find).map(function (r) { var x = find(r); return {ref: r, name: x.name, text: x.text}; }),
       phone: {on: d.phone.on, peer: d.phone.peer, open: d.phone.open, ask: d.phone.ask}, takes: takes.length, bg: {on: back.on, seq: backSeq, frame: back.frame},
-      noticed: d.noticed, guided: d.guided, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
+      noticed: d.noticed, guided: d.guided, said: d.said, wrong: q.get('wrong') === '1', ai: mind.m.on, dark: d.theme !== 'light'};
   }
   /* 车型配置，规矩和 Cars.java 一样。?car=stock 用着「其他车型」的，?car=tank300-2025 坦克 300，车外喇叭还没适配，?fits=0 认不出是哪款车 */
   function file(id, name, more) { return Object.assign({id: id, name: name, author: '', note: '', rev: 20261228, built: false, fits: false, knows: [], speaker: '193.18.1.200:23', locked: false, wheel: true}, more); }
@@ -447,7 +448,7 @@
     settings: function (b) {
       if (b.music_on && !b.sure) return {ok: false, error: '放歌和唱歌可能损坏车外喇叭，需要确认后打开'};
       delete b.sure;
-      Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else if (k === 'quick') d.quick = b.quick; else if (k === 'home') d.home = b.home; else if (k === 'guided' || k === 'noticed') d[k] = b[k]; else if (k === 'phone') d.phone.on = b.phone; else d.set[k] = b[k]; });
+      Object.keys(b).forEach(function (k) { if (k === 'theme') d.theme = b.theme; else if (k === 'mode') d.sandbox = b.mode === 'sandbox'; else if (k === 'quick') d.quick = b.quick; else if (k === 'home') d.home = b.home; else if (k === 'guided' || k === 'noticed') d[k] = b[k]; else if (/^said_/.test(k)) d.said[k.slice(5)] = b[k]; else if (k === 'phone') d.phone.on = b.phone; else d.set[k] = b[k]; });
     },
     setup: function () {
       var s = d.set;
@@ -466,9 +467,10 @@
   d.wake = {ms: 1000, step: '', said: ''};
   /*
    * 声浪：发动机的脾气比 Revs.java 简单得多，够页面动起来就行。
-   * ?rev=1 一打开就着着，&rpm=6200&kmh=138&gear=4 停在这个样子不动（拍图用）；?locked=1 正在开车；?pace=0 读不到车速
+   * ?rev=1 一打开就着着，&rpm=6200&kmh=138&gear=4 停在这个样子不动（拍图用）；?locked=1 正在开车；?pace=0 读不到车速，?reads=0 只读得到车速。
+   * 跟随车速时假的车：__mock.W.real = {kmh, brake, lever, gear}
    */
-  var CARS = window.__CARS || [], W = {car: 'hellcat', look: q.get('look') || '', mode: 0, eager: 1, pipe: 1, pops: 1, turbo: 1, echo: 0, vol: 7, volOut: 5, out: false, state: 0, rpm: 0, kmh: 0, gear: 0, load: 0, boost: 0, shots: 0, gas: 0, brake: 0, at: 0, since: 0, cut: 0, gone: 0, touched: 0};
+  var CARS = window.__CARS || [], W = {car: 'hellcat', look: q.get('look') || '', real: {kmh: 0, brake: 0, lever: 1, gear: 0}, mode: 1, eager: 1, pipe: 1, pops: 1, turbo: 1, echo: 0, vol: 7, volOut: 5, out: false, state: 0, rpm: 0, kmh: 0, gear: 0, load: 0, boost: 0, shots: 0, gas: 0, brake: 0, at: 0, since: 0, cut: 0, gone: 0, touched: 0};
   if (q.get('eng')) W.car = q.get('eng');
   if (q.has('rpm')) { W.still = true; W.state = 2; W.rpm = +q.get('rpm'); W.kmh = +q.get('kmh') || 0; W.gear = q.get('gear') === null ? 4 : +q.get('gear'); W.load = 88; W.boost = 74; W.mode = 1; } else if (q.get('rev')) W.state = 2;
   function motor() { return CARS.filter(function (x) { return x.id === W.car; })[0] || CARS[0] || {id: 'hellcat', name: '地狱猫', group: '美式', brief: '', idle: 740, red: 6200, cut: 6350, gears: 8, fast: 330, turbo: 0, blower: 1, hum: 0}; }
@@ -483,11 +485,12 @@
     W.load += (gas * 100 - W.load) * Math.min(1, dt / 0.05);
     W.boost += ((E.turbo || E.blower ? W.load : 0) - W.boost) * Math.min(1, dt / 0.5);
     if (W.load > 40 && !up && gas < 0.1 && W.rpm > E.red * 0.6 && Math.random() < dt * 9 * W.pops) W.shots++;
-    if (W.mode === 0) { W.gear = 0; W.kmh = Math.max(0, W.kmh - 30 * dt); }
+    if (W.mode === 3) { W.kmh = W.real.kmh; W.gear = /1|3/.test(W.real.lever) ? 0 : W.real.gear || 1; }
+    else if (W.mode === 0) { W.gear = 0; W.kmh = Math.max(0, W.kmh - 30 * dt); }
     else if (!W.gear) W.gear = 1;
     if (W.gear) {
       if (W.mode === 1) { if (W.rpm > E.red * 0.97 && W.gear < E.gears) W.gear++; else if (W.gear > 1 && W.kmh < topOf(W.gear - 1) * 0.5) W.gear--; }
-      W.kmh = Math.max(0, Math.min(E.fast, W.kmh + ((gas * 34) * (1 - W.kmh / topOf(W.gear) * 0.7) / Math.sqrt(W.gear) - 2 - W.brake * 40) * dt));
+      if (W.mode !== 3) W.kmh = Math.max(0, Math.min(E.fast, W.kmh + ((gas * 34) * (1 - W.kmh / topOf(W.gear) * 0.7) / Math.sqrt(W.gear) - 2 - W.brake * 40) * dt));
       var want = Math.max(E.idle + gas * E.red * 0.25, W.kmh / topOf(W.gear) * E.red);
       W.rpm += (Math.min(E.cut, want) - W.rpm) * Math.min(1, dt / 0.05);
     } else W.rpm = Math.max(E.idle, Math.min(E.cut, W.rpm + (gas * E.red * 1.9 - (W.rpm - E.idle) * 1.1) * dt));
@@ -496,14 +499,14 @@
   api.rev = function (b) {
     if (b.op === 'start') { if (d.locked && W.mode !== 3) return {ok: false, error: '行驶中只能用「跟随车速」'}; if (!W.state) { W.state = 1; W.since = now(); } }
     else if (b.op === 'stop') W.state = 0;
-    else if (b.op === 'gear') W.gear = Math.max(1, Math.min(motor().gears, W.gear + (b.d > 0 ? 1 : -1)));
+    else if (b.op === 'gear') { if (W.state && W.mode !== 3) { W.mode = 2; W.gear = Math.max(1, Math.min(motor().gears, W.gear + (b.d > 0 ? 1 : -1))); } }
     else if (b.op === 'set') {
       if (b.out && !W.out && !b.sure) return {ok: false, error: '车外播放可能损伤喇叭，需要确认后打开'};
       if (b.out && d.sandbox) return {ok: false, error: '演练模式下声音只在车里响'};
       ['car', 'look', 'mode', 'eager', 'pipe', 'pops', 'turbo', 'echo', 'vol', 'volOut', 'out'].forEach(function (k) { if (b[k] !== undefined) W[k] = b[k]; });
       if (b.mode === 3) W.out = false;
     }
-    var E = motor(), o = {rev: {car: W.car, look: W.look, mode: W.mode, eager: W.eager, pipe: W.pipe, pops: W.pops, turbo: W.turbo, echo: W.echo, vol: W.vol, volOut: W.volOut, on: W.state > 0, out: W.out, name: E.name, lag: W.out && W.state ? 480 : 0, ready: !W.wait, testing: W.wait === 2, speed: q.get('pace') !== '0', locked: d.locked}};
+    var E = motor(), o = {rev: {car: W.car, look: W.look, mode: W.mode, eager: W.eager, pipe: W.pipe, pops: W.pops, turbo: W.turbo, echo: W.echo, vol: W.vol, volOut: W.volOut, on: W.state > 0, out: W.out, name: E.name, lag: W.out && W.state ? 480 : 0, ready: !W.wait, testing: W.wait === 2, speed: q.get('pace') !== '0', locked: d.locked, reads: {brake: q.get('reads') !== '0', gear: q.get('reads') !== '0'}}};
     if (b.list) o.cars = CARS;
     return o;
   };
@@ -533,7 +536,8 @@
       W.brake = brake / 1000;
       if (!W.still) for (var i = 0; i < n; i++) revStep(0.005);
       if (d.jam) return d.jam;
-      return [W.state, Math.round(W.rpm), Math.round(W.kmh * 10), W.gear, Math.round(W.load), Math.round(W.boost), (t < W.cut ? 1 : 0) | (d.talk.on ? 16 : 0), W.shots].join('|');
+      var own = W.mode !== 3;
+      return [W.state, Math.round(W.rpm), Math.round(W.kmh * 10), W.gear, Math.round(W.load), Math.round(W.boost), (t < W.cut ? 1 : 0) | (d.talk.on ? 16 : 0), W.shots, own ? Math.round(W.gas * 100) : W.real.gas || 0, own ? Math.round(W.brake * 100) : q.get('reads') === '0' ? -1 : W.real.brake * 100, own || q.get('reads') === '0' ? 0 : W.real.lever].join('|');
     }
   };
 })();

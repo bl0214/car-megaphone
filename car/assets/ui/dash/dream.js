@@ -153,16 +153,16 @@ LOOK.dream = {
       tiltV += ((dLim(v.lat, -1.4, 1.4) - tilt) * 40 - tiltV * 4) * dt; tilt += tiltV * dt;
 
       /* ---- 每一帧：指针、弧光、鲸鱼 ---- */
-      var a = at(v.rpm, R.most), c = at(v.kmh, K.most), wig = v.cut ? Math.sin(t * 90) : 0;
-      hand1.go(a + wig * 1.2);
+      var a = at(v.rpm, R.most), c = at(v.kmh, K.most), wig = v.lim * Math.sin(t * 15);
+      hand1.go(a);
       p = a > A + 0.8 ? dArc(L, Y, RR, A, a) : ''; arcs[0].a('d', p); arcs[1].a('d', p);
       if (even) { hand2.go(c); p = c > A + 0.8 ? dArc(Q, Y, RR, A, c) : ''; arcs[2].a('d', p); arcs[3].a('d', p); }
       spin = near(spin, v.launch ? -1 : dLim(v.g, -1.2, 1.2), dt * 4);
-      whale.go(Math.cos(t * 1.1) * 2.4 - spin * 7 + (v.launch ? Math.sin(t * 24) * 1.6 : 0), 6 + spin * 22 + wig * 2, Math.sin(t * 1.1) * 8 - v.flash * 16);
-      tail.go(Math.sin(swim) * (7 + 6 * fast + r * 5) + (v.launch ? Math.sin(t * 24) * 9 : 0));
+      whale.go(Math.cos(t * 1.1) * 2.4 - spin * 7 + (v.launch ? Math.sin(t * 12) * 1.6 : 0), 6 + spin * 22 + wig * 3, Math.sin(t * 1.1) * 8 - v.flash * 12);
+      tail.go(Math.sin(swim) * (7 + 6 * fast + r * 5) + (v.launch ? Math.sin(t * 12) * 9 : 0));
 
       if (odd) {
-        rpm.say(Math.round(v.rpm / 10) * 10); kmh.say(Math.round(v.kmh));
+        rpm.say(v.num); kmh.say(v.spd);
         rpm.a('fill', v.cut ? '#ffc0dc' : '#fff');
         fill(gasPool, dLim(v.gas, 0, 1), dt * 2, t);
         fin.go(Math.sin(swim * 0.55) * 13 - 4);
@@ -198,7 +198,7 @@ LOOK.dream = {
       p = Math.round(flow) % 160; for (i = 0; i < falls.length; i++) falls[i].go(0, 0, p);
 
       /* 放炮：左右轮着飞过一颗流星，飞四分之三秒，两颗可以同时在天上 */
-      if (v.flash > 0.6 && (v.shots !== shot || comets[0].life <= 0 && comets[1].life <= 0)) { shot = v.shots; turn = 1 - turn; q = comets[turn]; q.life = 1; q.x = shot % 2 ? -650 : 240; q.y = 28 + shot * 0.618 % 1 * 46; }
+      if (v.pop > 0.6 && v.shots !== shot && comets[1 - turn].life <= 0) { shot = v.shots; turn = 1 - turn; q = comets[turn]; q.life = 1; q.x = shot % 2 ? -650 : 240; q.y = 28 + shot * 0.618 % 1 * 46; }
       for (i = 0; i < 2; i++) { q = comets[i]; if (q.life <= 0) continue; q.life -= dt / 0.75; p = 1 - q.life; q.p.go(17, q.x + p * 440, q.y + p * 135, 1 + 0.35 * Math.sin(p * Math.PI)).fade(q.life <= 0 ? 0 : Math.min(1, p * 9, q.life * 3)); }
 
       /* ---- 四帧轮一次：远的、慢的 ---- */
@@ -206,11 +206,11 @@ LOOK.dream = {
       if (i === 0 || first) {
         k = v.launch ? 0.25 + 0.2 * Math.sin(t * 9) : 0;
         glow1.fade(run2 ? 0.14 + r * r * 0.72 + v.flash * 0.2 + k : 0.05); glow2.fade(run2 ? 0.12 + Math.min(1, fast) * 0.62 + k : 0.05);
-        aura.fade(run2 ? dLim((r - 0.3) * 1.6, 0, 1) * (0.86 + 0.14 * Math.sin(t * 2.3)) : 0); hot.a('opacity', v.cut ? dNum((0.36 + 0.22 * Math.sin(t * 30)) * 10) / 10 : 0);
+        aura.fade(run2 ? dLim((r - 0.3) * 1.6, 0, 1) * (0.86 + 0.14 * Math.sin(t * 2.3)) : 0); hot.a('opacity', dNum(v.lim * 4.5) / 10);
         isle.go(Math.sin(t * 0.6) * 0.6, 0, Math.sin(t * 0.8) * 5);
       }
       if (i === 1 || first) warm.box.fade(run2 ? 0.25 + r * 0.75 : 0.12);
-      for (k = first ? 0 : n % 2; k < 4; k += first ? 1 : 2) clouds[k][0].go(0, 1500 - wrap(clouds[k][1] + t * clouds[k][2] + v.dist * clouds[k][3], 3400), 0);
+      for (k = first ? 0 : n % 2; k < 4; k += first ? 1 : 2) clouds[k][0].go(0, 1500 - wrap(clouds[k][1] + t * clouds[k][2] + v.way * clouds[k][3], 3400), 0);
       if (i === 2 || first) { for (k = 0; k < 4; k++) bed[k].go(0, Math.sin(t * 0.4 + k * 1.7) * 9, 0); for (k = 0; k < pads.length; k++) pads[k].box.go(0, 0, Math.sin(t * 1.1 + k * 1.6) * 2.4); lotus.go(0, 0, Math.sin(t * 1.1) * 1.6); }
       if (i === 3 || first) { for (k = 0; k < 3; k++) { p = (t * 0.9 + k / 3) % 1; foam[k].go(0, 0, 0, 1.2 + p * 3, 0.5 + p * 0.5).fade((1 - p) * 0.95); } if (beam) { k = Math.sin(t * 0.55); beam.box.go(0, 0, 0, k || 0.01, 1).fade(0.35 + 0.65 * Math.abs(k)); } }
       for (i = n % 7; i < sky.length; i += 7) sky[i].fade(0.6 + 0.4 * Math.sin(t * (1.3 + i % 3 * 0.5) + i * 2.4));

@@ -113,6 +113,7 @@ final class SignalMatch {
         }
         List<Hit> couples = new ArrayList<Hit>();
         for (Ev a : one) for (Ev b : two) {
+            if (!mates(a.key, b.key, t)) continue;
             Hit h = couple(a, b);
             h.score = 70 + (hint(a.key, t) + hint(b.key, t)) / 2 + (twins(a.key, b.key, t) ? 25 : 0);
             couples.add(h);
@@ -354,8 +355,9 @@ final class SignalMatch {
         List<Hit> out = new ArrayList<Hit>();
         for (Ev a : once) for (Ev b : once) {
             long gap = b.t - a.t;
-            if (gap < 3000 || gap > 90000) continue;
+            if (gap < 3000 || gap > 90000 || !mates(a.key, b.key, t)) continue;
             Hit h = couple(a, b);
+            h.sure = false;                    // 只做了一遍，不替人做主
             h.score = 25 - Math.abs(gap - 10000) / 1500.0 + (twins(a.key, b.key, t) ? 60 : 0) + hint(a.key, t) / 2;
             if (h.score > 20) out.add(h);
         }
@@ -381,8 +383,22 @@ final class SignalMatch {
         String x = a.toLowerCase(), y = b.toLowerCase();
         for (String w : BELT.equals(t.id) ? new String[]{"buckle", "fasten"} : LOCK.equals(t.id) ? new String[]{"lock"} : new String[0]) if (!x.contains("un" + w) && x.contains(w) && y.contains("un" + w)) return true;
         if (LOCK.equals(t.id) || BELT.equals(t.id)) return false;
+        if (!a.split(" ")[0].equals(b.split(" ")[0])) return false;          // 一个程序的开始、另一个程序的结束，不是一对
         /* 断电、通电是反着做的 */
         return t.id.equals("power") ? STOP.matcher(x).find() && START.matcher(y).find() : START.matcher(x).find() && !STOP.matcher(x).find() && STOP.matcher(y).find();
+    }
+
+    /**
+     * 两句日志能不能配成一对：正好一开一关，或者名字都像。
+     * 日志有几千种，没关系的两句碰巧跟提示对上是常事：心跳和总线的两句，就这么被当成过锁车、解锁。
+     */
+    private static boolean mates(String a, String b, Topic t) {
+        return twins(a, b, t) || t.sure.matcher(a.toLowerCase()).find() && t.sure.matcher(b.toLowerCase()).find();
+    }
+    /** 以前凑错的一对。1.10.2 和更早的版本会自己用上，再碰到不能用 */
+    static boolean odd(String topic, String key) {
+        int bar = key.indexOf("||");
+        return bar > 0 && !mates(key.substring(0, bar), "log:" + key.substring(bar + 2), Topic.of(topic));
     }
 
     // ---------------------------------------------------------------- 给 AI 挑
@@ -596,7 +612,7 @@ final class SignalMatch {
         s += (sure ? 30 : 0) + (by ? sure ? 6 : 12 : 0);
         /* 一句日志里有好几个数，看紧挨着它前面写的是什么 */
         String near = near(k);
-        return s + (t.sure.matcher(near).find() ? 15 : 0) - (OLD.matcher(near).find() ? 12 : 0) - (t.not.matcher(says(k)).find() ? 25 : 0);
+        return s + (t.sure.matcher(near).find() ? 15 : 0) - (OLD.matcher(near).find() ? 20 : 0) - (t.not.matcher(says(k)).find() ? 25 : 0);
     }
 
     /** 说的是什么：紧挨着前面有字就看那几个字，没有就看整句 */

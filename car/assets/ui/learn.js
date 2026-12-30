@@ -67,10 +67,15 @@ function learnPart(id, name, ready, go, care) {
 learnPart('trunk', '后备箱', '下车，关好后备箱', '关好后备箱。点「开始」后下车站到车尾，按提示操作，约 60 秒，车外也有语音提示。');
 learnPart('hood', '引擎盖', '关好引擎盖', '关好引擎盖。点「开始」后按提示操作，约 60 秒，车外也有语音提示。拉一下车里的拉手就算打开，关的时候到车头按紧。', '发动机刚用过会很烫，不要伸手进去');
 
+/** 不识别也读得到。这种再去识别，认错了反而会乱响，先说一声 */
+function learnOwn(C, topic) {
+  return !C.learned[topic] && C.list.some(function (x) { return (x.learn || x.key) === topic && x.sig === 'ok' || (x.parts || []).some(function (p) { return p.id === topic && p.is; }); });
+}
+
 /**
  * 识别信号那张弹层里的内容。
  * @param L 车机报上来的进展
- * @param o known 这一种已经认识了 / item(标题, 说明, 右边) 画一行 / small 小按钮的样式 / file 总认不对时，记录去哪里拿
+ * @param o known 这一种已经认识了 / own 不识别也读得到 / item(标题, 说明, 右边) 画一行 / small 小按钮的样式 / file 总认不对时，记录去哪里拿
  *          ai 有没有 AI 能问，null = 车机端太旧，还不会 / wait 手机正拿着去问自己的 AI / fresh 不看上次的结果，重新填
  */
 function learnView(L, topic, o) {
@@ -94,9 +99,9 @@ function learnView(L, topic, o) {
       + rest + (L.file && !u ? para(o.file) : '')
       + foot(btn('learnOp:again', '重新识别', u || o.ai ? '' : 'hi') + (o.ai && !asking ? btn('learnOp:ai', '让 AI 选', u ? '' : 'hi') : '') + (u ? btn('close', '完成', 'hi') : ''));
   }
-  return care + (T.number ? para(T.go) + '<input class="field" id="lowNow" inputmode="numeric" maxlength="3" placeholder="仪表电量，如 76">'
-      : para(T.go + '提示的音量和场景音量一样。只读取信号，不改车辆设置。') + '<ol class="steps">' + T.steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>')
-    + foot((o.known ? btn('learnOp:clear', '清除识别结果') : '') + btn('learnOp:start', '开始', 'hi'));
+  return (o.own ? '<p class="para big">' + svg('info') + '这个信号已经能读到，不用识别。识别错了，会在不该响的时候响。</p>' : '') + care + (T.number ? para(T.go) + '<input class="field" id="lowNow" inputmode="numeric" maxlength="3" placeholder="仪表电量，如 76">'
+      : para(T.go + (o.own && T.care ? '' : '提示的音量和场景音量一样。') + '只读取信号，不改车辆设置。') + '<ol class="steps">' + T.steps.map(function (x) { return '<li>' + x + '</li>'; }).join('') + '</ol>')
+    + foot((o.known ? btn('learnOp:clear', '清除识别结果') : '') + (o.own ? btn('close', '不识别', 'hi') : '') + btn('learnOp:start', '开始', o.own ? '' : 'hi'));
 }
 
 /* ---- 信号记忆库 ---- */

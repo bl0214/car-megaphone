@@ -6,7 +6,7 @@
   var car = window.__mock, now = Date.now, q = new URLSearchParams(location.search), t0 = 0;
   var d = {phase: q.get('phase') || 'on', why: q.get('why') || '', code: '4821', car: '坦克 400', host: '192.168.43.1', version: q.get('oldcar') || '1.8.0',
     found: [], cars: q.get('first') ? [] : [{id: 'c1', name: '坦克 400', host: '192.168.43.1'}], lan: q.get('lan') !== '0',
-    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, to: q.get('to') || 'out', sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', noticed: !q.get('notice'), guided: !q.get('guide'), wrong: q.get('wrong') === '1', dark: q.get('theme') !== 'light'};
+    busy: false, own: false, air: false, song: false, mode: 'hold', opened: false, always: false, defer: false, to: q.get('to') || 'out', sense: 1, nr: true, awake: true, mic: q.get('mic') !== '0', jobs: [], app: '1.8.0', tell: q.get('tell') === '1', noticed: !q.get('notice'), guided: !q.get('guide'), said: {mic: false, song: false}, wrong: q.get('wrong') === '1', dark: q.get('theme') !== 'light'};
   /** 地址里写了 ?oldcar=，而且比 1.n 还早。没写的，不管版本号写着几，功能都是全的 */
   function old(n) { return !!q.get('oldcar') && +d.version.split('.')[1] < n; }
   /** 1.10.2 以前：车外放歌是车里车外一起响，不能点歌、去原唱 */
@@ -124,6 +124,7 @@
     },
     'me/always': function (b) { d.always = b.on; t0 = now(); if (!b.on) d.air = speaking = false; },
     'me/set': function (b) {
+      ['mic', 'song'].forEach(function (k) { if ('said_' + k in b) d.said[k] = b['said_' + k]; });
       Object.assign(d, b);
       if (b.to === 'in') d.always = hold = d.air = false;
       if (b.to === 'out' && d.sing.on) api['me/sing']({on: false});
@@ -213,7 +214,7 @@
       if (r.path === 'car/state' && old(8)) delete out.ai;
       if (/^car\/scene/.test(r.path) && old(8) && out.scene) {
         out.scene = JSON.parse(JSON.stringify(out.scene));
-        out.scene.list.forEach(function (x) { delete x.learn; });
+        out.scene.list.forEach(function (x) { delete x.learn; if (/^(reverse|drive|park|neutral)$/.test(x.key)) x.teach = 'reverse'; });
         ['n', 'ai', 'say'].forEach(function (k) { if (out.scene.learn) delete out.scene.learn[k]; });
       }
       if (r.path.indexOf('car/') && !/me\/(ls|rm|tts|rec|cars|bg\/.*|thanks)$/.test(r.path) && !/^(look|give)$/.test(r.path === 'me/mind' && r.body.op)) return JSON.stringify({sync: true, data: out});

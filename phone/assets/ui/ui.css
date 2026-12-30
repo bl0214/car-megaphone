@@ -478,6 +478,11 @@ body.light .job.bad .d{color:#B8340F}
 .row+.para,.stack+.para,.field+.para{margin-top:.12rem}
 #sheet .para.big{display:flex;align-items:center;color:var(--t1);font-size:.17rem}
 #sheet .para.big svg{flex:none;width:.44rem;height:.44rem;margin-right:.14rem;color:#FFC53D}
+#sheet .tick{display:flex;align-items:center;height:.48rem;padding-right:.16rem;font-size:.16rem}
+#sheet .tick i{flex:none;width:.26rem;height:.26rem;margin-right:.1rem;border-radius:.05rem;border:.02rem solid var(--t2);display:flex;align-items:center;justify-content:center}
+#sheet .tick svg{display:none;width:.2rem;height:.2rem}
+#sheet .tick.on i{background:var(--on);border-color:var(--on);color:var(--onT)}
+#sheet .tick.on svg{display:block}
 #sheet .foot{display:flex;margin-top:.14rem}
 #sheet .foot .btn{flex:1;padding:0 .08rem}
 #sheet .foot .btn+.btn{margin-left:.08rem}

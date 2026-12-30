@@ -58,7 +58,7 @@ final class Howl {
 
     // ---- 设置
     private volatile String car = Engines.FIRST, look = "";
-    private volatile int mode = Revs.NEUTRAL, eager = 1, pipe = 1, pops = 1, turbo = 1, echo = 0, vol = 7, volOut = 5;
+    private volatile int mode = Revs.AUTO, eager = 1, pipe = 1, pops = 1, turbo = 1, echo = 0, vol = 7, volOut = 5;
 
     private Howl(Context c) {
         app = c;
@@ -73,7 +73,8 @@ final class Howl {
         try { o = new JSONObject(sp.getString(KEY, "{}")); } catch (JSONException e) { o = new JSONObject(); }
         car = Engines.of(o.optString("car")).id;
         look = o.optString("look");
-        mode = in(o.optInt("mode"), 3);
+        mode = in(o.optInt("mode", Revs.AUTO), 3);
+        if (mode == Revs.NEUTRAL && !o.has("v")) mode = Revs.AUTO;          // 1.10.2 默认是空挡，车速一直是 0；改成自动，再选空挡就留着
         eager = in(o.optInt("eager", 1), 2);
         pipe = in(o.optInt("pipe", 1), 2);
         pops = in(o.optInt("pops", 1), 2);
@@ -87,6 +88,9 @@ final class Howl {
     private JSONObject set() throws JSONException {
         return new JSONObject().put("car", car).put("look", look).put("mode", mode).put("eager", eager).put("pipe", pipe).put("pops", pops).put("turbo", turbo).put("echo", echo).put("vol", vol).put("volOut", volOut);
     }
+
+    /** 记下来。v 是给 load 看的：1.10.2 没有这一项 */
+    private void keep() throws JSONException { sp.edit().putString(KEY, set().put("v", 1).toString()).apply(); }
 
     // ---------------------------------------------------------------- 给界面用
 
@@ -103,7 +107,7 @@ final class Howl {
         String op = b.optString("op"), why = "";
         if (op.equals("start")) why = start();
         else if (op.equals("stop")) stop();
-        else if (op.equals("gear")) { Roar r = roar; if (r != null) r.revs.paddle(b.optInt("d") > 0 ? 1 : -1); }
+        else if (op.equals("gear")) shift(b.optInt("d") > 0 ? 1 : -1);
         else if (op.equals("set")) why = set(b);
         JSONObject o = why.length() > 0 ? TalkHost.errObj(why) : TalkHost.ok();
         o.put("rev", json());
@@ -114,7 +118,25 @@ final class Howl {
     JSONObject json() throws JSONException {
         Far f = road;
         return set().put("on", on()).put("out", out).put("name", title()).put("lag", f == null ? 0 : f.late()).put("ready", f == null || f.talk != null).put("testing", f != null && f.talk == null && MusicEngine.get(app).trying())
-                .put("speed", Scenes.get(app).car().pace() >= 0).put("locked", TalkHost.get(app).driving());
+                .put("speed", Scenes.get(app).car().pace() >= 0).put("locked", TalkHost.get(app).driving())
+                .put("reads", new JSONObject().put("brake", Scenes.get(app).car().tells("brake")).put("gear", Scenes.get(app).car().tells("gear") || lever() > 0));
+    }
+    /** 升挡、降挡。空挡、自动时按了就是要自己换，改成手动 */
+    private void shift(int d) throws JSONException {
+        Roar r = roar;
+        if (r == null || player == null || mode == Revs.FOLLOW) return;
+        if (mode != Revs.MANUAL) {
+            mode = Revs.MANUAL;
+            keep();
+            apply();
+        }
+        r.revs.paddle(d);
+    }
+    /** 车上的挡杆：0 不知道，1 P，2 R，3 N，4 D */
+    private int lever() {
+        CarState c = Scenes.get(app).car();
+        int i = "PRND".indexOf(c.gear().isEmpty() ? "?" : c.gear()) + 1;
+        return i > 0 ? i : c.cog() == CarLog.BACK ? 2 : 0;
     }
     private static JSONArray cars() throws JSONException {
         JSONArray a = new JSONArray();
@@ -125,18 +147,21 @@ final class Howl {
 
     /**
      * 页面每画一帧来问一次，顺便说油门、刹车踩了多少（0~1000）。
-     * 返回「状态|转速|车速×10|挡位|进气|涡轮|标记|放炮几次」。标记：1 断油 2 换挡 4 弹射 16 不出声
+     * 返回「状态|转速|车速×10|挡位|进气|涡轮|标记|放炮几次|油门|刹车|挡杆」。标记：1 断油 2 换挡 4 弹射 16 不出声。
+     * 油门、刹车是百分之几，刹车 -1 = 车上读不到；挡杆只有跟着车速时才有：0 不知道，1 P，2 R，3 N，4 D
      */
     String touch(int gas, int brake) {
         long t = SystemClock.elapsedRealtime();
         if (player != null && t - touched < 1000) { frames++; drew += t - touched; }
         touched = t;
         Roar r = roar;
-        if (r == null || player == null) return "0|0|0|0|0|0|0|0";
+        if (r == null || player == null) return "0|0|0|0|0|0|0|0|0|0|0";
         Revs v = r.revs;
-        if (mode != Revs.FOLLOW) { v.gas = gas / 1000.0; v.brake = brake / 1000.0; }
+        boolean own = mode != Revs.FOLLOW;
+        if (own) { v.gas = gas / 1000.0; v.brake = brake / 1000.0; }
         int f = (v.cutting ? 1 : 0) | (v.shifting ? 2 : 0) | (v.launching ? 4 : 0) | (hush ? 16 : 0);
-        return v.state + "|" + Math.round(v.rpm) + "|" + Math.round(v.kmh * 10) + "|" + v.gear + "|" + Math.round(v.load * 100) + "|" + Math.round(v.boost * 100) + "|" + f + "|" + v.shots;
+        return v.state + "|" + Math.round(v.rpm) + "|" + Math.round(v.kmh * 10) + "|" + v.gear + "|" + Math.round(v.load * 100) + "|" + Math.round(v.boost * 100) + "|" + f + "|" + v.shots
+                + "|" + Math.round((own ? v.gas : v.est) * 100) + "|" + (own ? Math.round(v.brake * 100) : v.foot * (v.foot > 0 ? 100 : 1)) + "|" + (own ? 0 : v.lever);
     }
 
     /** 仪表画了几帧、画了多久。车上画得顺不顺，看记录就知道 */
@@ -178,7 +203,7 @@ final class Howl {
         echo = in(b.optInt("echo", echo), 2);
         vol = in(b.optInt("vol", vol), 10);
         volOut = in(b.optInt("volOut", volOut), 10);
-        sp.edit().putString(KEY, set().toString()).apply();
+        keep();
         still = SystemClock.elapsedRealtime();
         out = wide;
         if (out && player == null) MusicEngine.get(app).warm();          // 低延迟先试着，点火时多半试好了
@@ -252,6 +277,7 @@ final class Howl {
 
     private Roar now, was;
     private double fade, level;
+    private int parts;
     private final float[] l2 = new float[PART], r2 = new float[PART];
 
     private void play() {
@@ -274,7 +300,13 @@ final class Howl {
         Roar x = roar;
         if (now != x) { was = now; now = x; fade = 0; }
         Revs v = x.revs;
-        if (mode == Revs.FOLLOW) v.road = Scenes.get(app).car().pace();
+        if (mode == Revs.FOLLOW) {
+            CarState c = Scenes.get(app).car();
+            v.road = c.pace();
+            v.foot = c.foot();
+            v.real = c.cog() == CarLog.BACK ? 0 : Math.max(0, c.cog());
+            if (parts++ % 10 == 0) v.lever = lever();
+        }
         else if (SystemClock.elapsedRealtime() - touched > GONE_MS) v.gas = v.brake = 0;
         x.render(l, r, PART);
         /* 换了一台：旧的收小，新的放大，不会「哒」一声 */

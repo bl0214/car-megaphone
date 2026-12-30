@@ -42,6 +42,8 @@ final class SceneLogic {
     private static final long OFF_WAIT = 60000;
     /** 挂上挡、没系安全带，过这么久才提醒；读不到安全带时，挂上挡过一下就提醒 */
     private static final long BELT_WAIT = 4000, BELT_BLIND = 1000;
+    /** 安全带再怎么也不会比这更勤地提醒 */
+    private static final long BELT_GAP = 20000;
     /** 车门要关着这么久，再开才算一次：仪表的警告灯刷新时会灭一下又亮 */
     private static final long SHUT_MS = 1500;
     /** 这么久没人来看过车的样子，手里的就不作数了 */
@@ -182,7 +184,7 @@ final class SceneLogic {
         if (moved && "D".equals(s.gear) && "P".equals(p.gear) && s.now - parkedAt > 5000) hits.add(once("drive", s.now, 20000));
         if (moved && "P".equals(s.gear) && p.gear.length() > 0) hits.add(once("park", s.now, 10000));
         if (rose(s.charge, p.charge)) hits.add(once("charge", s.now, 6000));
-        if (rose(s.door, p.door) && s.now - shutAt >= SHUT_MS && s.kmh <= 3.5f) hits.add(once("door", s.now, 5000));
+        if (rose(s.door, p.door) && s.now - shutAt >= SHUT_MS && (s.kmh <= 3.5f || "P".equals(s.gear))) hits.add(once("door", s.now, 5000));
         if (Boolean.TRUE.equals(p.door) && !Boolean.TRUE.equals(s.door)) shutAt = s.now;
         if (s.turn > 0 && s.turn != p.turn && p.turn >= 0 && s.kmh <= TURN_KMH) hits.add(once(s.turn == 2 ? "left" : "right", s.now, 1000));
         if (rose(s.hazard, p.hazard)) hits.add(once("hazard", s.now, 3000));
@@ -245,7 +247,8 @@ final class SceneLogic {
 
     /** 安全带、低电量：不看变化的那一下，看现在的样子，一趟提醒一次 */
     private void remind(Snap s, Snap p, List<String> hits) {
-        boolean go = !off(s) && ("D".equals(s.gear) || "R".equals(s.gear) || s.kmh > MOVING_KMH);
+        /* 挂着 P 就是停了。车速可能还是半分钟前报的，拿它当真的话，没系安全带会一秒提醒一次 */
+        boolean go = !off(s) && ("D".equals(s.gear) || "R".equals(s.gear) || !"P".equals(s.gear) && s.kmh > MOVING_KMH);
         if (p != null && p.screen && !s.screen) darkAt = s.now;
         /* 新的一趟：重新通电；读不到电源就看停着的时候中控是不是黑过一分钟 */
         if (p != null && (s.ignition >= 4 && p.ignition >= 0 && p.ignition < 4 || s.ignition < 0 && !go && s.screen && !p.screen && s.now - darkAt >= 60000)) beltTold = lowTold = false;
@@ -261,7 +264,7 @@ final class SceneLogic {
         if (s.belted != null && (s.belted || "P".equals(s.gear))) beltTold = false;
         if (goAt > 0 && !beltTold && s.now - goAt >= (s.belted == null ? BELT_BLIND : BELT_WAIT)) {
             beltTold = true;
-            hits.add("belt");
+            hits.add(once("belt", s.now, BELT_GAP));
         }
 
         if (s.battery < 0) return;

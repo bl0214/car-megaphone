@@ -6,11 +6,22 @@
 
 /* R 设置和现状，RL 全部发动机，RV 这一页自己记的 */
 var R = null, RL = null;
-var RV = {gas: 0, brake: 0, hold: {}, wide: false, dash: null, key: '', busy: 0, v: null, state: 0, flags: 0};
-var REV_MODE = [[0, '空挡'], [1, '自动'], [2, '手动']];
+var RV = {gas: 0, brake: 0, hold: {}, wide: false, dash: null, key: '', busy: 0, v: null, state: 0, mute: 0, asked: 0, got: 0, bars: []};
+var REV_MODE = [[1, '自动'], [2, '手动'], [0, '空挡']];
 var REV_SET = [['pipe', '排气', ['原厂', '运动', '直通']], ['pops', '回火', ['关', '少', '多']], ['turbo', '涡轮声', ['关', '泄气', '喘振']], ['echo', '回声', ['无', '车库', '隧道']], ['eager', '自动挡换挡', ['早', '中', '拉到红线']]];
+/* 机械增压的车没有泄气声，同一项改成调啸叫 */
+var REV_BLOW = ['turbo', '增压啸叫', ['关', '原厂', '加强']];
 
-function revApi(b) { return api('rev', b).then(function (d) { if (d.rev) R = d.rev; if (d.cars) RL = d.cars; if (tab === 'rev') { V.rev.paint(); if (sheetPaint) sheetPaint(); } return d; }); }
+/** 回得晚的旧答复不要，不然刚换的仪表会跳回去再跳回来 */
+function revApi(b) {
+  var n = ++RV.asked;
+  return api('rev', b).then(function (d) {
+    if (d.cars) RL = d.cars;
+    if (d.rev && n > RV.got) { RV.got = n; R = d.rev; }
+    if (tab === 'rev') { V.rev.paint(); if (sheetPaint) sheetPaint(); }
+    return d;
+  });
+}
 function revSet(k, v) { var b = {op: 'set'}; b[k] = v; return revApi(b).then(function (d) { refresh(); return d; }); }
 function revCar() { return RL.filter(function (x) { return x.id === R.car; })[0] || RL[0]; }
 function revLook() { return LOOKS.filter(function (x) { return x[0] === R.look; })[0] || LOOKS[0]; }
@@ -18,8 +29,9 @@ function revLook() { return LOOKS.filter(function (x) { return x[0] === R.look; 
 /* 装进 ui.js 的 V 里 */
 var RevPage = {
   open: function () {
-    $('#view').innerHTML = '<section class="rv"><aside class="rl"><div class="key"></div><div class="paddle"></div><div class="pads"><div class="pad brake" data-pad="brake"><i></i><b>刹车</b></div><div class="pad gas" data-pad="gas"><i></i><b>油门</b></div></div><div class="pace"></div></aside>'
+    $('#view').innerHTML = '<section class="rv"><aside class="rl"><div class="key"></div><div class="paddle"></div><div class="pads"><div class="pad brake" data-pad="brake"><em><i></i></em><b>刹车</b><s>0%</s></div><div class="pad gas" data-pad="gas"><em><i></i></em><b>油门</b><s>0%</s></div></div><div class="pace"></div></aside>'
       + '<div class="rm"><div class="tip"></div></div><aside class="rr"></aside></section>';
+    RV.bars = ['gas', 'brake'].map(function (k) { var el = $('.pad.' + k); return {key: k, up: new Node1($('i', el)), num: new Node1($('s', el))}; });
     RV.key = '';
     RV.dash = RV.v = null;
     revApi({list: true});
@@ -29,9 +41,10 @@ var RevPage = {
     if (!R || !RL || !$('.rv')) return;
     var E = revCar(), on = RV.state > 0, follow = R.mode === 3, lock = R.locked && !follow, look = revLook();
     put($('.rl .key'), on ? btn('revStop', '熄火', R.out ? 'go' : '', 'off') : btn('revStart', '启动', 'hi', 'start'));
-    put($('.paddle'), R.mode === 2 && !lock ? btn('revGear:-1', '', '', 'less') + btn('revGear:1', '', '', 'plus') : '');
-    $('.pads').style.display = follow || lock ? 'none' : '';
-    put($('.pace'), follow ? '<div class="b">跟随车速</div><p>转速跟着实际车速变，只在车内响。停车 3 分钟自动熄火。</p>'
+    put($('.paddle'), follow || lock ? '' : btn('revGear:-1', '降挡', '', 'dn') + btn('revGear:1', '升挡', '', 'up'));
+    $('.pads').className = 'pads' + (follow ? ' see' + (R.reads.brake ? '' : ' one') : lock ? ' no' : '');
+    $('.pad.gas b').textContent = follow ? '油门（估算）' : '油门';
+    put($('.pace'), follow ? '<p>' + ['车速', R.reads.brake ? '刹车' : '', R.reads.gear ? '挡位' : ''].filter(Boolean).join('、') + '从车上读取，油门和转速是推算的。</p><p>只在车内响，停车 3 分钟自动熄火。</p>'
       : lock ? '<div class="b">行驶中不能踩</div><p>停车后可以用屏幕上的油门。</p>' + (R.speed ? btn('revFollow:1', '跟随车速', 'hi') : '') : '');
     if (!drag) put($('.rr'), '<button class="big" data-do="revCars"><div><div class="b cut">' + esc(E.name) + '</div><div class="d cut">' + esc(E.brief) + '</div></div>' + svg('swap') + '</button>'
       + '<button class="big" data-do="revLooks"><div><div class="b cut">' + look[1] + '</div><div class="d cut">仪表</div></div>' + svg('pic') + '</button>'
@@ -51,53 +64,83 @@ var RevPage = {
 };
 /** 仪表下角的一句话：正在接通，为什么没声音 */
 function revSay() {
-  var t = RV.state > 0 && RV.flags & 16 ? '麦克风开着或在通话，先不出声' : R.out && RV.state > 0 && !R.ready ? R.testing ? '第一次要先试车外喇叭，约 10 秒' : '正在接通车外' : '';
+  var t = RV.state > 0 && RV.mute ? '麦克风开着或在通话，先不出声' : R.out && RV.state > 0 && !R.ready ? R.testing ? '第一次要先试车外喇叭，约 10 秒' : '正在接通车外' : '';
   return t ? '<p>' + t + '</p>' : '';
 }
 
 /* ---- 每一帧 ---- */
 
 function revFrame() {
-  var now = Date.now(), a = H.rev(Math.round(RV.gas * 1000), Math.round(RV.brake * 1000)).split('|').map(Number), E = revCar(), v = RV.v, dt;
-  if (!v) v = RV.v = {t: 0, dist: 0, g: 0, lat: 0, peak: 0, top: 0, best: 0, run: 0, flash: 0, shots: a[7], kmh: a[2] / 10, from: 0, at: now, sweep: -1, gas: 0, brake: 0};
+  var now = Date.now(), a = H.rev(Math.round(RV.gas * 1000), Math.round(RV.brake * 1000)).split('|').map(Number), v = RV.v, dt;
+  if (!v) v = RV.v = revNew(a, now);
   dt = Math.min(0.1, (now - v.at) / 1000);
   v.at = now;
-  if (a[0] !== RV.state || a[6] !== RV.flags) {
+  if (a[0] !== RV.state || (a[6] & 16) !== RV.mute) {
     if (a[0] > 0 && !RV.state) { v.sweep = 0; v.peak = v.top = v.run = v.dist = 0; }          // 点火：指针先走一个来回
     RV.state = a[0];
-    RV.flags = a[6];
+    RV.mute = a[6] & 16;
     paint();
   }
   /* 停下来以后再画一会儿，等指针落到底 */
   if (a[0] || a[1] || RV.gas || RV.brake) RV.busy = now;
   if (now - RV.busy > 1500) return;
+  revStep(v, a, dt);
+  RV.bars.forEach(function (b) { b.up.go(0, 0, 0, 1, 1 - v[b.key]); b.num.say(Math.round(v[b.key] * 100) + '%'); });
+  RV.dash.draw(v);
+}
+
+/** x 往 to 靠过去，t 秒走完大半 */
+function revTo(x, to, dt, t) { return x + (to - x) * Math.min(1, dt / t); }
+function revNew(a, now) {
+  return {at: now, t: 0, dist: 0, way: 0, g: 0, lat: 0, peak: 0, top: 0, best: 0, run: 0, from: 0, sweep: -1, gas: 0, brake: 0, kmh: a[2] / 10, turn: a[1], mean: a[1], num: 0, spd: 0, due: 0,
+    load: 0, shots: a[7], flash: 0, pop: 0, puff: 0, lim: 0, cutTo: 0, shiftTo: 0, hot: 0};
+}
+/**
+ * 车机给的数 a → 仪表要的 v。
+ * 顶在限转上时一秒断油八次，收油放炮一秒能有十几下。照着画，灯和光就一直在闪，看着难受，所以：
+ *   断油 cut、换挡 shift 亮起来多留一会儿；大片的红光用 lim，慢慢亮、慢慢暗。
+ *   放炮的光 flash 亮得快、暗得慢，连着放就一直亮着；一圈圈散开的 puff（1→0）放完一次才来下一次；一下一下的 pop 只给很小的火苗用。
+ *   会闪的小灯乘上 beat，慢慢明暗。数字用 num（转速）、spd（车速），一秒换五六次。
+ */
+function revStep(v, a, dt) {
+  var follow = R.mode === 3, was = v.kmh, E = revCar(), m;
   v.name = E.name;
   v.dt = dt;
   v.t += dt;
   v.on = a[0];
-  v.rpm = a[1];
-  v.gear = a[3];
-  v.load = a[4];
-  v.boost = a[5];
-  v.cut = a[6] & 1;
-  v.shift = a[6] & 2;
+  if (a[6] & 1) v.cutTo = v.t + 0.35;
+  if (a[6] & 2) v.shiftTo = v.t + 0.2;
+  v.cut = v.t < v.cutTo ? 1 : 0;
+  v.shift = v.t < v.shiftTo ? 1 : 0;
   v.launch = a[6] & 4;
   v.mute = a[6] & 16;
-  v.flash = a[7] !== v.shots ? 1 : v.flash * Math.exp(-dt / 0.12);
+  v.gear = a[3];
+  v.lever = a[10] || 0;
+  v.turn = revTo(v.turn, a[1], dt, v.cut ? 0.06 : 0.015);
+  v.rpm = v.turn;
+  v.load = revTo(v.load, a[4], dt, v.cut || v.shift ? 0.5 : a[4] > v.load ? 0.04 : 0.1);
+  v.boost = a[5];
+  v.lim = v.cut ? revTo(v.lim, 1, dt, 0.1) : v.lim < 0.01 ? 0 : revTo(v.lim, 0, dt, 0.25);
+  v.puff = Math.max(0, v.puff - dt / 0.5);
+  if (a[7] !== v.shots) { v.hot = v.t + 0.22; v.pop = 1; v.puff = v.puff || 1; } else v.pop *= Math.exp(-dt / 0.12);
   v.shots = a[7];
-  v.gas += ((R.mode === 3 ? a[4] / 100 : RV.gas) - v.gas) * Math.min(1, dt / 0.03);
-  v.brake += (RV.brake - v.brake) * Math.min(1, dt / 0.03);
-  var was = v.kmh, m;
+  v.flash = v.t < v.hot ? revTo(v.flash, 1, dt, 0.07) : v.flash < 0.004 ? 0 : revTo(v.flash, 0, dt, 0.4);
+  v.beat = 0.8 + 0.2 * Math.sin(v.t * 10);
+  v.gas = revTo(v.gas, follow ? a[8] / 100 : RV.gas, dt, 0.03);
+  v.brake = revTo(v.brake, follow ? Math.max(0, a[9]) / 100 : RV.brake, dt, 0.03);
+  if (v.gas < 0.002) v.gas = 0;
+  if (v.brake < 0.002) v.brake = 0;
   v.kmh = a[2] / 10;
   m = v.kmh / 3.6;
   if (dt > 0) {
     v.g += (dLim((m - was / 3.6) / dt / 9.8, -1.6, 1.6) - v.g) * Math.min(1, dt / 0.12);
-    v.lat += (dLim(dBend(v.dist) * m * m / 9.8, -1.3, 1.3) - v.lat) * Math.min(1, dt / 0.2);
+    v.lat += (dLim(dBend(v.way) * m * m / 9.8, -1.3, 1.3) - v.lat) * Math.min(1, dt / 0.2);
   }
   v.dist += m * dt;
+  v.way += 26 * (1 - Math.exp(-m / 26)) * dt;          // 画面里的路：越快加得越少，不然地上的线一秒过去七八条，也是闪
   if (a[0] === 2) {
     v.run += dt;
-    v.peak = Math.max(v.peak, v.rpm);
+    v.peak = Math.max(v.peak, a[1]);
     v.top = Math.max(v.top, v.kmh);
     /* 零百：从停住算起 */
     if (v.kmh < 1) v.from = v.run;
@@ -109,7 +152,8 @@ function revFrame() {
     v.rpm = Math.max(v.rpm, m * m * E.red);
     if (v.sweep > 1.1) v.sweep = -1;
   }
-  RV.dash.draw(v);
+  v.mean = revTo(v.mean, v.rpm, dt, v.cut ? 0.25 : 0.03);
+  if (v.t >= v.due) { v.due = v.t + 0.18; v.num = Math.round(v.mean / 10) * 10; v.spd = Math.round(v.kmh); }
 }
 function revBusy() { return tab === 'rev' && Date.now() - RV.busy < 1500; }
 
@@ -120,7 +164,6 @@ function revPress(h, y) {
   RV[el.dataset.pad] = v;
   RV.busy = Date.now();
   el.classList.add('down');
-  $('i', el).style.transform = 'scaleY(' + v.toFixed(3) + ')';
 }
 function revLift(id) {
   var el = RV.hold[id] && RV.hold[id].el;
@@ -128,11 +171,10 @@ function revLift(id) {
   delete RV.hold[id];
   RV[el.dataset.pad] = 0;
   el.classList.remove('down');
-  $('i', el).style.transform = '';
 }
 document.addEventListener('pointerdown', function (e) {
   var el = e.target.closest('[data-pad]');
-  if (!el || !R) return;
+  if (!el || !R || R.mode === 3) return;          // 跟随车速时只给人看
   var r = el.getBoundingClientRect();          // 踩下去会歪一点，位置按没踩时的算
   RV.hold[e.pointerId] = {el: el, bottom: r.bottom, high: r.height};
   if (el.setPointerCapture) try { el.setPointerCapture(e.pointerId); } catch (x) { }
@@ -166,26 +208,27 @@ function revSoundSheet() {
   sheet('音效', function () {
     var E = revCar();
     return '<div class="fit">' + REV_SET.map(function (x) {
-      var none = x[0] === 'turbo' && !E.turbo;
+      var none = x[0] === 'turbo' && !E.turbo && !E.blower;
+      if (x[0] === 'turbo' && E.blower) x = REV_BLOW;
       return line(x[1], none ? '这台没有涡轮' : '', none ? '' : seg('revTune:' + x[0], R[x[0]], x[2].map(function (n, i) { return [i, n]; })));
     }).join('') + '</div>';
   });
 }
-function revOutSheet() {
-  sheet('从车外喇叭播放？', function () {
-    return '<p class="para">声浪又响又持续，长时间播放可能损坏车外喇叭。连续响 60 秒自动停，停车时才能用。居民区、学校、医院附近和夜间请不要用。</p>'
-      + '<p class="para">车外的声音会晚半秒左右。</p><div class="foot">' + btn('close', '取消') + btn('revSure', '换到车外', 'go', 'horn') + '</div>';
-  });
-}
-
 var RevDo = {
   revStart: function () { toastOff(); RV.busy = Date.now(); revApi({op: 'start'}).then(refresh); },
   revStop: function () { revApi({op: 'stop'}).then(refresh); },
-  revGear: function (d) { revApi({op: 'gear', d: +d}); },
+  /* 自动挡、空挡时按了，就是要自己换挡，改成手动 */
+  revGear: function (d) {
+    if (!RV.state) return toast('先点「启动」');
+    var was = R.mode;
+    revApi({op: 'gear', d: +d}).then(function (r) { if (r.ok && was !== 2) toast('已换成手动挡'); });
+  },
   revMode: function (m) { revSet('mode', +m); },
   revFollow: function (on) { revSet('mode', on === '1' ? 3 : 1); },
-  revOut: function (v) { if (v === '1') { if (!R.out) revOutSheet(); } else revSet('out', false); },
-  revSure: function () { closeSheet(); revApi({op: 'set', out: true, sure: true}).then(refresh); },
+  revOut: function (v) {
+    if (v !== '1') return revSet('out', false);
+    if (!R.out) hornSheet('rev', '连续响 60 秒会自动停，停车时才能用。车外的声音晚半秒左右。居民区、学校、医院附近和夜间请不要用。', function () { revApi({op: 'set', out: true, sure: true}).then(refresh); });
+  },
   revCars: revCarSheet, revLooks: revLookSheet, revSound: revSoundSheet,
   revCar: function (id) { closeSheet(); revSet('car', id); },
   revLook: function (id) { closeSheet(); revSet('look', id); },
@@ -208,5 +251,5 @@ function revLeave() {
   if (RV.dash) RV.dash.drop();
   RV.dash = null;
   if (RV.state && R.mode !== 3) api('rev', {op: 'stop'});
-  RV.state = RV.flags = 0;
+  RV.state = RV.mute = 0;
 }

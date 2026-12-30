@@ -60,3 +60,10 @@ label update.json "不用下载：软件查新版用"
 # 旧软件只看最新的那次发布，以前几次里旧名字的那份没人用了。同一次发布里有新名字的、内容一模一样才删
 twins() { gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name != \"v$V\") | .assets as \$all | \$all[] | . as \$old | select((.name | startswith(\"CarTalk-\")) and (.digest // \"\") != \"\" and any(\$all[]; .digest == \$old.digest and .size == \$old.size and (.name | startswith(\"car-megaphone-\")))) | .id"; }
 for id in $(twins || true); do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" > /dev/null || echo "::warning::旧名字的安装包 $id 没删掉"; done
+
+# 下架的版本：安装包删掉，标签和更新说明留着
+for v in 1.9.0 1.9.1 1.9.1.1; do
+  for id in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$v" --jq '.assets[] | select(.name | endswith(".apk")) | .id' || true); do
+    gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id" > /dev/null || echo "::warning::$v 的安装包 $id 没删掉"
+  done
+done

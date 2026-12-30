@@ -94,6 +94,7 @@ var ICON = {
   chat: 'M2.500 3h19v14H12l-5.500 5v-5h-4zM6 6.800v2.200h12V6.800zM6 11v2.200h8V11z',
   rev: 'M12 3a10.500 10.500 0 0 1 9.100 15.700l-2.200-1.300a8 8 0 1 0-13.800 0l-2.200 1.300A10.500 10.500 0 0 1 12 3zM16.600 7.400l1.500 1.500-4 4.700a2.500 2.500 0 1 1-2-2zM8 18.500h8V21H8z',
   pulse: 'M1 10.800h4.700L9 3l5.200 13.700 2.200-5.900H23v2.400h-4.900L14.200 23 9 9.300l-1.600 3.900H1z',
+  up: 'M12 5.500l9.500 9.500-2.500 2.500-7-7-7 7L2.500 15z', dn: 'M12 18.500L2.500 9 5 6.500l7 7 7-7L21.500 9z', tick: 'M9.500 18.800L2.700 12l2.200-2.200 4.600 4.600L19.100 4.800 21.300 7z',
   pic: 'M2 4h20v16H2zM4.400 6.400v8.900L9 10.500l4.600 4.700 2.200-2.200 3.800 3.700V6.400zM15.700 8a1.700 1.700 0 1 1 0 3.400 1.700 1.700 0 0 1 0-3.400z'
 };
 function svg(name) { return '<svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="' + ICON[name] + '"/></svg>'; }
@@ -413,7 +414,7 @@ function songPull(list) {
 }
 function songShow() { if (tab === 'song') V.song.paint(); }
 
-/* 车里响或者车外响，二选一；换到车外要先确认，见 musicSheet。话筒是手机，车外放时车机的麦克风也能唱 */
+/* 车里响或者车外响，二选一；换到车外要先确认，见 hornSheet。话筒是手机，车外放时车机的麦克风也能唱 */
 V.song = {
   open: function () {
     rows = 120;
@@ -645,7 +646,7 @@ function learnSheet(topic) {
   learnSheet.topic = topic;
   learnSheet.fresh = false;
   sheet('识别' + LEARN[topic].name + '信号', function () {
-    return learnView(C.learn, topic, {known: C.learned[topic], item: line, ai: S.ai, fresh: learnSheet.fresh, file: '记录已保存。总是识别不对，可以在「设置 → 通用 → 上报问题」发给作者。'});
+    return learnView(C.learn, topic, {known: C.learned[topic], own: learnOwn(C, topic), item: line, ai: S.ai, fresh: learnSheet.fresh, file: '记录已保存。总是识别不对，可以在「设置 → 通用 → 上报问题」发给作者。'});
   }, 500);
   sheetKind = 'learn';
   sheetTick = function () { api('scene').then(gotScene); };
@@ -986,11 +987,18 @@ function hdSheet() {
   });
 }
 
-/** 放歌、唱歌会伤喇叭：说清楚，再点一次才打开 */
-function musicSheet() {
+/**
+ * 声浪、唱歌换到车外前说一句：太响、太久会伤喇叭。
+ * key 是哪个功能，勾了「下次不再提示」就记下来（设置里的 said_…），以后直接换。more 是这个功能自己的话，go 是确认以后做什么
+ */
+var horn = null;
+function hornSheet(key, more, go) {
+  if (S.said[key]) return go();
+  horn = {key: key, go: go, skip: false};
   sheet('换到车外播放？', function () {
-    return '<p class="para big">' + svg('warn') + '车外喇叭是放提示音用的，长时间放歌、唱歌会发热，可能损坏。中间要休息，音量不要超过 8。</p><p class="para">换到车外后，歌和人声只从车外喇叭出来。</p>'
-      + '<div class="foot">' + btn('close', '取消', 'hi') + btn('musicOn', '我知道风险，打开') + '</div>';
+    return '<p class="para big">' + svg('warn') + '音量不宜过高，时间不宜过长，否则会损伤喇叭。</p><p class="para">' + more + '</p>'
+      + '<button class="tick' + (horn.skip ? ' on' : '') + '" data-do="hornSkip"><i>' + svg('tick') + '</i>下次不再提示</button>'
+      + '<div class="foot">' + btn('close', '取消') + btn('hornGo', '换到车外', 'go', 'horn') + '</div>';
   });
 }
 
@@ -1240,8 +1248,19 @@ var Do = {
     api('phone', {op: op, id: i < 0 ? '' : v.slice(i + 1)}).then(function () { if (sheetKind === 'ask') closeSheet(); refresh(); if (tab === 'setup') pullSetup(); });
   },
 
-  music: function (v) { if (v === '1') musicSheet(); else api('settings', {music_on: false}).then(refresh); },
-  musicOn: function () { api('settings', {music_on: true, sure: true}).then(function (d) { closeSheet(); if (d.ok) toast('已换到车外播放'); refresh(); songPull(false); }); },
+  music: function (v) {
+    if (v !== '1') return api('settings', {music_on: false}).then(refresh);
+    hornSheet('song', '换到车外后，歌和人声只从车外喇叭出来。唱几首歇一会儿，音量不要超过 8。', function () {
+      api('settings', {music_on: true, sure: true}).then(function (d) { if (d.ok) toast('已换到车外播放'); refresh(); songPull(false); });
+    });
+  },
+  hornSkip: function () { horn.skip = !horn.skip; sheetPaint(); },
+  hornGo: function () {
+    var h = horn, b = {};
+    closeSheet();
+    if (h.skip) { S.said[h.key] = b['said_' + h.key] = true; api('settings', b); }
+    h.go();
+  },
   micOff: function (id) { api('sing', {op: 'drop', id: id}).then(function () { setTimeout(function () { songPull(false); }, 200); }); },
   song: function (d) { songSet('step', {d: +d}); },
   songToggle: function () { songSet('toggle'); },

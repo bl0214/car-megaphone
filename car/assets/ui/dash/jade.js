@@ -72,7 +72,7 @@ LOOK.jade = {
     var ink = function (id, y0, y1) { return '<defs><linearGradient id="' + id + '" gradientUnits="userSpaceOnUse" x1="0" y1="' + y0 + '" x2="0" y2="' + y1 + '"><stop offset="0" stop-color="#fffbe4"/><stop offset=".5" stop-color="#ffe19a"/><stop offset="1" stop-color="#d49b45"/></linearGradient></defs>'; };
     c.add(ink('jade-g', GY - 50, GY + 50) + word(-GX, GY - 66, R.unit, 28, 'Cinzel', {fill: SOFT})); e.add(ink('jade-k', GY - 42, GY + 40) + word(GX, GY + 80, 'KM/H', 28, 'Cinzel', {fill: SOFT}));
     var digit = function (box, x, y, z, f) { return box.el('text', {x: x, y: y, 'text-anchor': 'middle', 'font-family': 'Cinzel', 'font-size': z, fill: f}); };
-    var gear = digit(c, -GX, GY + 43, 126, 'url(#jade-g)'), rpm = digit(c, -GX, GY + 88, 36, GOLD), kmh = digit(e, GX, GY + 35, 104, 'url(#jade-k)');
+    var gear = digit(c, -GX, GY + 43, 126, 'url(#jade-g)'), rpm = digit(c, -GX, GY + 91, 45, GOLD), kmh = digit(e, GX, GY + 35, 104, 'url(#jade-k)');
 
     /* ---- 金粉、浮着的金云、两翼的宫灯 ---- */
     var dust = D.svg(-783, 130, 1566, 780, 1), gold1 = dust.el('path', {fill: 'none', stroke: '#ffd98a', 'stroke-width': 3.4, 'stroke-linecap': 'round'}), gold2 = dust.el('path', {fill: 'none', stroke: '#ffecb4', 'stroke-width': 5.4, 'stroke-linecap': 'round'});
@@ -108,11 +108,11 @@ LOOK.jade = {
       var live = v.on ? 1 : 0, full = dLim(v.load / 100, 0, 1), hot = dLim(v.rpm / E.red, 0, 1), i, z, k, p, d, w, x, y, n, h, a, b;
       power += (live * (0.12 + 0.88 * full * (0.35 + 0.65 * hot)) - power) * (turn < 2 ? 1 : 0.12);
       turn++;
-      dusk.fade(0.62 - 0.62 * power); halo.fade(0.25 + 0.75 * power); shine.fade(live * dLim(0.12 + 0.7 * power + 0.3 * v.flash, 0, 1));
+      dusk.fade(0.62 - 0.62 * power); halo.fade(0.25 + 0.75 * power); shine.fade(live * dLim(0.12 + 0.7 * power + 0.15 * v.flash, 0, 1));
       for (i = 0; i < 2; i++) lit[i].fade(live * (0.06 + 0.94 * power * hot));
 
       /* 河上的光往这边流，越快越长 */
-      k = v.dist * 0.42; p = 0.5 + Math.min(1.6, v.kmh * 0.008); d = ''; w = ''; h = '';
+      k = v.way * 0.22; p = 0.5 + Math.min(1.6, v.kmh * 0.008); d = ''; w = ''; h = '';
       for (i = Math.ceil((k + 3) / 0.95); (z = i * 0.95 - k) < 27; i++) {
         n = (rnd(i * 3) - 0.5) * 1.7; a = p * (0.5 + rnd(i * 7)) * (0.35 + z * 0.045); b = '';
         for (x = 0; x < 4; x++) { y = z + a * x; b += (x ? 'L' : 'M') + Math.round((bend(y) + n * 250 / y) * 2) + ' ' + Math.round(948 + 2760 / y); }
@@ -132,9 +132,9 @@ LOOK.jade = {
       n = dLim(v.rpm, 0, R.most);
       if (n !== last[0]) { last[0] = n; sweep.a('d', n > 0 ? dRing(-GX, GY, 139, 233, A, rev(Math.min(n, R.red))) : ''); over.a('d', n > R.red ? dRing(-GX, GY, 139, 233, rev(R.red), rev(n)) : ''); }
       if (v.kmh !== last[1]) { last[1] = v.kmh; sweep2.a('d', v.kmh > 0.5 ? dRing(GX, GY, 139, 233, A, spd(v.kmh)) : ''); }
-      limit.a('opacity', v.cut ? dNum(0.5 + 0.4 * Math.sin(v.t * 40)) : 0);
-      pin.go(rev(v.rpm) + (v.cut ? Math.sin(v.t * 90) * 0.7 : 0)); pin2.go(spd(v.kmh));
-      gear.say(dGear(v)).a('fill', v.cut ? '#ff9a80' : 'url(#jade-g)'); rpm.say(Math.round(v.rpm / 10) * 10); kmh.say(Math.round(v.kmh));
+      limit.a('opacity', dNum(v.lim * v.beat));
+      pin.go(rev(v.rpm)); pin2.go(spd(v.kmh));
+      gear.say(dGear(v)).a('fill', v.cut ? '#ff9a80' : 'url(#jade-g)'); rpm.say(v.num); kmh.say(v.spd);
       air(blow ? v.boost / 140 : full); gas(v.gas); stop(v.brake);
 
       /* 金粉：转速高了才扬起来，回火时炸开一把 */
@@ -147,13 +147,13 @@ LOOK.jade = {
         }
         gold1.a('d', d); gold2.a('d', w);
       }
-      burst.box.fade(v.flash * 1.3);
-      if (v.flash > 0.01) {
+      burst.box.fade(v.puff * 1.3);
+      if (v.puff > 0.01) {
         d = '';
-        for (i = 0; i < 40; i++) { a = rnd(i + 7) * 360; k = 282 + 74 * (1 - v.flash) * (0.4 + rnd(i + 31)); x = i % 2 ? GX : -GX; d += 'M' + dPt(dAt(x, GY, k, a)) + 'L' + dPt(dAt(x, GY, k + 4 + 16 * rnd(i + 60) * v.flash, a)); }
+        for (i = 0; i < 40; i++) { a = rnd(i + 7) * 360; k = 282 + 74 * (1 - v.puff) * (0.4 + rnd(i + 31)); x = i % 2 ? GX : -GX; d += 'M' + dPt(dAt(x, GY, k, a)) + 'L' + dPt(dAt(x, GY, k + 4 + 16 * rnd(i + 60) * v.puff, a)); }
         spark.a('d', d);
       }
-      for (i = 0; i < lamps.length; i++) { lamps[i].n.go(dLim(v.lat, -1.5, 1.5) * 5 + 1.6 * Math.sin(v.t * 1.1 + i * 1.3)); lamps[i].g.fade(live * dLim(0.25 + 0.65 * v.gas + 0.4 * v.flash, 0, 1)); }
+      for (i = 0; i < lamps.length; i++) { lamps[i].n.go(dLim(v.lat, -1.5, 1.5) * 5 + 1.6 * Math.sin(v.t * 1.1 + i * 1.3)); lamps[i].g.fade(live * dLim(0.25 + 0.65 * v.gas + 0.25 * v.flash, 0, 1)); }
 
       /* 边上的字和灯 */
       if (turn % 30 === 1) clock.say(dClock());

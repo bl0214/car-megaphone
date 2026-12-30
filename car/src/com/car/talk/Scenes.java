@@ -231,7 +231,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
                     speaking = name;
                     yields = SystemClock.elapsedRealtime() + LONG_MS;
                     try {
-                        LocalSpeaker.remind(app, Render.cabin(c, Render.gain(level())), c.rate, new LocalSpeaker.CancelCheck() { @Override public boolean isCancelled() { return turn != quiet; } });
+                        LocalSpeaker.playOnce(Render.cabin(c, Render.gain(level())), c.rate, new LocalSpeaker.CancelCheck() { @Override public boolean isCancelled() { return turn != quiet; } });
                     } finally { speaking = ""; }
                 }
             });
@@ -290,7 +290,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
         if (c == null) return;
         final int vol = cueLevel();
         Thread in = new Thread(new Runnable() {
-            @Override public void run() { LocalSpeaker.remind(app, Render.cabin(c, Render.gain(vol)), c.rate, null); }
+            @Override public void run() { LocalSpeaker.playOnce(Render.cabin(c, Render.gain(vol)), c.rate, null); }
         }, "cue");
         in.start();
         try {
@@ -354,7 +354,7 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
                 try {
                     int n = 0;
                     do {
-                        LocalSpeaker.remind(app, pcm, c.rate, over);
+                        LocalSpeaker.playOnce(pcm, c.rate, over);
                         for (int i = 0; again && i < (slow ? 30 : GAP_MS / 100) && !over.isCancelled(); i++) SystemClock.sleep(100);
                     } while (again && !over.isCancelled() && (slow ? ++n < CABIN_MOST : SystemClock.elapsedRealtime() - from < most));
                 } finally { speaking = ""; }
@@ -669,12 +669,14 @@ final class Scenes implements CarState.Listener, SignalLearn.Voice, SignalLearn.
             for (int i = 0; i < KEYS.length; i++) {
                 String k = KEYS[i];
                 String[] sig = signal(k);
+                String topic = Topic.ofScene(k);
+                boolean none = "ajar".equals(k) || Topic.gear(topic) && car.levered() && !car.has(topic);          // 不用识别的，不给按钮
                 a.put(new JSONObject().put("key", k).put("name", NAMES[i]).put("when", WHEN[i])
                         .put("on", on(k)).put("sound", sp.getString("scene_snd_" + k, "default"))
                         .put("sound_name", sourceName(k))
                         .put("loop", LASTING.contains(k) ? loops(k) : JSONObject.NULL)
                         .put("out", !inside(k)).put("parts", "ajar".equals(k) ? car.places() : JSONObject.NULL).put("at", "low".equals(k) ? lowAt() : JSONObject.NULL)
-                        .put("sig", sig[0]).put("sig_text", sig[1]).put("teach", teach(k)).put("learn", "ajar".equals(k) ? "" : Topic.ofScene(k)));
+                        .put("sig", sig[0]).put("sig_text", sig[1]).put("teach", none ? "" : teach(k)).put("learn", none ? "" : topic));
             }
             o.put("list", a);
         } catch (Exception e) {

@@ -100,7 +100,7 @@ LOOK.retro = {
         for (var q = 0; q < 4; q++) e[q] += (i ? 'L' : '') + dNum((x + SIDE[q]) * 230 / n) + ' ' + dNum(781 + 966 / n);
       });
       function mid(n) { while (j < 16 && Z[j] < n) j++; return X[j - 1] + (X[j] - X[j - 1]) * (n - Z[j - 1]) / (Z[j] - Z[j - 1]); }
-      for (z = 12 - dist % 12; z < 130; z += 12) if (z > 5.2) { q = mid(z); h = 230 / z; cut += 'M' + dNum((q - 60) * h) + ' ' + dNum(781 + 966 / z) + 'H' + dNum((q - 3.9) * h) + 'M' + dNum((q + 3.9) * h) + ' ' + dNum(781 + 966 / z) + 'H' + dNum((q + 60) * h); }
+      for (z = 18 - dist % 18; z < 130; z += 18) if (z > 5.2) { q = mid(z); h = 230 / z; cut += 'M' + dNum((q - 60) * h) + ' ' + dNum(781 + 966 / z) + 'H' + dNum((q - 3.9) * h) + 'M' + dNum((q + 3.9) * h) + ' ' + dNum(781 + 966 / z) + 'H' + dNum((q + 60) * h); }
       j = 1;
       for (z = -dist % 12; z < 84; z += 12) if (z + 4 > 5.2) { var a = Math.max(5.2, z), b = z + 4, p = mid(a), k = 230 / a, l = 230 / b; q = mid(b); mark += 'M' + dNum((p - 0.17) * k) + ' ' + dNum(781 + 966 / a) + 'L' + dNum((q - 0.17) * l) + ' ' + dNum(781 + 966 / b) + 'L' + dNum((q + 0.17) * l) + ' ' + dNum(781 + 966 / b) + 'L' + dNum((p + 0.17) * k) + ' ' + dNum(781 + 966 / a) + 'z'; }
       return [cut + e[0] + e[1], e[2] + e[3], mark];
@@ -130,17 +130,16 @@ LOOK.retro = {
     var hot = D.div(430, 200, 640, 640, 'background:radial-gradient(closest-side,rgba(255,60,40,.42),rgba(255,60,40,.15) 45%,rgba(255,60,40,0));will-change:opacity').fade(0);
 
     return function (v) {
-      var k = dLim(v.rpm / R.most, 0, 1), j, beat = 0.6 + 0.4 * Math.sin(v.t * 38);
+      var k = dLim(v.rpm / R.most, 0, 1), j;
       setRev(Math.round(k * N)); setKmh(Math.round(dLim(v.kmh / K.most, 0, 1) * M)); setTop(Math.round(v.peak / R.most * N));
-      g3.a('opacity', v.cut ? dNum(beat) : 1);
-      lit.fade(k * (0.35 + 0.65 * v.load / 100)); mist.fade(k * v.load / 100); hot.fade(v.cut ? beat : v.flash * 0.7);
-      big(('  ' + Math.round(v.kmh)).slice(-3)); gear(dGear(v)); rpm(('    ' + Math.round(v.rpm / 10) * 10).slice(-5));
+      lit.fade(k * (0.35 + 0.65 * v.load / 100)); mist.fade(k * v.load / 100); hot.fade(Math.max(v.lim * 0.8, v.flash * 0.6));
+      big(('  ' + v.spd).slice(-3)); gear(dGear(v)); rpm(('    ' + v.num).slice(-5));
       setBar([v.gas, v.brake, (blow ? v.boost : v.load) / 100, Math.hypot(v.g, v.lat) / 1.5].map(function (x) { return Math.round(dLim(x, 0, 1) * 20); }).join());
       peak(('    ' + Math.round(v.peak)).slice(-5)); best(v.best ? ('  ' + v.best.toFixed(1)).slice(-4) : ' -.-');
 
       /* 路 */
-      var r = road(v.dist), o, z;
-      far = (far + dBend(v.dist) * dLim(v.dist - was, 0, 9) * 260) % 690; was = v.dist;
+      var r = road(v.way), o, z;
+      far = (far + dBend(v.way) * dLim(v.way - was, 0, 9) * 260) % 690; was = v.way;
       hills.a('transform', 'translate(' + dNum(-far) + ' 0)');
       net.a('d', r[0]); side[0].a('d', r[1]); side[1].a('d', r[1]); dash.a('d', r[2]);
 
@@ -157,7 +156,7 @@ LOOK.retro = {
       /* 里程：最后一位一直转，前面的等后一位过 9 再跟着走 */
       for (j = 5, z = v.dist / 10 % 1; j >= 0; j--) { var n = Math.floor(v.dist / Math.pow(10, 6 - j)) % 10; drum[j].go(0, 0, -60 * (n + z)); if (n < 9) z = 0; }
 
-      [v.shift, v.launch, v.flash > 0.08, v.cut].forEach(function (x, q) { hold[q] = x ? 0.3 : Math.max(0, hold[q] - v.dt); var on = hold[q] > 0; pads[q].fade(on ? (q === 3 ? 0.4 + 0.6 * beat : 1) : 0); names[q].a('fill', on ? '#140a04' : '#8d9a92'); });
+      [v.shift, v.launch, v.flash > 0.08, v.cut].forEach(function (x, q) { hold[q] = x ? 0.3 : Math.max(0, hold[q] - v.dt); var on = hold[q] > 0; pads[q].fade(on ? (q === 3 ? v.beat : 1) : 0); names[q].a('fill', on ? '#140a04' : '#8d9a92'); });
     };
   }
 };

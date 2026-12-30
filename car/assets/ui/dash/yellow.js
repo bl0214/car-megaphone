@@ -11,7 +11,8 @@ LOOK.yellow = {
       + '<path d="' + dTicks(0, Y, 352, 380, A, B, sub, sub / R.n) + '" stroke="#1a1206" stroke-width="3.4"/>'
       + '<path d="' + dTicks(0, Y, 336, 384, A, B, R.n) + '" stroke="#120c03" stroke-width="9"/>'
       + dRun(R.n + 1, function (i) { var p = dAt(0, Y, 288, at(i * R.each)); return '<text x="' + p[0] + '" y="' + (p[1] + 27) + '" font-size="' + (R.n > 10 ? 62 : 78) + '" text-anchor="middle" font-family="Saira" fill="' + (i * R.each >= R.red ? '#a81405' : '#140d02') + '">' + R.say(i) + '</text>'; })
-      + '<text x="0" y="820" text-anchor="middle" font-family="Saira" font-size="30" fill="#4a3000">r/min ' + R.unit + '</text>');
+      + '<g text-anchor="middle" font-family="Saira" font-size="30" fill="#4a3000"><text x="0" y="846">r/min</text><text x="150" y="812">' + R.unit + '</text></g>');
+    var rpm = D.svg(-120, 745, 240, 72, 1).el('text', {x: -3, y: 808, 'text-anchor': 'middle', 'font-family': 'Saira', 'font-size': R.most > 9999 ? 62 : 76, fill: '#140d02'});
     var pin = D.part('yellow-needle', 0, Y, 30, 436);
     D.pic('yellow-hub', 0, Y);
     D.pic('yellow-gear', 112, 690);
@@ -64,7 +65,8 @@ LOOK.yellow = {
         side[2].say(Math.floor(v.run / 60) + ':' + ('0' + Math.floor(v.run % 60)).slice(-2));
       }
       pin.go(at(v.rpm));
-      kmh.say(Math.round(v.kmh));
+      kmh.say(v.spd);
+      rpm.say(v.num);
       gear.say(dGear(v));
       a.go(-130 + 260 * dLim((blow ? v.boost * 0.7 : v.load) / 100, 0, 1));
       b.go(-130 + 260 * v.gas);

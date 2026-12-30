@@ -20,6 +20,8 @@ final class Revs {
     volatile int eager = 1;
     /** 跟着车速时：真的车速，-1 = 现在读不到 */
     volatile double road = -1;
+    /** 跟着车速时，车上还读得到的。挡杆：0 不知道，1 P，2 R，3 N，4 D；变速箱在第几挡，0 = 不知道；刹车踩没踩，-1 = 不知道 */
+    volatile int lever, real, foot = -1;
     private volatile int asked;
     private volatile boolean start, stop;
 
@@ -31,6 +33,8 @@ final class Revs {
     /** 进气有多足 0~1；涡轮压力 0~1；正在断油 */
     volatile double load, boost;
     volatile boolean cutting, shifting, launching;
+    /** 跟着车速时，照加速的快慢推出来的油门 */
+    volatile double est;
 
     /** 刚发生的，Roar 取走就清掉：放炮有多厉害、泄气有多厉害、换挡的那一声 */
     double bang, sigh, clunk;
@@ -43,7 +47,7 @@ final class Revs {
     private int next;
     /** 离合器咬死了，发动机和车轮一起转 */
     private boolean tied;
-    private double sway, smooth = -1, seen, est;
+    private double sway, smooth = -1, seen;
     private long seed = 88172645463325252L;
 
     Revs(Motor m) { this.m = m; }
@@ -64,11 +68,14 @@ final class Revs {
         mode = r.mode;
         eager = r.eager;
         road = r.road;
+        lever = r.lever;
+        real = r.real;
+        foot = r.foot;
         if (r.state != ON) return;
         state = ON;
         kmh = r.kmh;
         rpm = Math.max(m.idle, r.rpm / r.m.red * m.red);
-        gear = Math.min(r.gear, m.top.length);
+        gear = along() ? r.gear : Math.min(r.gear, m.top.length);
         load = 0.2;
         tied = gear > 0 && wheels(gear) > m.idle * 1.05;
         smooth = r.smooth;
@@ -77,12 +84,26 @@ final class Revs {
     // ---------------------------------------------------------------- 走一步
 
     /** 这个挡、这个车速，该是多少转 */
-    private double wheels(int g) { return kmh / speed(g) * m.red; }
+    private double wheels(int g) { return m.red * (along() ? alike(g) : kmh / speed(g)); }
     /** 这个挡拉到红线是多少车速。跟着真车跑时挡要排得密，城里的车速也换得起来，拖拉机也跟得上高速 */
     private double speed(int g) {
         int n = m.top.length, i = Math.max(1, Math.min(n, g)) - 1;
         return mode != FOLLOW ? m.top[i] : n == 1 ? 170 : 28 + 142.0 * i / (n - 1);
     }
+    /** 实车真的在几挡读得到，就照它的换。电车只有一个挡，不跟 */
+    private boolean along() { return mode == FOLLOW && real > 0 && lever != 2 && m.top.length > 1; }
+    /** 实车平常开，各挡到多少车速升挡。2～5 挡是坦克 400 行车日志里看出来的，别的按比例推 */
+    private static final double[] RISE = {17, 30, 39.5, 52, 71, 95, 125, 165, 215};
+    /** 照实车的挡位和车速，该是红线的几成。实车一两千转就升挡，照搬没意思，抬高一些；越接近红线涨得越慢，不会顶在断油上 */
+    private double alike(int g) {
+        double u = (eager == 0 ? 0.5 : eager == 1 ? 0.66 : 0.9) * Math.pow(kmh / RISE[Math.min(g, RISE.length) - 1], 0.85), k = u * u;
+        return 0.97 * u / Math.sqrt(Math.sqrt(1 + k * k));
+    }
+    /** 再快轮胎也抓不住了，米每二次方秒 */
+    private static final double GRIP = 18;
+    /** 油门踩过一半，劲越来越大，踩到底是两三倍。车速越高帮得越多，不然高挡要磨很久 */
+    private double urge(double gas) { return 1 + most(gas) * (0.9 + 1.5 * kmh / m.top[m.top.length - 1]); }
+    private static double most(double gas) { double x = Math.max(0, Math.min(1, gas * 2 - 1)); return x * x * (3 - 2 * x); }
 
     /** @param dt 秒，一两毫秒一步 */
     void step(double dt) {
@@ -112,20 +133,20 @@ final class Revs {
         double r = rpm, red = m.red, k = red / m.up, drag = red / m.down;
         double most = m.pull(r) * (m.turbo > 0 ? 0.6 + 0.4 * boost : 1), fire = spark ? load * most : 0;
         /* 空挡：踩到底约 up 秒到红线，松开约 down 秒掉回来 */
-        double free = fire * k * 1.25 - drag * (0.1 + 1.28 * r / red) * (1 - 0.8 * Math.min(1, (spark ? load : 0) * 1.4));
+        double free = fire * k * 1.25 * (gear == 0 ? 1 + 0.4 * most(gasNow) : 1) - drag * (0.1 + 1.28 * r / red) * (1 - 0.8 * Math.min(1, (spark ? load : 0) * 1.4));
 
         if (gear == 0) {
             tied = false;
             rpm = r + free * dt;
-            roll(dt, 0, brakeNow);
+            roll(dt, 0, brakeNow, 1);
         } else {
-            double w = wheels(gear), g = m.push * speed(1) / speed(gear);
+            double w = wheels(gear), much = urge(gasNow), g = m.push * speed(1) / speed(gear);
             if (shifting) {
                 /* 动力断开，转速去找新的挡 */
                 rpm = r + (Math.max(m.idle, w) - r) * Math.min(1, dt / (m.shift / 3500.0));
                 tied = w > m.idle;
                 sway = 0;
-                roll(dt, 0, brakeNow);
+                roll(dt, 0, brakeNow, 1);
             } else {
                 if (tied && w < m.idle * 1.02) tied = false;
                 if (!tied && !launching && w > m.idle * 1.05 && r <= w * 1.01) { tied = true; sway = 0; }
@@ -134,14 +155,14 @@ final class Revs {
                     double torque = fire - 0.16 * r / red * (1 - load), aim = w + torque * 0.014 * red;
                     sway += ((aim - r) * 1900 - 42 * sway) * dt;
                     rpm = r + sway * dt;
-                    roll(dt, g * torque, brakeNow);
+                    roll(dt, g * torque, brakeNow, much);
                 } else {
                     /* 起步，离合器在打滑：转得越高咬得越紧，油门越大停在越高的转速上 */
                     double low = m.idle * 1.05, hold = low + Math.max(low * 0.2, m.red * m.launch - low) * Math.min(1, gasNow * 1.1);
                     double bite = launching || gasNow < 0.02 ? 0 : Math.max(0, Math.min(1.25, (r - low) / (hold - low)));
                     double torque = bite * bite * most;
                     rpm = r + (free - torque * k * 1.25) * dt;
-                    roll(dt, g * torque, brakeNow);
+                    roll(dt, g * torque, brakeNow, much);
                 }
             }
         }
@@ -158,7 +179,7 @@ final class Revs {
         rpm = Math.max(0, rpm - (rpm * 2.2 + 260) * dt);
         if (rpm < 5) rpm = 0;
         gear = 0;
-        roll(dt, 0, 2);
+        roll(dt, 0, 2, 1);
     }
 
     /** 起动机带着转，过一会儿着了，先冲上去一下再落回怠速 */
@@ -193,11 +214,11 @@ final class Revs {
         spark = !cutting && !(shifting && t < shiftTo - 0.02 && t >= blipTo);
     }
 
-    /** 车往前走。风阻算成最高挡刚好能拉到红线附近 */
-    private void roll(double dt, double push, double brake) {
+    /** 车往前走。风阻算成最高挡刚好能拉到红线附近。much 是劲放大几倍，风阻跟着放大，最高车速不变 */
+    private void roll(double dt, double push, double brake, double much) {
         if (mode == FOLLOW) return;
         double top = m.top[m.top.length - 1], v = kmh / 3.6, wind = 0.62 * m.push * m.top[0] / top * 12.96 / (top * top);
-        double a = push - (v > 0.05 ? 0.1 : 0) - wind * v * v - brake * 9.8;
+        double a = Math.min(GRIP, much * (push - wind * v * v)) - (v > 0.05 ? 0.1 : 0) - brake * 9.8;
         kmh = Math.max(0, v + a * dt) * 3.6;
         if (kmh < 0.05 && push < 0.05) kmh = 0;
     }
@@ -207,9 +228,11 @@ final class Revs {
     private void box(double gas, double brake) {
         int ask = asked;
         asked = 0;
-        if (mode == NEUTRAL) { gear = 0; return; }
-        if (gear == 0) { gear = mode == FOLLOW ? Math.max(1, best()) : 1; return; }
+        if (mode == NEUTRAL || mode == FOLLOW && (lever == 1 || lever == 3)) { gear = 0; return; }
+        if (gear == 0) { gear = along() ? real : mode == FOLLOW && lever != 2 ? Math.max(1, best()) : 1; return; }
         if (t < shiftTo + 0.02) return;
+        if (along()) { if (gear != real) change(real, gas); return; }
+        gear = mode == FOLLOW && lever == 2 ? 1 : Math.min(gear, m.top.length);
         if (mode == MANUAL) {
             if (ask > 0 && gear < m.top.length) change(gear + 1, gas);
             else if (ask < 0 && gear > 1 && kmh < speed(gear - 1) * 1.02) change(gear - 1, gas);
@@ -279,7 +302,7 @@ final class Revs {
         double a = (smooth - was) / 3.6 / dt;
         seen += (a - seen) * Math.min(1, dt / 0.22);
         double cruise = kmh < 2 ? 0 : 0.13 + kmh * 0.0011, need = cruise + seen / 3.2;
-        if (seen < -0.35) need = 0;
+        if (seen < -0.35 || foot == 1 || lever == 1 || lever == 3) need = 0;
         est += (Math.max(0, Math.min(1, need)) - est) * Math.min(1, dt / 0.12);
     }
 

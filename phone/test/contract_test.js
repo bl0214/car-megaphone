@@ -74,6 +74,8 @@ const keys = all(/\b(?:seg|sw)\('car\.(\w+)'/g, ui).concat('ball_op', 'say_who',
 check(keys.length > 8 && keys.every(k => sb.includes('"' + k + '"')), '每个车机设置项车机都会存', keys.filter(k => !sb.includes('"' + k + '"')).join(' ') || keys.join(' '));
 const mine = all(/\b(?:seg|sw)\('me\.(\w+)'/g, ui).concat('mode', 'to'), sett = java.Host.slice(java.Host.indexOf('case "me/set"'), java.Host.indexOf('case "me/mic"'));
 check(mine.every(k => sett.includes('"' + k + '"')), '每个手机设置项手机都会存', mine.join(' '));
+const said = all(/hornSheet\('(\w+)'/g, ui);
+check(said.length === 2 && Object.keys(win.__phone.api['me/state']().said).sort().join() === said.sort().join() && said.every(k => sett.includes('"said_' + k + '"') && st.includes('.put("' + k + '", sp.getBoolean("said_' + k + '"')), '「下次不再提示」手机记得住', said.join(' '));
 
 console.log('== 手机和车机之间的话');
 /* 主连接上来回的消息：一头发的，另一头得认得 */

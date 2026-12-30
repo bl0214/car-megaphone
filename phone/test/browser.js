@@ -177,9 +177,12 @@ const STEPS = {
     await js(`__mock.d.set.music_on=true;__me()`); await till('S.music'); await sleep(300); check(await st() === 'ear' && !await js('Q.sing.far'), '歌在车外放，话筒选了车内就还在车内'); await js(`__mock.d.set.music_on=false;__me()`);
     await tap(doing('to:out')); await sleep(200); await shot('side-ask');
     const b = await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return e.textContent})`);
-    check(b.join() === '取消,我知道风险，换到车外' && /周围的人都能听到/.test(await text('#sheet')) && /可能损坏喇叭，音量不要超过 8/.test(await text('#sheet')) && await js(`Q.to==='in'&&Q.sing.on`), '换到车外：先警示，没点之前不变');
+    check(b.join() === '取消,换到车外' && /周围的人都能听到/.test(await text('#sheet')) && /音量不宜过高，时间不宜过长，否则会损伤喇叭/.test(await text('#sheet')) && await js(`Q.to==='in'&&Q.sing.on`), '换到车外：先警示，没点之前不变');
     await tap(doing('close')); check(await js(`Q.to`) === 'in' && await st() === 'ear', '取消：还在车内');
-    await tap(doing('to:out')); await tap(doing('toGo:out')); check(await till(`Q.to==='out'&&!Q.sing.on&&document.querySelector('#stage').dataset.s==='idle'`), '确认才换，话筒先关掉，不会一换就往车外响');
+    await tap(doing('to:out')); await tap(doing('hornGo')); check(await till(`Q.to==='out'&&!Q.sing.on&&document.querySelector('#stage').dataset.s==='idle'`), '确认才换，话筒先关掉，不会一换就往车外响');
+    await tap(doing('to:in')); await till(`Q.to==='in'`); await tap(doing('to:out')); check(!await js(`document.querySelector('#sheet .tick').classList.contains('on')`), '没勾「下次不再提示」，下次还问');
+    await tap(doing('hornSkip')); check(await till(`document.querySelector('#sheet .tick').classList.contains('on')`), '能勾上「下次不再提示」'); await shot('side-skip'); await tap(doing('hornGo')); await till(`Q.to==='out'`);
+    await tap(doing('to:in')); await till(`Q.to==='in'`); await tap(doing('to:out')); check(await till(`Q.to==='out'`) && !await js('sheetPaint') && await js(`__phone.d.said.mic&&!__phone.d.said.song`), '勾过就直接换，唱歌的还照样问');
     await tap(doing('to:in')); await till(`Q.to==='in'`); await js(`__mock.d.sandbox=true;__me()`); await till('S.sandbox'); await tap(doing('to:out')); check(await till(`Q.to==='out'`) && !await js('sheetPaint'), '演练模式本来就在车里响，不用警示');
     await open('?to=in'); check(await js(`document.querySelector('.ctl .cur').textContent`) === '车内', '下次打开还是上次选的');
     await open('?to=in&oldcar=1.9.1'); check(!await js(`document.querySelector('[data-do^="to:"]')`) && (await h1()) === '按住说话', '车机端是 1.9：没有车内这一路，不放这个开关');
@@ -214,7 +217,7 @@ const STEPS = {
     const [x, y] = await at('.scroll .lvl', 2); await touch('touchStart', x, y); await sleep(60); await touch('touchEnd'); check(await till('__mock.d.sing.echo===5'), '混响能调');
     /* 换到车外：歌和话筒一起过去 */
     await tap(doing('where:out')); await sleep(200); check(/换到车外播放/.test(await text('#sheet')) && /歌和人声只从车外喇叭出来/.test(await text('#sheet')) && !await js('__mock.d.set.music_on'), '歌换到车外也先警示'); await tap(doing('close'));
-    await tap(doing('where:out')); await tap(doing('musicOn')); check(await till(`S.music&&Q.sing.far&&!!document.querySelector('[data-lvl=level]')`), '确认以后，歌和人声一起到车外'); await tap(doing('where:in')); check(await till(`!S.music&&!Q.sing.far`) && !await js('sheetPaint'), '换回车内不用确认');
+    await tap(doing('where:out')); await tap(doing('hornGo')); check(await till(`S.music&&Q.sing.far&&!!document.querySelector('[data-lvl=level]')`), '确认以后，歌和人声一起到车外'); await tap(doing('where:in')); check(await till(`!S.music&&!Q.sing.far`) && !await js('sheetPaint'), '换回车内不用确认');
     await tap(doing('singGo')); check(await till('!__phone.d.sing.on&&!Q.sing.on') && await js(`tab`) === 'sound', '再点一下关掉，还在这一页');
     await tap(doing('singGo')); await till(`document.querySelector('#stage')&&document.querySelector('#stage').dataset.s==='ear'`);
     const k = await key(); await touch('touchStart', k[0], k[1]); await sleep(50); await touch('touchEnd'); check(await till(`!Q.sing.on&&document.querySelector('#stage').dataset.s==='idle'`), '点大键也能关掉');
@@ -335,9 +338,9 @@ const STEPS = {
     check(await js('goBack()') && await js('page') === 'scene' && await js('goBack()') && await js('page') === '', '返回键一层一层回');
     await tap(doing('page:ball')); await shot('set-ball'); check(await cut() && await js('page') === 'ball', '车机设置页也一样'); await tap(doing('car.ball_form:card')); await sleep(150); check(await js('__mock.d.set.ball_form') === 'card', '悬浮球形状');
     await tap('.back'); await tap(doing('page:look')); await shot('set-look');
-    await tap(doing('music:1')); await sleep(700); await shot('sheet-music'); check(/可能损坏/.test(await js(`document.querySelector('#sheet').textContent`)) && !await js('S.music'), '打开放歌和唱歌，先说清楚会伤喇叭');
+    await tap(doing('music:1')); await sleep(700); await shot('sheet-music'); check(/否则会损伤喇叭/.test(await js(`document.querySelector('#sheet').textContent`)) && !await js('S.music'), '打开放歌和唱歌，先说清楚会伤喇叭');
     await tap(doing('close')); check(!await js('__mock.d.set.music_on'), '不打开就还是关着');
-    await tap(doing('music:1')); await sleep(700); await tap(doing('musicOn')); await sleep(400); check(await js('S.music') && await js(`!!document.querySelector('[data-do="music:0"]')`), '再点一次才打开'); await shot('set-look-music');
+    await tap(doing('music:1')); await sleep(700); await tap(doing('hornGo')); await sleep(400); check(await js('S.music') && await js(`!!document.querySelector('[data-do="music:0"]')`), '再点一次才打开'); await shot('set-look-music');
     await tap(doing('music:0')); await sleep(400); check(!await js('S.music'), '关掉不用确认'); await tap('.back'); await tap(doing('page:way')); await shot('set-way'); await tap('.back');
     await tap(doing('page:fx')); await shot('set-fx'); await tap('.back');
     await tap(doing('page:link')); await shot('set-link'); await tap(doing('host')); await shot('sheet-host'); await tap(doing('close')); await tap('.back');
@@ -369,7 +372,9 @@ const STEPS = {
     await tap(doing('mark:刚挂了倒挡')); check(await js('__mock.d.marks.join()') === '刚挂了倒挡', '没念出来的，点一下记进日志');
     await tap(doing('trial:0')); await tap(doing('pastClear')); await sleep(200); check(!await js('__mock.scene.trial.on') && /还没有记录/.test(await text('.scroll')), '结束试车，清掉记录');
     check(await js('goBack()') && await js('page') === 'scene', '返回键回到场景');
-    await tap(doing('scene:reverse')); await sleep(200); await tap(doing('learn:reverse')); await sleep(100); await shot('learn'); check(/踩住刹车，车后不要站人/.test(await text('#sheet')), '倒挡也能识别，先提醒踩住刹车');
+    await tap(doing('scene:reverse')); await sleep(200); check(!await js(`document.querySelector('[data-do^="learn:"]')`), '挡位读得到，倒车不用识别');
+    await js(`__mock.scene.list.forEach(function(x){if(x.key==='reverse'){x.sig='learn';x.learn='reverse';x.sig_text='无法判断倒挡，需要识别信号'}});api('car/scene',null,true).then(gotScene)`); await sleep(300);
+    await tap(doing('learn:reverse')); await sleep(100); await shot('learn'); check(/踩住刹车，车后不要站人/.test(await text('#sheet')), '倒挡也能识别，先提醒踩住刹车');
     await tap(doing('learnOp:start')); check(await till(`/第 [12] 步：/.test($('#sheet').textContent)`), '在车外也看得到念到哪一步'); await shot('learn-run');
     await js(`__phone.d.phase='find';__me()`); await sleep(200); check(/断开了/.test(await text('#sheet')), '断开了说清楚，车机那边不受影响'); await js(`__phone.d.phase='on';__me()`);
     check(await till(`/识别成功，已启用/.test($('#sheet').textContent)&&__mock.scene.learned.reverse`), '连回来接着看，认出来就用上'); await shot('learn-done'); await js('closeSheet()');
@@ -401,7 +406,8 @@ const STEPS = {
     const S1 = () => text('#sheet'), body = () => text('.scroll'), note = () => text('#toast');
     await tap('[data-tab=setup]'); await sleep(200); await tap(doing('page:scene')); await sleep(300);
     const names = await js(`C.list.map(function(x){Do.scene(x.key);var b=document.querySelector('[data-do^="learn:"]');return x.name+'='+(b?b.textContent:'')})`);
-    check(names.length === 16 && names.every(x => x === '没关好=主驾车门关着' || /=(重新)?识别\S+信号$/.test(x)), '十六个场景都能在手机上识别', names.join(' '));
+    check(names.length === 16 && names.every(x => /^(没关好=主驾车门关着|(倒车|起步|停车|空挡)=)$/.test(x) || /^(?!倒车|起步|停车|空挡).*=(重新)?识别\S+信号$/.test(x)), '挡位读得到就不用识别，别的场景都能在手机上识别', names.join(' '));
+    await js(`Do.scene('lock')`); await sleep(100); await tap(doing('learn:lock')); check(/已经能读到，不用识别/.test(await S1()) && await text('#sheet .foot .hi') === '不识别', '本来就读得到的，先劝一句'); await shot('learn-own'); await js('goBack()');
     await js(`Do.scene('low')`); await tap(doing('learn:low')); await tap(doing('learnOp:start')); check(/1 到 100/.test(await note()), '电量要先填仪表上的数');
     await js(`$('#lowNow').value='76';__me()`); await sleep(200); check(await js(`$('#lowNow').value`) === '76', '界面自己刷新，填到一半的不丢'); await shot('learn-low');
     await tap(doing('learnOp:start')); check(await till(`/有几个读数都符合/.test($('#sheet').textContent)`), '有几个一样的，不替他选'); await tap(doing('learnOp:again')); await js(`$('#lowNow').value='70'`); await tap(doing('learnOp:start'));

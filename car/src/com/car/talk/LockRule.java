@@ -134,6 +134,7 @@ final class LockRule {
         byCar = locked && (going || live);
         lockAt = byCar && !going ? t : 0;
         if (byCar) return going ? auto("lock", "车在走，是行车自动落锁，没有响") : null;
+        if (!locked && going && live) return auto("unlock", "车还挂着挡或者在走，是在车里开的锁，没有响");
         return !locked && was ? auto("unlock", "刚才那次是车自己落的锁，没有响") : locked ? "lock" : "unlock";
     }
 

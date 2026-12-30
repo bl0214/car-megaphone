@@ -95,22 +95,22 @@ LOOK.track = {
     function cells(x, w, y, n) { var o = ''; for (var k = 0; k < n; k++) o += 'M' + x + ' ' + (y - k * 14) + 'h' + w + 'v-10.5h-' + w + 'z'; return o; }
 
     return function (v) {
-      var u = v.rpm / R.red, k = dLim(v.rpm / R.most, 0, 1), n = Math.round(k * N), beat = 0.62 + 0.38 * Math.sin(v.t * 38), j;
-      for (j = 0; j < 17; j++) lamps[j].fade(v.cut ? beat : v.launch ? (j < 5 || j > 13 ? 0.9 : 0) : dLim((u - 0.42 - j * 0.0335) * 60, 0, 1));
+      var u = v.rpm / R.red, k = dLim(v.rpm / R.most, 0, 1), n = Math.round(k * N), j;
+      for (j = 0; j < 17; j++) lamps[j].fade(v.cut ? v.beat : v.launch ? (j < 5 || j > 13 ? 0.9 : 0) : dLim((u - 0.42 - j * 0.0335) * 60, 0, 1));
       white(40 + Math.min(n, cut) * 20);
       red(Math.max(0, n - cut) * 20 + (n >= N ? 40 : 0));
       var h = tall(n / N);
       head.go(0, X0 + n * 20 - 4, 242 - h / 2, 1.5, h / 100 + 0.55).fade(n ? 0.45 + 0.55 * v.load / 100 : 0);
       top.go(0, X0 + LEN * dLim(v.peak / R.most, 0, 1), 0).fade(v.peak ? 1 : 0);
-      rpm.say(Math.round(v.rpm / 10) * 10);
+      rpm.say(v.num);
       var tone = !v.on ? '#39424b' : v.cut ? BLUE : u > 0.965 ? RED : u > 0.8 ? AMBER : GREEN;
-      frame.a('stroke', tone).a('opacity', v.cut ? dNum(beat) : 1);
+      frame.a('stroke', tone);
       for (j = 0; j < 3; j++) stops[j].a('stop-color', tone);
       halo.a('opacity', dNum(0.15 + 0.75 * v.load / 100 * dLim(u, 0.2, 1)));
-      side[0].fade(v.cut ? beat : dLim((u - 0.78) * 3.4, 0, 0.75)); side[1].fade(v.cut ? beat : dLim((u - 0.78) * 3.4, 0, 0.75));
-      for (j = 0; j < 3; j++) fire[j].fade(v.flash);
-      gear.say(dGear(v)).a('fill-opacity', v.shift ? 0.35 : 1);
-      kmh.say(Math.round(v.kmh));
+      side[0].fade(dLim((u - 0.78) * 3.4, 0, 0.75)); side[1].fade(dLim((u - 0.78) * 3.4, 0, 0.75));
+      for (j = 0; j < 3; j++) fire[j].fade(v.flash * 0.7);
+      gear.say(dGear(v)).a('fill-opacity', v.shift ? 0.5 : 1);
+      kmh.say(v.spd);
       gas.a('d', cells(193, 30, 598.5, Math.round(v.gas * 15)));
       brake.a('d', cells(-223, 30, 598.5, Math.round(v.brake * 15)));
       words[0].a('fill', v.launch ? GREEN : '#39424b');

@@ -231,14 +231,16 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 |---|---|
 | `Motor`、`Engines` | 一台发动机的参数，全部 34 台的表 |
 | `Revs` | 转速、挡位、离合、断油：踩多少油门，转速怎么变 |
-| `Roar` | 按转速算出声音：每次点火一个脉冲，经过排气管共振，再加进气、涡轮、回火、回声 |
+| `Roar` | 按转速算出声音：每次点火一个脉冲，经过排气管共振，再加进气、涡轮、机械增压、回火、回声 |
 | `Horn` | 换成车外喇叭放得出的 8 kHz 单声道 |
 | `Howl` | 播放、保存设置、限制（行驶中、车外、麦克风开着） |
 | `rev.js`、`dash.js`、`dash/*.js` | 页面、仪表的公用部分、每套仪表 |
 
 - 页面每一帧调用一次 `H.rev(油门, 刹车)`，拿回转速、车速、挡位去画。0.4 秒没有调用，当作松开油门
 - 增加发动机：在 `Engines` 里加一行，再运行 `car/test/pure_test.sh roar`，它会检查音量、削波、怠速和换挡
-- 「跟随车速」用车型配置里标了 `live` 的那条信号，见 [cars.md](cars.md)
+- 改了影响响度的数，用 `RoarCheck even` 重新量，把打印出来的表贴进 `Engines.EVEN`
+- 「跟随车速」用车型配置里标了 `live` 的信号：车速、刹车、实际挡位，见 [cars.md](cars.md)。坦克 400 的日志里没有油门和发动机转速，由 `Revs` 推算
+- 仪表不能大面积闪烁。断油一秒八次，放炮更密，画大块的东西要用 `revStep` 里缓过的 `lim`、`flash`、`puff`，不要直接用 `cut`。`browser.js` 的 `calm` 会检查
 - 车外走低延迟的那条路（见上一节），满 10 秒提醒，满 60 秒停。喊话、场景音、放歌要用车外时，声浪让开
 - 仪表不用 canvas：车机的 WebView 里大块的 canvas 是黑的。底图、表盘、指针先在电脑上画成图片，刻度、数字和灯用 SVG
 
@@ -248,7 +250,7 @@ node --experimental-websocket tools/make-shots.js "$CHROME"
 2. 在 `car/assets/ui/dash/` 写同名的脚本，在 `dash.js` 的 `LOOKS` 里加一行
 3. 生成列表里的小图：`node --experimental-websocket tools/make-shots.js "$CHROME" see`
 4. 单独看一套：`node car/test/preview_server.js`，打开 `/dash.html?id=编号&eng=r35&rpm=7000`
-5. 运行 `car/test/browser.js` 的 `dash` 和 `rev` 两组。用到新的字，运行 `tools/make-dash-fonts.py`
+5. 运行 `car/test/browser.js` 的 `dash`、`calm`、`rev` 三组。用到新的字，运行 `tools/make-dash-fonts.py`
 
 ## 日志
 

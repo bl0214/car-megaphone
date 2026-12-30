@@ -61,6 +61,9 @@ final class CarLog {
     volatile float kmh = -1;
     /** 实时车速：配置里标了 live 的那条，几十毫秒一个新的 */
     volatile float pace;
+    /** 刹车踩没踩（0、1）；变速箱在第几挡：0 没挂上，1～9，{@link #BACK} 倒挡。-1 = 还没听到过 */
+    volatile int foot = -1, cog = -1;
+    static final int BACK = -8;
     /** 开起来看出来的：停着时是 0、跑起来是 3，那就是 P R N D 按 0 1 2 3 排 */
     volatile boolean prnd;
     /** 听懂过哪几种 */
@@ -100,7 +103,7 @@ final class CarLog {
         boolean on = is.equals("on");
         switch (r.what) {
             case "":
-                if (r.live) pace = (float) (CarFile.value(v) * r.scale);
+                if (r.live.length() > 0) live(r.live, CarFile.value(v) * r.scale);
                 show(r.show, r.unit, CarFile.neat(v, r.scale), now);
                 return false;
             case "speed": speed((float) (CarFile.value(v) * r.scale)); return know("speed");
@@ -125,6 +128,14 @@ final class CarLog {
             default: open.put(r.what, on);
         }
         return know(r.what);
+    }
+
+    /** 变速箱报的数：0 没挂上，1～7 前进挡，8 是倒挡，所以第 8、9 挡应该是 9、10（还没在实车上见过） */
+    private void live(String what, double v) {
+        int n = (int) Math.round(v);
+        if (what.equals("speed")) pace = kmh = (float) v;          // 另一条车速半分钟才报一次，场景也用这个新的
+        else if (what.equals("brake")) foot = n > 0 ? 1 : 0;
+        else cog = n < 0 || n > 10 ? -1 : n < 8 ? n : n == 8 ? BACK : n - 1;
     }
 
     /** 这一处开没开着，空 = 还没听到过 */
@@ -177,7 +188,7 @@ final class CarLog {
 
     private boolean power(int v) {
         power = v;
-        if (power == 0) { kmh = pace = 0; belted = null; }      // 仪表灭了，下一趟重新听
+        if (power == 0) { kmh = pace = 0; foot = cog = -1; belted = null; }      // 仪表灭了，下一趟重新听
         return know("power");
     }
 
@@ -190,7 +201,9 @@ final class CarLog {
     private boolean know(String what) { heard.add(what); return true; }
 
     /** 这款车有没有实时车速 */
-    boolean paced() { for (CarFile.Rule r : file.rules) if (r.live) return true; return false; }
+    boolean paced() { return tells("speed"); }
+    /** 配置里有没有这一种实时的信号 */
+    boolean tells(String live) { for (CarFile.Rule r : file.rules) if (r.live.equals(live)) return true; return false; }
 
     /** 换成标准的电源状态：1 断电，3 ACC，4 通电，-1 不知道 */
     int ignition() { return power < 0 ? -1 : power == 0 ? 1 : power == 1 ? 3 : 4; }

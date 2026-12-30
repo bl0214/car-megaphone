@@ -147,13 +147,30 @@ public class FileCheck {
         check(CarFile.neat("0.500000", 1).equals("0.5") && CarFile.neat("100", 1).equals("100") && CarFile.neat("100", 0.1).equals("10") && CarFile.neat("-0.001", 1).equals("0") && CarFile.neat("300", 10).equals("3000"), "给人看的数最多两位小数");
         check(!c.line(raw("OTHER.9", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 7000) && c.locked == null, "同样的字，别的程序打的不算");
         c.line(raw("avasSvr.1749122", "[signalAdapter][222]ESP_FD2_VehSpd value:0.000000"), 7100);
-        float slow = c.kmh;
-        check(c.paced() && !c.line(raw("avasSvr.1749122", "[signalAdapter][222]ESP_FD2_VehSpd value:7.143750"), 7200) && Math.abs(c.pace - 7.14f) < 0.01 && c.kmh == slow, "实时车速只给声浪用，不影响场景的判断：" + c.pace);
+        check(c.paced() && !c.line(raw("avasSvr.1749122", "[signalAdapter][222]ESP_FD2_VehSpd value:7.143750"), 7200) && Math.abs(c.pace - 7.14f) < 0.01 && c.kmh == c.pace, "实时车速一秒几十次，不用每次都判断场景；到判断的时候用最新的：" + c.pace);
+        /* 声浪跟着实车时还用得上的：刹车、变速箱在几挡 */
+        String gears = "" + c.foot + c.cog;
+        for (int v : new int[]{0, 1, 5, 7, 8, 9, 10, 15}) { c.line(raw("PRO.1634418", "broadcast 4259841,0 " + v + " ;"), 7300); gears += " " + c.cog; }
+        c.line(raw("avasSvr.1749122", "[signalAdapter][222]BCM1_BrkPedalSts_BCM value:1"), 7400);
+        int down = c.foot;
+        c.line(raw("avasSvr.1749122", "[signalAdapter][222]BCM1_BrkPedalSts_BCM value:0"), 7500);
+        check(c.tells("brake") && c.tells("gear") && c.tells("speed") && gears.equals("-1-1 0 1 5 7 " + CarLog.BACK + " 8 9 -1") && down == 1 && c.foot == 0, "刹车、实际挡位读得出，8 是倒挡：" + gears);
+        String asked = "";
+        for (CarFile.Rule r : CarFile.read(tank.json().toString()).rules) if (r.live.length() > 0) asked += r.show + "=" + r.live + " ";
+        check(asked.equals("刹车踏板=brake 实际挡位=gear 实时车速=speed ") && tank.json().toString().contains("\"live\":true"), "导出再导入还在，车速照旧写 true，旧版也认得：" + asked);
+        CarFile odd = CarFile.read("{\"format\":1,\"id\":\"abc\",\"name\":\"n\",\"lines\":[{\"show\":\"a\",\"prog\":\"prog\",\"line\":\"throttle pos {v}\",\"live\":\"throttle\"},{\"what\":\"lock\",\"prog\":\"prog\",\"line\":\"central lock {v}\",\"on\":\"1\",\"off\":\"0\",\"live\":\"gear\"}]}");
+        check(odd.rules.get(0).live.isEmpty() && odd.rules.get(1).live.isEmpty(), "以后的版本多写的、写错地方的，当没写");
         CarLog n = new CarLog(stock);
-        check(!n.paced(), "没写实时车速的车，用不了「跟随车速」");
+        check(!n.paced() && !n.tells("brake") && !n.tells("gear"), "没写实时车速的车，用不了「跟随车速」");
         check(!n.line(raw("avasSvr.1", "[signalAdapter][1]BCM3_DoorLockSts value:1"), 1) && n.heard.isEmpty() && n.shown().isEmpty() && n.lever().isEmpty(), "其他车型什么都不认");
-        check("off".equals(tank.says("belt", "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@3", "1")) && tank.says("belt", "log:X HMI # doorWarn=# seatWarn=#@2", "1") == null
+        check("R".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]DCT#_TGS_LEVER value:#@3", "7")) && "D".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]DCT#_TGS_LEVER value:#@3", "5"))
+                && tank.says("gear", "log:WARNING WARNING # [callbackchimeData][#]CChimeClient: Gear P status #@2", "0") == null, "识别出来的倒挡和换挡杆是不是同一行，分得清");
+        String page = "log:HMI HMI # [WarningPageCtr.cpp][#] doorWarn=# seatWarn=# m_doorWarn=# m_seatWarn=# value=#@", lever = "log:avasSvr slog # [signalAdapter][#]DCT#_TGS_LEVER value:#@";
+        check("off".equals(tank.says("belt", page + 6, "3")) && "on".equals(tank.says("belt", page + 6, "1|4")) && tank.says("belt", page + 3, "1") == null && tank.says("belt", "log:X HMI # doorWarn=# seatWarn=#@2", "1") == null
                 && "R".equals(tank.says("gear", "log:avasSvr slog # [signalAdapter][#]TCU#_TGS_LEVER value:#@3", "7")), "识别出来的和规则是同一行，看得出来");
+        check(tank.same("belt", page + 6, "1") && !tank.same("belt", page + 6, "3") && !tank.same("belt", page + 5, "1") && !tank.same("belt", page + 3, "0") && tank.same("door", page + 2, "1") && !tank.same("door", page + 4, "1"), "同一行里只有写着的那个数算，旁边的不算");
+        check(tank.same("reverse", lever + 3, "7") && !tank.same("reverse", lever + 3, "5") && tank.same("drive", lever + 3, "5") && tank.same("neutral", lever + 3, "6") && !tank.same("drive", lever + 2, "5")
+                && tank.same("reverse", "log:WARNING WARNING # [callbackchimeData][#]CChimeClient: Gear P status #@2", "0") == null && tank.same("low", "log:GAUGE GAUGE # energyPre.PowerBattery_Percent #@1", "20") == null, "几个挡位各认各的数；「在不在 P 挡」那行规则不认得");
         /* 1.9.1 上识别充电枪，多半认到这一行，也有人认成仪表的提示音，那是另一行 */
         String gun = "log:WARNING WARNING # [callbackchimeData][#]CChimeClient:";
         check("on".equals(tank.says("charge", gun + "OBC#_# CAN timeoutflag:#, sts_flag:#, OBC_ConnectSts:# !@6", "1")) && "off".equals(tank.says("charge", gun + "OBC#_# CAN timeoutflag:#, sts_flag:#, OBC_ConnectSts:# !@6", "0"))

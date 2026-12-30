@@ -4,7 +4,7 @@ LOOK.pixel = {
     'pixel-nut', 'pixel-bird', 'pixel-puff', 'pixel-dust', 'pixel-flame', 'pixel-spark', 'pixel-oh', 'pixel-shade', 'pixel-beam', 'pixel-stop', 'pixel-rush'],
   fonts: [], tone: '#1a1840',
   make: function (D) {
-    var E = D.E, R = D.rev, K = D.kmh, U = 5, INK = '#1b1636', i;
+    var E = D.E, R = D.rev, K = D.kmh, U = 5, INK = '#1b1636', V = Math.min(1400, Math.ceil(D.w / 2 / U + 2) * U), i;          // V：看得见的一半多宽，再宽的不画，省内存
     function near(a, b, k) { return a + (b - a) * dLim(k, 0, 1); }
     function snap(x) { return Math.round(x / U) * U; }
     function into(box, p) { p.css('position', 'absolute'); box.el.appendChild(p.el); return p; }
@@ -12,11 +12,11 @@ LOOK.pixel = {
     /* ---- 一层层的景：白天一张，傍晚一张盖在上面，一起往左滚 ---- */
     var dark = [];
     function night(p) { p.css('willChange', 'opacity').fade(0); dark.push(p); return p; }
-    function bg(n, w, h) { var a = 'url(dash/pixel-' + n + '.webp) ', b = ' 0/' + w * U + 'px ' + h * U + 'px repeat'; return 'background:' + a + '0' + b + ',' + a + '-1px' + b + ';image-rendering:pixelated;'; }          // 垫一张错开 1 的，接缝不露白
-    function band(n, w, h, y) { var b = D.div(-1400, y, 2800 + w * U, h * U, bg(n, w, h) + 'will-change:transform'); b.loop = w * U; night(into(b, D.div(0, 0, 2800 + w * U, h * U, bg(n + '2', w, h)))); return b; }
+    function bg(n, w, h, x) { var a = 'url(dash/pixel-' + n + '.webp) ', b = ' 0/' + w * U + 'px ' + h * U + 'px repeat'; x = x || 0; return 'background:' + a + x + 'px' + b + ',' + a + (x - 1) + 'px' + b + ';image-rendering:pixelated;'; }          // 垫一张错开 1 的，接缝不露白
+    function band(n, w, h, y) { var b = D.div(-V, y, 2 * V + w * U, h * U, bg(n, w, h) + 'will-change:transform'); b.loop = w * U; night(into(b, D.div(0, 0, 2 * V + w * U, h * U, bg(n + '2', w, h)))); return b; }
     function roll(b, x) { b.go(0, -Math.round(((x % b.loop) + b.loop) % b.loop), 0); }
-    D.div(-1400, -500, 2800, 501, 'background:#2a62cb'); night(D.div(-1400, -500, 2800, 501, 'background:#17103c'));
-    D.div(-1400, 0, 2800, 800, bg('sky', 560, 160)); night(D.div(-1400, 0, 2800, 800, bg('dusk', 560, 160)));
+    D.div(-V, -500, 2 * V, 501, 'background:#2a62cb'); night(D.div(-V, -500, 2 * V, 501, 'background:#17103c'));
+    D.div(-V, 0, 2 * V, 800, bg('sky', 560, 160, V - 1400)); night(D.div(-V, 0, 2 * V, 800, bg('dusk', 560, 160, V - 1400)));
     function part(n, x, y, ox, oy) { return D.part('pixel-' + n, x, y, ox, oy, U).css('imageRendering', 'pixelated'); }
     /** 一条里切一格出来：框不动，里面的图一格格挪 */
     function film(n, x, y, many, down) {
@@ -27,13 +27,13 @@ LOOK.pixel = {
     var sun = part('sun', 300, 330, 25, 25), low = part('low', 300, 330, 42, 42), cloud = band('cloud', 640, 100, 10), birds = [[-420, 545], [-300, 520], [560, 500]].map(function (b) { return [film('bird', 0, 0, 3), b[0], b[1]]; });
     var far = band('far', 560, 74, 400), mid = band('mid', 480, 66, 485), land = band('land', 560, 104, 480);
     /* 窄屏下面多出来的土 */
-    into(land, D.div(0, 520, 5600, 400, bg('soil', 64, 32))); night(into(land, D.div(0, 520, 5600, 400, bg('soil2', 64, 32))));
+    into(land, D.div(0, 520, 2 * V + 2800, 400, bg('soil', 64, 32))); night(into(land, D.div(0, 520, 2 * V + 2800, 400, bg('soil2', 64, 32))));
     var rush = [540, 600, 655, 705].map(function (y) { return part('rush', 0, y, 0, 0); });
 
     /* ---- 小车：都装在一个盒子里，盒子的原点是车底正中间 ---- */
     var CX = -20, CY = 785, NOSE = 165;
     /* 金螺母：车头左边的看不见，像被吃掉了 */
-    var bag = D.div(CX + NOSE, 380, 1400 - CX - NOSE, 420, 'overflow:hidden'), nuts = [[318, 28], [36, 14]].map(function (n) { var f = film('nut', 0, 0, 4, true); into(bag, f.box); return {f: f, x: n[0], y: 780 - (n[1] + 32) * U - 380}; });
+    var bag = D.div(CX + NOSE, 380, V - CX - NOSE, 420, 'overflow:hidden'), nuts = [[318, 28], [36, 14]].map(function (n) { var f = film('nut', 0, 0, 4, true); into(bag, f.box); return {f: f, x: n[0], y: 780 - (n[1] + 32) * U - 380}; });
     var shade = part('shade', CX, CY + 2, 36, 3), car = D.div(CX, CY, 0, 0, 'will-change:transform');
     function smoke(n) { return function () { var f = film(n, 0, 0, 5); into(car, f.box); return f; }; }
     var puffs = [0, 1, 2, 3].map(smoke('puff')), dust = [0, 1, 2].map(smoke('dust'));
@@ -50,7 +50,8 @@ LOOK.pixel = {
       4: '.....###./....####./...#####./..######./.###.###./###..###./###..###./#########/#########/.....###./.....###./.....###./.....###.', 5: '#########/#########/###....../###....../########./#########/......###/......###/......###/......###/###...###/#########/.#######.',
       6: '.#######./#########/###...###/###....../###....../########./#########/###...###/###...###/###...###/###...###/#########/.#######.', 7: '#########/#########/......###/......###/.....###./.....###./....###../....###../...###.../...###.../...###.../...###.../...###...',
       8: '.#######./#########/###...###/###...###/###...###/.#######./.#######./###...###/###...###/###...###/###...###/#########/.#######.', 9: '.#######./#########/###...###/###...###/###...###/#########/.########/......###/......###/......###/###...###/#########/.#######.',
-      N: '###...###/####..###/#####.###/#########/#########/###.#####/###..####/###...###/###...###/###...###/###...###/###...###/###...###'
+      N: '###...###/####..###/#####.###/#########/#########/###.#####/###..####/###...###/###...###/###...###/###...###/###...###/###...###',
+      P: '########./#########/###...###/###...###/###...###/#########/########./###....../###....../###....../###....../###....../###......', R: '########./#########/###...###/###...###/###...###/#########/########./###.###../###.####./###..###./###..####/###...###/###...###'
     }, SMALL = {
       0: '.####./##..##/##..##/##..##/##..##/##..##/##..##/.####.', 1: '..##/.###/####/..##/..##/..##/..##/..##', 2: '.####./##..##/....##/...##./..##../.##.../##..../######', 3: '.####./##..##/....##/..###./....##/....##/##..##/.####.', 4: '...##./..###./.####./##.##./##.##./######/...##./...##.',
       5: '######/##..../##..../#####./....##/....##/##..##/.####.', 6: '.####./##..##/##..../#####./##..##/##..##/##..##/.####.', 7: '######/....##/....##/...##./...##./..##../..##../..##..', 8: '.####./##..##/##..##/.####./##..##/##..##/##..##/.####.', 9: '.####./##..##/##..##/##..##/.#####/....##/##..##/.####.',
@@ -114,7 +115,7 @@ LOOK.pixel = {
     var gate = D.div(BX, 80, BW, 110, 'overflow:hidden;will-change:transform'), back = into(gate, D.div(0, 0, BW, 110, 'will-change:transform')), lit = crisp(D.svg(BX, 80, BW, 110));
     into(back, lit.box).css('left', '0px').css('top', '0px');
     lit.add(cells(function (q) { return q > R.red ? ['#ff4f72', '#ffb0bd', '#b92a5c'] : q > R.red * 0.72 ? ['#ffd34a', '#fff6b4', '#d08f2f'] : ['#3fd99b', '#c0ffd6', '#1f9a83']; }));
-    /* 顶到红线：红格子一闪一闪，窗口的边跟着发红 */
+    /* 顶到红线：红格子更亮，窗口的边跟着发红 */
     var alarm = pane(-760, 20, 1520, 250);
     alarm.add('<path d="' + oct(-750, 25, 1500, 235, 1) + oct(-745, 30, 1490, 225, 1) + '" fill="#ff5c7c" fill-rule="evenodd"/><path d="' + dRun(N, function (i) { return (i + 0.5) / N * R.most > R.red ? 'M' + (BX + i * pitch) + ' ' + (BY - tall(i)) + 'h' + (pitch - U) + 'v' + tall(i) + 'h-' + (pitch - U) + 'z' : ''; }) + '" fill="#ff9db0" fill-opacity=".8"/>');
     alarm.box.fade(0);
@@ -147,7 +148,7 @@ LOOK.pixel = {
     /* 熄火了小狗打瞌睡 */
     var naps = [0, 1, 2].map(function (i) { var z = pane(0, 0, 40, 45); z.add('<path d="' + write(SMALL, 'z', 5, 0, 0) + '" fill="' + INK + '" stroke="' + INK + '" stroke-width="10"/><path d="' + write(SMALL, 'z', 5, 0, 0) + '" fill="#fff"/>'); return z.box; });
 
-    var idle = E.idle || E.red * 0.08, dusk = -1, phase = 0, wind = 0, hold = 0, n = 0, air0 = 0, thud = 0;
+    var idle = E.idle || E.red * 0.08, off = 0, dusk = -1, phase = 0, wind = 0, hold = 0, n = 0, air0 = 0, thud = 0;
     /** 路面多高（格）：x 是离小土包正中几格 */
     function mound(x) { return Math.abs(x) < 23 ? 8 * Math.pow(Math.cos(x / 23 * Math.PI / 2), 1.6) : 0; }
     return function (v) {
@@ -155,34 +156,34 @@ LOOK.pixel = {
       n++;
 
       /* 景往左滚，近的快远的慢 */
-      var off = v.dist * 14;
+      off += 165 * (1 - Math.exp(-v.kmh / 40)) * dt;          // 树和房子对比大，跑太快就成了闪
       roll(land, off); roll(mid, off * 0.3); roll(far, off * 0.08);
       if (n % 2 || n < 4) roll(cloud, off * 0.03 + t * 7);
       /* 转速高了天就晚了 */
       k = run ? dLim((r - 0.48) / 0.4, 0, 1) : 0; k = k * k * (3 - 2 * k);
-      p = dusk < 0 ? k : Math.abs(dusk - k) < 0.004 ? k : near(dusk, k, dt * 1.8);
+      p = dusk < 0 ? k : Math.abs(dusk - k) < 0.004 ? k : near(dusk, k, dt * 0.7);
       if (p !== dusk) { dusk = p; for (i = 0; i < dark.length; i++) dark[i].fade(dusk); y = snap(dusk * 235); sun.go(0, 0, y).fade(1 - dusk * 1.6); low.go(0, 0, y).fade(dusk * 1.6 - 0.4); beam.fade(dusk); }
 
       /* 小车：过小土包，慢的时候压过去，快的时候飞起来 */
-      var here = (((CX + 1400 + off) / U) % 560 + 560) % 560, u = here - 300, leap = dLim(16 + v.kmh * 0.6, 0, 170), high = dLim((v.kmh - 25) * 0.13, 0, 13), up, deg, fly = 0;
+      var here = (((CX + V + off) / U) % 560 + 560) % 560, u = here - 300, leap = dLim(16 + v.kmh * 0.6, 0, 170), high = dLim((v.kmh - 25) * 0.13, 0, 13), up, deg, fly = 0;
       up = (mound(u - 17) + mound(u + 17)) / 2; deg = (mound(u - 17) - mound(u + 17)) * 1.1;
       if (u > 0 && u < leap && high > 1) { p = u / leap; k = 8 * (1 - p) + 4 * high * p * (1 - p); if (k > up) { up = k; fly = 1; deg = (p - 0.42) * dLim(high, 0, 14); } }
       if (air0 && !fly) thud = 1;
       air0 = fly; thud = Math.max(0, thud - dt * 6);
       car.go(deg, 0, -snap(up * U));
       shade.fade(1 - up / 40);
-      k = run ? (Math.sin(v.dist * 1.1) + Math.sin(v.dist * 2.7) > 1.1 || (v.kmh < 3 && Math.sin(t * (40 + r * 40)) > 0.55) ? -U : 0) : 0;
+      k = run ? (Math.sin(off * 0.03) + Math.sin(off * 0.071) > 1.1 || (v.kmh < 3 && Math.sin(t * 9) > 0.6) ? -U : 0) : 0;
       stop.fade(v.brake ? 1 : 0);
-      hull.go(dLim(-v.g * 1.4, -2, 2) + (v.brake ? 1.2 : 0), v.shift ? -U : 0, fly ? -U : thud > 0.4 ? U : v.launch ? (Math.sin(t * 60) > 0 ? U : 0) : k);
-      wheel.at(v.kmh > 115 || v.launch ? 4 : Math.floor(v.dist * 1.13) % 4);
-      dog.at(v.kmh < 8 ? (t % 2.6 < 0.16 ? 1 : 0) : 1 + Math.floor(t * (5 + v.kmh * 0.03)) % 2);
-      wind += dt * (run ? 2.5 + v.kmh * 0.07 : 0); scarf.at(Math.floor(wind * 2) % 4);
-      hold = v.cut ? 0.5 : hold - dt; oh.fade(hold > 0 ? 1 : 0).go(0, 0, v.cut && Math.sin(t * 30) > 0 ? -U : 0);
+      hull.go(dLim(-v.g * 1.4, -2, 2) + (v.brake ? 1.2 : 0), v.shift ? -U : 0, fly ? -U : thud > 0.4 ? U : v.launch ? (Math.sin(t * 14) > 0 ? U : 0) : k);
+      wheel.at(v.kmh > 60 || v.launch ? 4 : Math.floor(off * 0.1) % 4);
+      dog.at(v.kmh < 8 ? (t % 2.6 < 0.16 ? 1 : 0) : 1 + Math.floor(t * 5) % 2);
+      wind += dt * (run ? 2.5 + Math.min(2.5, v.kmh * 0.03) : 0); scarf.at(Math.floor(wind * 2) % 4);
+      hold = v.cut ? 0.5 : hold - dt; oh.fade(hold > 0 ? 1 : 0).go(0, 0, v.cut && Math.sin(t * 12) > 0 ? -U : 0);
 
       /* 尾气、火苗、扬尘 */
-      phase += dt * (0.9 + r * 2.6);
+      phase += dt * (0.5 + r * 0.25);
       for (i = n % 2; i < 4; i += 2) { p = (phase + i / 4) % 1; puffs[i].box.go(0, snap(-205 - p * (40 + v.kmh * 0.9)), snap(-65 - p * 60)).fade(run ? 0.95 : 0); puffs[i].at(Math.floor(p * 5)); }
-      flame.box.fade(v.flash > 0.05 ? 1 : 0); if (v.flash > 0.05) flame.at(v.flash > 0.75 ? 2 : v.flash > 0.45 ? 1 : v.flash > 0.2 ? 3 : 0);
+      flame.box.fade(v.flash > 0.25 ? 1 : 0); if (v.flash > 0.25) flame.at(v.pop > 0.6 ? 2 : v.pop > 0.2 ? 1 : 3);
       k = thud > 0 || v.launch || !fly && v.g > 0.3 && v.kmh > 2;
       i = n % 3; p = (phase * 1.3 + t * 1.4 + i / 3) % 1; dust[i].box.go(0, snap(-150 - p * (50 + v.kmh * 0.8)), snap(-60 - p * 24)).fade(k ? 0.95 : 0); dust[i].at(Math.floor(p * 5));
 
@@ -202,12 +203,12 @@ LOOK.pixel = {
       /* 能量条：亮到第几格，小箭头指着准确的位置 */
       k = Math.round(dLim(v.rpm / R.most, 0, 1) * N) * pitch; gate.go(0, k - BW, 0); back.go(0, BW - k, 0);
       arrow.box.go(0, snap(BX + dLim(v.rpm / R.most, 0, 1) * BW - 2), 0);
-      alarm.box.fade(v.cut ? 0.5 + 0.35 * Math.sin(t * 34) : 0);
+      alarm.box.fade(v.lim * 0.7);
       k = Math.min(N - 1, Math.floor(dLim(v.peak / R.most, 0, 1) * N)); if (k !== topAt) { topAt = k; top.a('d', v.peak > 1 ? 'M' + (BX + k * pitch) + ' ' + (BY - tall(k) - 10) + 'h' + (pitch - U) + 'v5h-' + (pitch - U) + 'z' : ''); }
 
       /* 数字 */
-      if (n % 3 === 0 || n < 4) rpm(String(Math.round(v.rpm / 10) * 10));
-      kmh(String(Math.round(v.kmh)));
+      rpm(String(v.num));
+      kmh(String(v.spd));
       k = dGear(v); if (k !== gearWas) { pop = gearWas ? 1 : 0; gearWas = k; gear(k); }
       pop = Math.max(0, pop - dt * 5); gs.box.go(0, 0, -snap(pop * 20));
       if (n % 2 || n < 4) { gas(v.gas); air((blow ? v.boost : v.load) / 100); }

@@ -1,6 +1,5 @@
 package com.car.talk;
 
-import android.content.Context;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
@@ -39,7 +38,10 @@ final class LocalSpeaker {
         }
     }
 
-    /** 一次性播完整段 PCM（预设音效演练），支持外部中断停止 */
+    /**
+     * 一次性播完整段 PCM（试听、场景提示音），支持外部中断停止。
+     * 不申请音频焦点，和正在放的音乐一起响：坦克 400 上一申请，音乐就被停掉，放完也不会接着放（R1230-ZQ9Q）。
+     */
     static void playOnce(byte[] pcm, int rate) {
         playOnce(pcm, rate, null);
     }
@@ -68,14 +70,6 @@ final class LocalSpeaker {
         } finally {
             s.stop();
         }
-    }
-
-    /** 车里的提醒：放的时候让正在放的音乐小声一点 */
-    static void remind(Context c, byte[] pcm, int rate, CancelCheck cancel) {
-        AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
-        AudioManager.OnAudioFocusChangeListener l = new AudioManager.OnAudioFocusChangeListener() { @Override public void onAudioFocusChange(int f) { } };
-        am.requestAudioFocus(l, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
-        try { playOnce(pcm, rate, cancel); } finally { am.abandonAudioFocus(l); }
     }
 
     void stop() {

@@ -119,35 +119,35 @@ LOOK.neon = {
     }
     function marks() {
       var d = '', z, j, c, k, e, m, p, q, fast = dLim((v.kmh - 90) / 190, 0, 1), x, h, y, y2, y3;
-      for (z = 7 - v.dist % 11; z < 62; z += 11) d += slab(LANES, 0.065, z, z + 4);                                           // 车道虚线
-      for (z = 17 - v.dist * 1.6 % 26; z < 70; z += 26) d += slab(ZERO, 0.09, z, z + 5 + 6 * fire);                           // 光带里往前跑的亮段
-      for (z = 44 - v.dist % 44, j = 0; j < 3; j++) {                                                                        // 箭头
+      for (z = -v.way % 14; z < 62; z += 14) d += slab(LANES, 0.065, z, z + 5);                                           // 车道虚线
+      for (z = 17 - v.way * 1.6 % 26; z < 70; z += 26) d += slab(ZERO, 0.09, z, z + 5 + 6 * fire);                           // 光带里往前跑的亮段
+      for (z = 44 - v.way % 44, j = 0; j < 1; j++) {                                                                        // 箭头
         h = z + j * 2.6; if (h < NEAR) continue;
         c = cx(h); k = size(h); e = cx(h + 1.1); m = size(h + 1.1); p = cx(h + 2.2); q = size(h + 2.2); y = high(k, 0); y2 = high(m, 0); y3 = high(q, 0);
         for (x = -2.62; x < 3; x += 5.24) d += 'M' + (c + (x - 0.5) * k | 0) + y + (e + x * m | 0) + y2 + (c + (x + 0.5) * k | 0) + y + (e + (x + 0.5) * m | 0) + y2 + (p + x * q | 0) + y3 + (e + (x - 0.5) * m | 0) + y2 + 'z';
       }
       dash.a('d', d); d = '';
-      for (z = 22 - v.dist % 22; z < 90; z += 22) if (z > 3.3) {                                                             // 路灯
+      for (z = 22 - v.way % 22; z < 90; z += 22) if (z > 3.3) {                                                             // 路灯
         c = cx(z); k = size(z); y = high(k, 0); y2 = high(k, 2.95); y3 = high(k, 3.12);
         for (j = -1; j < 2; j += 2) d += 'M' + (c + 4.7 * j * k | 0) + y + (c + 4.7 * j * k | 0) + y2 + (c + 3.8 * j * k | 0) + y3 + (c + 4.8 * j * k | 0) + y3 + (c + 4.8 * j * k | 0) + y + 'z';
       }
-      z = 130 - v.dist % 130;                                                                                                // 一道光门
+      z = 130 - v.way % 130;                                                                                                // 一道光门
       if (z > 5) {
         c = cx(z); k = size(z); y = high(k, 0); y2 = high(k, 5); h = 0.2 * dLim((z - 5) / 16, 0, 1);                           // 越近越细，不会糊成一条粗杠
         d += 'M' + (c - 7.1 * k | 0) + y + (c - 7.1 * k | 0) + y2 + (c - 5 * k | 0) + high(k, 7.5) + (c + 5 * k | 0) + high(k, 7.5) + (c + 7.1 * k | 0) + y2 + (c + 7.1 * k | 0) + y + (c + (7.1 - h) * k | 0) + y + (c + (7.1 - h) * k | 0) + y2 + (c + 5 * k | 0) + high(k, 7.5 - h) + (c - 5 * k | 0) + high(k, 7.5 - h) + (c - (7.1 - h) * k | 0) + y2 + (c - (7.1 - h) * k | 0) + y + 'z';
       }
       pole.a('d', d); d = '';
       for (j = 0; fast > 0.02 && j < 10; j++) {                                                                              // 快了才有的流光
-        x = (j % 2 ? 1 : -1) * (5.6 + j * 37 % 5); h = 0.6 + j * 53 % 7; z = 7 + (j * 35.3 + 4000 - v.dist % 93) % 93; m = z + 4 + v.kmh * 0.09;
+        x = (j % 2 ? 1 : -1) * (5.6 + j * 37 % 5); h = 0.6 + j * 53 % 7; z = 7 + (j * 35.3 + 4000 - v.way % 93) % 93; m = z + 4 + v.kmh * 0.09;
         c = cx(z) + x * size(z) | 0; d += 'M' + c + high(size(z), h) + c + high(size(z), h + 0.07) + (cx(m) + x * size(m) | 0) + high(size(m), h + 0.05) + 'z';
       }
       rush.a('d', d).fade(fast * 0.8);
     }
     /** 路边起伏的网格，跟着路往后走。左右两边轮流算 */
     function ground(w) {
-      for (var d = '', col = ['', '', '', '', ''], z = 7 - v.dist % 7, j, p; z < 61; z += 7) {
+      for (var d = '', col = ['', '', '', '', ''], z = 14 - v.way % 14, j, p; z < 61; z += 14) {
         if (z < 3.2) continue;
-        var c = cx(z), k = size(z), n = v.dist + z, a = 0.55 + 0.45 * Math.sin(n / 17 + w), b = 0.6 + 0.4 * Math.sin(n / 7.3);
+        var c = cx(z), k = size(z), n = v.way + z, a = 0.55 + 0.45 * Math.sin(n / 17 + w), b = 0.6 + 0.4 * Math.sin(n / 7.3);
         d += 'M';
         for (j = 0; j < 5; j++) { p = (c + HX[j] * w * k | 0) + high(k, HT[j] * (j % 2 ? a : 1.1 - a * 0.8) * b); d += p; col[j] += p; }
       }
@@ -162,16 +162,16 @@ LOOK.neon = {
       var on = v.on ? 1 : 0, pull = dLim(v.load / 100, 0, 1) * on, rev = dLim(v.rpm / R.red, 0, 1.05), i, a;
       fire = dLim(0.18 * rev + 0.5 * pull * (0.35 + 0.65 * rev) + 0.4 * rev * pull, 0, 1);
       /* 弯道：城市往反方向移一点 */
-      var c1 = 1 / 83, c2 = 1 / 47, pan = -0.45 * (Math.sin((c1 - c2) * v.dist - 1) / (c1 - c2) - Math.sin((c1 + c2) * v.dist + 1) / (c1 + c2));
+      var c1 = 1 / 83, c2 = 1 / 47, pan = -0.45 * (Math.sin((c1 - c2) * v.way - 1) / (c1 - c2) - Math.sin((c1 + c2) * v.way + 1) / (c1 + c2));
       far.go(0, pan, 0);
       if (n % 2) {                                                                                                          // 慢的东西隔一帧动一次
-        lit.fade(0.08 * on + 0.92 * fire + 0.25 * v.flash);
+        lit.fade(0.08 * on + 0.92 * fire + 0.15 * v.flash);
         beams[0].go(-16 + 13 * Math.sin(v.t * 0.32)); beams[1].go(17 + 12 * Math.sin(v.t * 0.27 + 2));
         red.fade(Math.pow(0.5 + 0.5 * Math.sin(v.t * 2.6), 3));
         for (a = '', i = 0; i < 9; i++) a += 'M' + Math.round((i % 2 ? 1 : -1) * ((v.t * (22 + i * 5) + i * 371) % 2300 - 1150)) + ' ' + (170 + i * 37 % 150) + 'h' + (8 + i % 3 * 4) + 'v2.4h-' + (8 + i % 3 * 4) + 'z';
         fly.a('d', a);
       } else {
-        aura.box.fade(0.3 + 0.7 * fire + v.flash); wash.fade(0.12 + 0.88 * fire); glow.fade(0.36 + 0.64 * fire);
+        aura.box.fade(0.3 + 0.7 * fire + 0.5 * v.flash); wash.fade(0.12 + 0.88 * fire); glow.fade(0.36 + 0.64 * fire);
       }
 
       /* 路 */
@@ -187,9 +187,9 @@ LOOK.neon = {
       a = Math.round(dLim(v.kmh / K.most, 0, 1) * 540) / 2;
       if (a !== was.b) { was.b = a; hide2.a('d', a < 270 ? dArc(Q, Y, 236, A + a, B + 1) : ''); dim2.a('d', a < 270 ? dArc(Q, Y, 236, A + a, B) : ''); }
       pin.go(toRev(v.rpm)); pin2.go(toKmh(v.kmh));
-      halo.box.fade(v.cut ? 0.6 + 0.4 * Math.sin(v.t * 36) : dLim((rev - 0.9) * 5, 0, 0.5) * pull);
-      if (n % 2) rpm.say(Math.round(v.rpm / 10) * 10); else kmh.say(Math.round(v.kmh)); gear.say(dGear(v));
-      kmh.css('textShadow', shade(v.cut ? 3 + 2 * Math.round(Math.sin(v.t * 47)) : v.flash > 0.1 ? 6 : 1 + Math.round(3 * fire)));
+      halo.box.fade(Math.max(v.lim * 0.85, dLim((rev - 0.9) * 5, 0, 0.5) * pull));
+      if (n % 2) rpm.say(v.num); else kmh.say(v.spd); gear.say(dGear(v));
+      kmh.css('textShadow', shade(v.cut || v.flash > 0.1 ? 5 : 1 + Math.round(3 * fire)));
       hex.go(0, 0, 0, 1 + 0.05 * (v.shift ? 1 : 0) + 0.04 * v.flash);
       pop.fade(v.flash * 0.9);
 
@@ -202,13 +202,13 @@ LOOK.neon = {
       if (n % 20 === 1) { v5.say(Math.round(v.top)); best.say(v.best ? v.best.toFixed(1) + ' s' : '-.-'); clock.say(dClock()); }
       if (D.wide && (v.t >= tick || v.t < tick - 1)) {
         tick = v.t + 0.1; T1.push(v.rpm / R.most); T2.push(v.kmh / K.most); line1.a('d', T1.path(-1112, 800, 288, 120)); line2.a('d', T2.path(824, 800, 288, 120));
-        now1.say(Math.round(v.rpm / 10) * 10); now2.say(Math.round(v.kmh));
+        now1.say(v.num); now2.say(v.spd);
       }
 
       /* 换挡灯 */
       a = v.launch ? bulbs : dLim(Math.floor((v.rpm / R.red - 0.58) / 0.42 * bulbs + 0.5), 0, bulbs);
       if (a !== was.c) { was.c = a; lamp.a('d', row(a)); }
-      a = v.launch ? '#3dffa8' : 'url(#nnt)'; lamp.a('fill', a).a('stroke', a).fade(v.cut ? 0.55 + 0.45 * Math.sin(v.t * 60) : 1);
+      a = v.launch ? '#3dffa8' : 'url(#nnt)'; lamp.a('fill', a).a('stroke', a).fade(v.cut ? v.beat : 1);
     };
   }
 };

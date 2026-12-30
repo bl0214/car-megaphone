@@ -123,7 +123,7 @@ final class Host {
             }
             case "me/set": {
                 SharedPreferences.Editor e = sp.edit();
-                for (String k : new String[]{"defer", "nr", "awake", "opened", "guided"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
+                for (String k : new String[]{"defer", "nr", "awake", "opened", "guided", "said_mic", "said_song"}) if (b.has(k)) e.putBoolean(k, b.optBoolean(k));
                 if (b.optBoolean("noticed")) e.putInt("noticed", AppVersion.CODE);
                 if (b.has("sense")) e.putInt("sense", Math.max(0, Math.min(2, b.optInt("sense"))));
                 if (b.has("mode")) e.putString("mode", "open".equals(b.optString("mode")) ? "open" : "hold");
@@ -291,6 +291,7 @@ final class Host {
                 .put("ms", hub.singer.on() ? System.currentTimeMillis() - hub.singer.since() : hub.talker.on() || hub.talker.recording() ? System.currentTimeMillis() - hub.talker.since() : 0)
                 .put("defer", sp.getBoolean("defer", false)).put("sense", sp.getInt("sense", 1)).put("nr", sp.getBoolean("nr", true)).put("awake", sp.getBoolean("awake", true))
                 .put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onCar())
+                .put("said", new JSONObject().put("mic", sp.getBoolean("said_mic", false)).put("song", sp.getBoolean("said_song", false)))
                 .put("bg", hub.back.brief()).put("mic", hub.talker.allowed()).put("jobs", hub.files.json()).put("app", AppVersion.TEXT).put("ai", hub.mind.on()).put("tell", Tell.on())
                 .put("up", new JSONObject().put("phone", hub.mine.json(AppVersion.NAME)).put("car", hub.cars.json(l.version)))
                 .put("dark", (ui.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES);

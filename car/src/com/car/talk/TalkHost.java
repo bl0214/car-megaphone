@@ -1285,7 +1285,7 @@ public class TalkHost {
         if (b.optBoolean("music_on") && !b.optBoolean("sure")) return errObj("放歌和唱歌可能损坏车外喇叭，需要确认后打开");
         if (b.has("loud")) return errObj("响度已经合并到音量里，直接调音量就行");          // 1.9.1 和更早的手机端还有这一项
         SharedPreferences.Editor e = sp.edit();
-        String[] flags = {"autostart", "nr", "vb", "phone", "ext_play", "guided"};
+        String[] flags = {"autostart", "nr", "vb", "phone", "ext_play", "guided", "said_rev", "said_song"};          // said_…：换到车外前的提醒，选了不再提示
         for (String f : flags) if (b.has(f)) e.putBoolean(f, b.optBoolean(f));
         if (b.optBoolean("noticed")) e.putInt("noticed", AppVersion.CODE);          // 使用声明看过了。记的是哪一版，更新以后再看一次
         String[] texts = {"theme", "ball_sz", "ball_tap", "ball_dbl", "ball_form", "say_who", "quick"};
@@ -1376,7 +1376,8 @@ public class TalkHost {
         o.put("sounds", a);
         o.put("quick", quick());
         o.put("home", sp.getString("home", ""));
-        o.put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onPhone());
+        o.put("noticed", sp.getInt("noticed", 0) >= AppVersion.CODE).put("guided", sp.getBoolean("guided", false)).put("wrong", onPhone())
+                .put("said", new JSONObject().put("rev", sp.getBoolean("said_rev", false)).put("song", sp.getBoolean("said_song", false)));
         o.put("takes", Takes.get(app).size());
         o.put("bg", back.brief());
         o.put("phone", PhoneLink.get(app).json());

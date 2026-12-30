@@ -19,7 +19,7 @@ final class Roar {
     volatile int pipe = 1;
     /** 回火：0 关，1 少，2 多 */
     volatile int pops = 1;
-    /** 涡轮：0 关，1 泄气，2 喘振 */
+    /** 涡轮：0 关，1 泄气，2 喘振。机械增压的：0 不叫，1 原厂，2 加强 */
     volatile int turbo = 1;
     /** 回声：0 关，1 车库，2 隧道 */
     volatile int room = 0;
@@ -34,7 +34,7 @@ final class Roar {
     private final Line[] late = new Line[2];
     private final double lateLen, opening, apartLen;
     private final Line apart = new Line(512);
-    private double kd, kr, ka, step, amp, spread, missing;
+    private double kd, kr, ka, step, amp, spread, missing, quick = 1;
 
     // ---- 管子
     private final Line[] tube = {new Line(2400), new Line(2400)}, head = {new Line(700), new Line(700)}, steep = {new Line(64), new Line(64)};
@@ -53,16 +53,17 @@ final class Roar {
     private final Band honk1, honk2, tickBand = new Band(5200, 1.1), knock1 = new Band(1650, 2.2), knock2 = new Band(3100, 2.5), sighBand = new Band(2500, 1.2), rush = new Band(3000, 5), thud = new Band(120, 1.4);
     private double tick, knock, bangAt, bangOne, bangTwo, sigh, sighAge, flutter, clunk, crank;
     private int bangSide;
-    private double spin, spinPhase, blowPhase, gearPhase, axlePhase, starter, starterPhase;
+    private final Band howl1 = new Band(1180, 1.5), howl2 = new Band(2550, 1.7);
+    private double spin, spinPhase, rotor, gearPhase, axlePhase, starter, starterPhase;
     private final double[] humPhase;
     private double gasLow, gasHigh, breeze;
-    private final double[] hpL = new double[2], hpR = new double[2];
+    private final double[] hpL = new double[2], hpR = new double[2], below = new double[2], deep = new double[2];
     private double loud = 1;
     private long seed = 0x9E3779B97F4A7C15L;
 
     // ---- 每半毫秒定一次的
     private int left = 0;
-    private double turn, load, drive, bend, gas, air, whine, whineStep, blow, blowStep, gear, gearStep, axle, axleStep, spinAmp, spinStep, crankAmp, crankStep, humAmp, bodyMix, level, brighter, even;
+    private double turn, load, drive, bend, gas, air, whine, whineStep, blow, rotorStep, cry, thin, gear, gearStep, axle, axleStep, spinAmp, spinStep, crankAmp, crankStep, humAmp, bodyMix, level, brighter, even;
 
     Roar(Motor m) {
         this.m = m;
@@ -109,7 +110,9 @@ final class Roar {
         turn = rpm * 6 / RATE;
         double deg = rpm < 30 ? 0.02 : 1 / (rpm * 6);             // 转一度要多少秒
         double rise = m.snap / 1000 * (3.0 - 2.2 * Math.min(1, load * 1.15)), fall = clamp(m.tail * deg, 0.0003, 0.011), push = clamp(27 * deg, 0.0002, 0.013);
-        rise = Math.min(rise, fall * 0.6);
+        double hot = clamp((full - 0.5) / 0.42, 0, 1);
+        hot *= hot * (3 - 2 * hot);
+        rise = Math.min(rise, fall * 0.6) * (1 - 0.4 * hot);
         kd = Math.exp(-1 / (fall * RATE));
         kr = Math.exp(-1 / (rise * RATE));
         ka = Math.exp(-1 / (push * RATE));
@@ -135,7 +138,7 @@ final class Roar {
         double muffle = m.turbo > 0 ? 1 - 0.25 * m.turbo : 1;
         double quiet = (1 - Math.min(1, x * 1.6)) * (1 - Math.min(1, load * 1.5));
         even += (m.trim * (1 + (m.still - 1) * Math.max(0, quiet)) - even) * 0.05;
-        level = muffle * (pipe == 0 ? 0.82 : pipe == 1 ? 1 : 1.12) * (1 + 0.25 * brighter);
+        level = muffle * (pipe == 0 ? 0.82 : pipe == 1 ? 1 : 1.12) * (1 + 0.25 * brighter) / (1 + 0.14 * cry);
 
         air = m.honk * Math.pow(load, 1.4) * (0.25 + 0.75 * full) * (1 + 0.9 * brighter);
 
@@ -145,9 +148,14 @@ final class Roar {
         axle = m.gear * Math.min(1, v.kmh / 160) * 0.6;
         axleStep = v.kmh * 11.7 / RATE;
 
-        /* 机械增压跟着曲轴转，油门小的时候旁通阀开着，声音小 */
-        blow = m.blower * Math.pow(full, 1.35) * (0.22 + 0.78 * load);
-        blowStep = rpm / 60 * m.blowerOrder / RATE;
+        /* 机械增压跟着曲轴转，油门小的时候旁通阀开着，声音小。这就是地狱猫的「猫叫」 */
+        blow = turbo == 0 ? 0 : m.blower * (turbo == 1 ? 1 : 1.7) * Math.pow(full, 1.2) * (0.18 + 0.82 * load);
+        rotorStep = rpm / 60 * m.blowerGear / RATE;
+
+        /* 转得越高、油门越大，声音越尖：高的抬起来，低的让一让 */
+        hot *= 0.12 + 0.88 * load;
+        cry += (m.cry * hot - cry) * 0.05;
+        thin += (Math.min(0.65, 0.3 * m.cry) * hot - thin) * 0.05;
 
         spin += (v.boost - spin) * (v.boost > spin ? 0.0035 : 0.0012);
         spinAmp = turbo == 0 ? 0 : m.turbo * spin * spin * 0.05;
@@ -179,6 +187,7 @@ final class Roar {
         }
         hallMix = room == 0 ? 0 : room == 1 ? 0.22 : 0.42;
         tubeLen = 2 * m.pipe / (490 + 90 * load) * RATE;
+        quick += (1 - 0.24 * load * full - quick) * 0.01;          // 废气越烫声音跑得越快，长短管之间差的时间也跟着变短
     }
 
     // ---------------------------------------------------------------- 点火
@@ -236,7 +245,7 @@ final class Roar {
                     a[g] = a[g] * ka + LOW;
                     double flow = pop + body * hump;
                     puffs += hump;
-                    if (f == 1) { late[s].put(flow); flow = late[s].at(lateLen); }
+                    if (f == 1) { late[s].put(flow); flow = late[s].at(lateLen * quick); }
                     q += flow;
                     e += pop > 0 ? pop : 0;
                 }
@@ -261,7 +270,7 @@ final class Roar {
                 dc[s] += 0.0032 * (y - dc[s]);
                 steep[s].put(c);
                 c = steep[s].at(16 - Math.min(15, bend) * squash(c * 0.7));
-                if (s == 0) sL = c; else { apart.put(c); sR = apart.at(apartLen); }
+                if (s == 0) sL = c; else { apart.put(c); sR = apart.at(apartLen * quick); }
             }
             double yL = sL * straight + sR * cross, yR = sR * straight + sL * cross;
             yL = squash(yL * drive);
@@ -280,6 +289,12 @@ final class Roar {
             tR += 0.5 * chamber.right;
             tL = soft[0].run(tL) * level;
             tR = soft[1].run(tR) * level;
+            below[0] += 0.105 * (tL - below[0]);
+            below[1] += 0.105 * (tR - below[1]);
+            deep[0] += 0.028 * (tL - deep[0]);
+            deep[1] += 0.028 * (tR - deep[1]);
+            tL += cry * (tL - below[0]) - thin * deep[0];
+            tR += cry * (tR - below[1]) - thin * deep[1];
 
             // ---- 从别处发出来的，不走排气管
             double mid = 0;
@@ -288,8 +303,12 @@ final class Roar {
             mid += tickBand.run(n1 * tick) * 0.5;
             if (m.knock > 0) { knock = knock * knockOff + LOW; double w = n1 * 0.7 + 0.5; mid += (knock1.run(w * knock) + 0.7 * knock2.run(w * knock)) * 0.9; }
             if (blow > 0.001) {
-                blowPhase = wrap(blowPhase + blowStep);
-                mid += blow * 0.17 * (wave(blowPhase) + 0.55 * wave(2 * blowPhase) + 0.32 * wave(3 * blowPhase) + 0.35 * hiss);
+                /* 两个转子每咬合一次推出一股气：一个转三圈，另一个转五圈。叶片不会一模一样，所以跟着各自转一圈时轻时重 */
+                rotor += rotorStep;
+                if (rotor >= 3) rotor -= 3;
+                double p = 5 * rotor + 0.025 * load * wave(angle / 90), w = wave(p) + 0.62 * wave(2 * p + 0.1) + 0.36 * wave(3 * p + 0.35) + 0.18 * wave(4 * p) + 0.09 * wave(5 * p + 0.2);
+                w = (w + 0.5 * hiss) * (1 + 0.14 * wave(rotor) + 0.10 * wave(rotor * 5 / 3));
+                mid += blow * 0.42 * (0.55 * w + 0.9 * howl1.run(w) + 0.7 * howl2.run(w));
             }
             if (gear > 0.001 || axle > 0.001) {
                 gearPhase = wrap(gearPhase + gearStep);

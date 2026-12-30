@@ -50,7 +50,8 @@ public class MindCheck {
             {"power", "2", "off", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][1032]PEPS2_SysPowerMod value:2"},
             {"left", "1", "on", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][68]R_PBOX1_LTurnLmpSts_R_PBox value:1"},
             {"right", "0", "off", "Dec 27 14:09:01.500             avasSvr.1749122                 slog      0  [signalAdapter][75]R_PBOX1_RTurnLmpSts_R_PBox value:0"},
-            {"belt", "1", "off", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=1 m_doorWarn=1 m_seatWarn=0 value=3"},
+            {"belt", "3", "off", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=1 m_doorWarn=1 m_seatWarn=0 value=3"},
+            {"belt", "1", "on", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=0 seatWarn=1 m_doorWarn=0 m_seatWarn=1 value=1"},
             {"door", "1", "on", "Dec 27 14:09:01.500             HMI.11634                 HMI       0  [WarningPageCtr.cpp][364] doorWarn=1 seatWarn=0 m_doorWarn=1 m_seatWarn=1 value=3"},
     };
 

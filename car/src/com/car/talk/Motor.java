@@ -37,8 +37,12 @@ final class Motor {
     /** 气门、链条的嗒嗒声；柴油的敲缸；直齿变速箱的啸叫 */
     double tick = 0.12, knock = 0, gear = 0;
 
-    /** 涡轮：几成的功力、起得多快、泄气的样子；机械增压的啸叫，转一圈响几下 */
-    double turbo = 0, spool = 1, sigh = 1, blower = 0, blowerOrder = 7.1;
+    /** 涡轮：几成的功力、起得多快、泄气的样子 */
+    double turbo = 0, spool = 1, sigh = 1;
+    /** 机械增压：啸叫多大；五个叶的转子转得是曲轴的几倍（另一个转子三个叶，转得更快） */
+    double blower = 0, blowerGear = 2.36;
+    /** 高转大油门时叫得多尖：0 不变，1 是高音抬一倍 */
+    double cry = 0.8;
     /** 收油时爱不爱放炮；一直点着（拉力赛车的防迟滞） */
     double pops = 0.4;
     boolean antilag;
@@ -115,7 +119,8 @@ final class Motor {
     Motor air(double honk, double honkHz) { this.honk = honk; this.honkHz = honkHz; return this; }
     Motor metal(double tick, double knock, double gear) { this.tick = tick; this.knock = knock; this.gear = gear; return this; }
     Motor turbo(double turbo, double spool, double sigh) { this.turbo = turbo; this.spool = spool; this.sigh = sigh; return this; }
-    Motor blower(double much, double order) { blower = much; blowerOrder = order; return this; }
+    Motor blower(double much, double gear) { blower = much; blowerGear = gear; return this; }
+    Motor cry(double c) { cry = c; return this; }
     Motor pops(double p) { pops = p; return this; }
     Motor swing(double up, double down) { this.up = up; this.down = down; return this; }
     Motor box(int shift, double push, double... top) { this.shift = shift; this.push = push; this.top = top; return this; }

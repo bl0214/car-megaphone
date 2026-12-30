@@ -148,21 +148,21 @@ LOOK.flow = {
       v = now; n++;
       var live = v.on ? 1 : 0, dt = Math.min(0.1, v.dt || 0.016), pull = dLim(v.load / 100, 0, 1) * live, rev = dLim(v.rpm / R.red, 0, 1.05), go = dLim(v.kmh / K.most, 0, 1), a, b, d, x, y, z, k;
       fire = dLim(0.16 * rev + 0.5 * pull * (0.35 + 0.65 * rev) + 0.4 * rev * pull, 0, 1);
-      if (n % 2) { lit.fade(0.05 * live + 0.72 * fire + 0.15 * v.flash); ember.box.fade((0.18 + 0.7 * fire) * live + 0.4 * v.flash + (v.launch ? 0.35 + 0.35 * Math.sin(v.t * 14) : 0)); } else { wash.fade(0.16 + 0.84 * fire); glow.fade(0.36 + 0.64 * fire); S.fade(live * (0.5 + 0.5 * fire) + 0.3 * (1 - live)); }
+      if (n % 2) { lit.fade(0.05 * live + 0.72 * fire + 0.1 * v.flash); ember.box.fade((0.18 + 0.7 * fire) * live + 0.25 * v.flash + (v.launch ? 0.35 + 0.35 * Math.sin(v.t * 8) : 0)); } else { wash.fade(0.16 + 0.84 * fire); glow.fade(0.36 + 0.64 * fire); S.fade(live * (0.5 + 0.5 * fire) + 0.3 * (1 - live)); }
 
       /* 路 */
       road1 = dRoad(opt, v); aim = 0; aim = cx(45) / (1 - NEAR / 45);
       for (i = 0; i < M; i++) mid[i] = cx(KZ[i]);
       if (n % 2) edge.a('d', strip(-3.54, -3.44) + strip(3.44, 3.54)); else if (n % 4) lane.a('d', strip(-3.45, 3.45, 3)); else thread.a('d', trail(-3.95) + trail(3.95) + trail(-4.4) + trail(4.4));
-      for (d = '', z = 9 - v.dist % 9; z < 66; z += 9) d += slab(0, 0.055, z, z + 3.6);
-      for (k = 0; k < 2; k++) for (z = (k ? 31 : 13) - v.dist * 1.3 % 36; z < 80; z += 36) d += ray(k ? 3.49 : -3.49, 0.13, z, z + 4 + 12 * fire);          // 路边往前跑的亮段
+      for (d = '', z = -v.way % 14; z < 72; z += 14) d += slab(0, 0.055, z, z + 5.4);
+      for (k = 0; k < 2; k++) for (z = (k ? 31 : 13) - v.way * 1.3 % 36; z < 80; z += 36) d += ray(k ? 3.49 : -3.49, 0.13, z, z + 4 + 12 * fire);          // 路边往前跑的亮段
       dash.a('d', d);
       if (n % 2) wash.css('transform', 'skewX(' + Math.round(-Math.atan((cx(20) / 10 - mid[0] / 10) / 440) * 573) / 10 + 'deg)');
 
       /* 光流：越使劲浪越高、走得越快 */
       a = 13 + 12 * rev + 58 * rev * (0.3 + 0.7 * pull); A1 += (a * live - A1) * Math.min(1, dt * 7);
       b = 13 + 46 * Math.sqrt(go) + 16 * pull; A2 += (b * live - A2) * Math.min(1, dt * 7);
-      p1 += dt * (0.6 + 4.4 * rev + 2 * pull) * live; q1 += dt * (0.9 + 6.5 * rev + 3 * pull) * live; p2 += dt * (0.6 + 6 * go + 1.6 * pull) * live; q2 += dt * (0.9 + 9 * go + 2.4 * pull) * live;
+      p1 += dt * (0.6 + 2.4 * rev + pull) * live; q1 += dt * (0.9 + 3.4 * rev + 1.4 * pull) * live; p2 += dt * (0.6 + 3 * go + pull) * live; q2 += dt * (0.9 + 4.4 * go + 1.4 * pull) * live;
       k = [wave(0, 0, A1, p1, q1), wave(0, 1, A2, p2, q2)]; d = k[0] + k[1];
       main.a('d', d); if (n % 2) haze.a('d', d);
       a = n % 2; b = a ? A2 : A1; x = a ? p2 : p1; y = a ? q2 : q1;
@@ -177,15 +177,15 @@ LOOK.flow = {
 
       /* 刻度上的两个亮点 */
       a = atRev(v.rpm); b = crest(-a, A1, p1, q1); x = atKmh(v.kmh); y = crest(x, A2, p2, q2);
-      bead.go(0, a, b); bead2.go(0, x, y); hot.fade(v.cut ? 0.65 + 0.35 * Math.sin(v.t * 38) : dLim((rev - 0.95) * 10, 0, 0.5) * pull);
+      bead.go(0, a, b); bead2.go(0, x, y); hot.fade(Math.max(v.lim * 0.9, dLim((rev - 0.95) * 10, 0, 0.5) * pull));
       drop.a('d', [[a, b], [x, y]].map(function (p) { var g = arc(p[0]), h = dNum(p[0]); return 'M' + dNum(p[0] - 0.9) + ' ' + dNum(g) + 'V' + dNum(p[1] + 11) + 'h1.8V' + dNum(g) + 'zM' + h + ' ' + dNum(g - 9) + 'l7 9l-7 9l-7 -9z'; }).join(''));
       d = (v.rpm > 1 ? along(-END, a) : '') + (v.kmh > 0.5 ? along(IN, x) : ''); fill.a('d', d); if (n % 2) aura.a('d', d);
 
       /* 字 */
-      if (n % 2) cells(kmh, Math.round(v.kmh), 0, 116, 0); else cells(rpm, Math.round(v.rpm / 10) * 10, -742, 70, -1); gear.say(dGear(v));
+      if (n % 2) cells(kmh, v.spd, 0, 116, 0); else cells(rpm, v.num, -742, 70, -1); gear.say(dGear(v));
       if (n % 2) push.say(blow ? (v.boost * 0.014).toFixed(1) : Math.round(v.load));
-      a = v.shift ? 1.07 : 1 + 0.05 * v.flash; gem.go(0, 0, 0, v.launch ? 1.03 + 0.03 * Math.sin(v.t * 14) : a);
-      spark.box.fade(v.flash); if (v.flash > 0.02) spark.box.go(12 * (1 - v.flash), 0, 0, 1 + 0.45 * (1 - v.flash));
+      a = v.shift ? 1.07 : 1 + 0.05 * v.flash; gem.go(0, 0, 0, v.launch ? 1.03 + 0.03 * Math.sin(v.t * 8) : a);
+      spark.box.fade(v.puff); if (v.puff) spark.box.go(12 * (1 - v.puff), 0, 0, 1 + 0.45 * (1 - v.puff));
       a = Math.round(84 * dLim(v.gas, 0, 1)); if (a !== was.a) { was.a = a; gas.a('d', a ? dArc(0, GEM, 119, 132, 132 - a) : ''); }
       a = Math.round(84 * dLim(v.brake, 0, 1)); if (a !== was.b) { was.b = a; stop.a('d', a ? dArc(0, GEM, 119, 228, 228 + a) : ''); }
       dot.a('cx', dNum(-668 + dLim(v.lat, -1.5, 1.5) * 29)).a('cy', dNum(CY + dLim(v.g, -1.5, 1.5) * 29));
@@ -196,7 +196,7 @@ LOOK.flow = {
       if (n % 20 === 1) { best.say(v.best ? v.best.toFixed(1) : '-.-'); fast.say(Math.round(v.top)); run.say(Math.floor(v.run / 60) + ':' + ('0' + Math.floor(v.run % 60)).slice(-2)); clock.say(dClock()); }
       if (D.wide && (v.t >= tick || v.t < tick - 1)) {
         tick = v.t + 0.1; T1.push(v.rpm / R.most); T2.push(v.kmh / K.most); line1.a('d', T1.path(-1110, 834, 300, 76)); line2.a('d', T2.path(810, 834, 300, 76));
-        now1.say(Math.round(v.rpm / 10) * 10); now2.say(Math.round(v.kmh));
+        now1.say(v.num); now2.say(v.spd);
       }
     };
   }

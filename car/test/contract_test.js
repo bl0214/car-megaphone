@@ -151,6 +151,9 @@ check(['back-dark.webp', 'back-light.webp'].every(f => ['assets/ui/', '../phone/
 const off = table.filter(v => { const p = Fit.place(...v.slice(0, 7)); return Fit.gap(p, v[2], v[3]) !== !!v[11] || p.some((x, i) => Math.abs(x - v[7 + i]) > 0.11); });
 check(table.length === 16 && !off.length, '取景框里看到的，和原生铺上去的一样', off.join(' | '));
 
+console.log('== 车里的提示音');
+check(!/AudioFocus/.test(java.LocalSpeaker) && !/AudioFocus/.test(java.Scenes) && /LocalSpeaker\.playOnce\(pcm/.test(java.Scenes), '不申请音频焦点，正在放的音乐不会被停掉');
+
 console.log('== 页面');
 const twin = require('../../tools/dups.js')({back, learn, mind, auto, home, guide, credit, jig, song, dash, rev, ui});
 check(!twin.length, '动作和函数没有重名，不会一个顶掉另一个', twin.join(' '));
@@ -179,9 +182,13 @@ check(bold.size > 3000 && !gone.length, '自带的粗体字库不缺字', gone.j
 check(/final int vol = cueLevel\(\);/.test(java.Scenes) && /private int cueLevel\(\) \{ return Math\.max\(1, level\(\)\); \}/.test(java.Scenes) && /j\.busyWaitMs = 1500;\s+ExtPlayer\.get\(\)\.play\(j, spoken\(c, vol\)\)/.test(java.Scenes) && learn.includes('提示的音量和场景音量一样'), '识别时的提示，音量跟着场景走');
 console.log('== 声浪');
 /* 页面、假接口、原生三处说的是同一件事 */
-const howlSet = all(/\.put\("(\w+)"/g, java.Howl.slice(java.Howl.indexOf('private JSONObject set()'), java.Howl.indexOf('private static JSONArray cars()'))).filter(k => k !== 'rev' && k !== 'cars'), revOf = all(/\bR\.(\w+)/g, rev);
+const howlSet = all(/\.put\("(\w+)"/g, java.Howl.slice(java.Howl.indexOf('private JSONObject set()'), java.Howl.indexOf('private static JSONArray cars()'))).filter(k => !['rev', 'cars', 'v', 'brake', 'gear'].includes(k)), revOf = all(/\bR\.(\w+)/g, rev);
 const fakeRev = Object.keys(mock.rev({list: true}).rev), motors = [...java.Engines.matchAll(/add\([A-Z]+, "(\w+)"/g)].map(m => m[1]);
 check(howlSet.length > 12 && !lack(howlSet, fakeRev).length && !lack(fakeRev, howlSet).length && !lack(revOf, howlSet).length, '声浪的设置和现状，三处一样', [...lack(howlSet, fakeRev), ...lack(fakeRev, howlSet), ...lack(revOf, howlSet)].join(' ') || howlSet.length + ' 项');
+const reads = all(/R\.reads\.(\w+)/g, rev);
+check(reads.length === 2 && Object.keys(mock.rev({}).rev.reads).sort().join() === reads.sort().join() && reads.every(k => new RegExp('put\\("reads", .*put\\("' + k + '"').test(java.Howl)), '车上读得到哪些，三处一样', reads.join(' '));
+const asks = all(/hornSheet\('(\w+)'/g, ui + rev), flags = java.TalkHost.slice(java.TalkHost.indexOf('String[] flags'), java.TalkHost.indexOf('String[] flags') + 200);
+check(asks.length === 2 && Object.keys(mock.state().said).sort().join() === asks.sort().join() && asks.every(k => flags.includes('"said_' + k + '"') && java.TalkHost.includes('.put("' + k + '", sp.getBoolean("said_' + k + '"')), '「下次不再提示」都记得住', asks.join(' '));
 const revSets = vm.runInNewContext('(' + rev.match(/var REV_SET = (\[[^;]+\]);/)[1] + ')'), most = k => +java.Howl.match(new RegExp('\\b' + k + ' = in\\(b\\.optInt\\("' + k + '", ' + k + '\\), (\\d+)\\)'))[1];
 check(revSets.length === 5 && revSets.every(s => s[2].length === most(s[0]) + 1), '音效的每一档，原生都认', revSets.map(s => s[1] + ' ' + s[2].length).join('，'));
 check(all(/op: '(\w+)'/g, rev).every(o => java.Howl.includes('op.equals("' + o + '")')) && motors.length === 34 && new Set(motors).size === 34, '发动机 ' + motors.length + ' 台，编号不重复；启动、熄火、换挡都有人接');

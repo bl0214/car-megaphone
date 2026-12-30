@@ -55,7 +55,7 @@ async function shot(name) {
   shaken = true;
   if (await js(`!!document.querySelector('path[d="undefined"]')`)) check(false, name + ' 里有没画的图标');
 }
-function check(ok, what) { console.log((ok ? '  通过  ' : '  失败  ') + what); if (!ok) fails++; }
+function check(ok, what, more) { console.log((ok ? '  通过  ' : '  失败  ') + what + (ok || !more ? '' : '：' + more)); if (!ok) fails++; }
 const doing = d => `[data-do="${d}"]`, text = sel => js(`(document.querySelector(${JSON.stringify(sel)})||{textContent:''}).textContent`);
 /** 让正在放的一直放着。电脑忙的时候，拍张图它就放完了，再点一下就成了重放 */
 const keep = () => js('__mock.d.now=__mock.d.now&&Object.assign({},__mock.d.now);1');
@@ -408,7 +408,7 @@ const STEPS = {
     /* ---- 换到车外 ---- */
     await tap(doing('where:out'));
     await sleep(700);
-    check(/可能损坏/.test(await text('#sheet')) && /歌和人声只从车外喇叭出来/.test(await text('#sheet')) && !await js('S.music'), '换到车外，先说清楚会伤喇叭');
+    check(/音量不宜过高，时间不宜过长，否则会损伤喇叭/.test(await text('#sheet')) && /歌和人声只从车外喇叭出来/.test(await text('#sheet')) && !await js('S.music'), '换到车外，先说清楚会伤喇叭');
     await tap(doing('close'));
     check(await side() === '车内', '取消就还是车内');
     await tap('[data-tab=setup]');
@@ -418,15 +418,15 @@ const STEPS = {
     await sleep(700);
     await shot('sheet-music');
     const b = await js(`[].map.call(document.querySelectorAll('#sheet .foot button'),function(e){return [e.textContent,e.getBoundingClientRect().left]})`);
-    check(b.map(x => x[0]).join() === '取消,我知道风险，打开' && b[0][1] < b[1][1] && !await js('S.music'), '打开前先说清楚会伤喇叭，再点一次才算');
+    check(b.map(x => x[0]).join() === '取消,换到车外' && b[0][1] < b[1][1] && !await js('S.music'), '打开前先说清楚会伤喇叭，再点一次才算');
     await tap(doing('close'));
     check(!await js('__mock.d.set.music_on'), '不打开就还是关着');
     check(/需要确认/.test(await js(`__mock.api.settings({music_on:true}).error`)), '没确认过，原生也不让开');
     await js('__mock.d.music.playing=true');
     await tap(doing('music:1'));
     await sleep(700);
-    await tap(doing('musicOn'));
-    check(await till('S.music') && await m('playing'), '确认以后才换过去，歌接着放');
+    await tap(doing('hornGo'));
+    check(await till('S.music') && await m('playing') && !await js('__mock.d.said.song'), '确认以后才换过去，歌接着放');
     await shot('music-on');
     await tap('[data-tab=song]');
     check(await till(`(document.querySelector('.where .cur')||{}).textContent==='车外'`) && await js(`!!document.querySelector('#mic')&&!document.querySelector('.crew')`), '车外：有「开麦唱」，用车机的麦克风');
@@ -462,10 +462,15 @@ const STEPS = {
     check(await till('!__mock.d.music.playing'), '左下角停止也停歌');
     await tap(doing('where:out'));
     await sleep(700);
-    await tap(doing('musicOn'));
+    await tap(doing('hornSkip'));
+    await tap(doing('hornGo'));
     await till('S.music');
     await tap(doing('where:in'));
     check(await till('!S.music') && !await js(`document.querySelector('#mask').className`), '换回车内不用确认');
+    await tap(doing('where:out'));
+    check(await till('S.music') && !await js(`document.querySelector('#mask').className`) && await js('__mock.d.said.song&&!__mock.d.said.rev'), '勾了「下次不再提示」，下次直接换');
+    await tap(doing('where:in'));
+    await till('!S.music');
     /* 车外喇叭还没适配的车：只能在车内 */
     await js('__mock.d.noext=true;refresh()');
     await till('S.noext');
@@ -531,6 +536,7 @@ const STEPS = {
     await tap(doing('scene:belt'));
     await tap(doing('learn:belt'));
     await shot('sheet-learn-belt');
+    check(!/不用识别/.test(await text('#sheet')) && await text('#sheet .foot .hi') === '开始', '读不到的，直接开始');
     await tap(doing('learnOp:start'));
     await sleep(1300);
     check(/第 [12] 步：(系上安全带|解开)/.test(await text('#sheet')) && !/完成|做完了/.test(await text('#sheet .foot')), '识别：跟着提示做，不用按「完成」');
@@ -553,6 +559,7 @@ const STEPS = {
     check(!await js(`!!document.querySelector('.detail .tell')`), '别的场景没有这句');
     await tap(doing('learn:lock'));
     await shot('sheet-learn');
+    check(/已经能读到，不用识别/.test(await text('#sheet')) && await text('#sheet .foot .hi') === '不识别', '本来就读得到的，先劝一句');
     await js('__mock.d.nolearn=true');
     await tap(doing('learnOp:start'));
     await sleep(1200);
@@ -564,7 +571,7 @@ const STEPS = {
     await sleep(100);
     check(await js('__mock.scene.learned.lock') && !await js(`document.querySelector('#mask').className`), '选一个用上');
     /* 倒车：认不出挡位的车型上 */
-    await js(`__mock.d.nolearn=2;__mock.scene.list.forEach(function(x){if(x.key==='reverse'){x.sig='learn';x.sig_text='无法判断倒挡，需要识别信号'}});api('scene').then(gotScene)`);
+    await js(`__mock.d.nolearn=2;__mock.scene.list.forEach(function(x){if(x.key==='reverse'){x.sig='learn';x.learn='reverse';x.sig_text='无法判断倒挡，需要识别信号'}});api('scene').then(gotScene)`);
     await tap(doing('scene:reverse'));
     check(await text('.detail .top .hi') === '识别倒挡信号' && /无法判断倒挡/.test(await text('.detail .top')), '倒车也有识别按钮，说清楚还没认出倒挡');
     await tap(doing('learn:reverse'));
@@ -1069,14 +1076,16 @@ const STEPS = {
   },
   async learn() {
     await tap('[data-tab=scene]');
-    await sleep(300);
+    await till(`typeof C==='object'&&C&&!!document.querySelector('.detail .top [data-do^="learn:"]')`);
     const names = await js(`C.list.map(function(x){Do.scene(x.key);var b=document.querySelector('.detail .top [data-do^="learn:"]');return x.name+'='+(b?b.textContent:'')})`);
-    check(names.length === 16 && names.every(x => x === '没关好=' || /=(重新)?识别\S+信号$/.test(x)), '十六个场景都能识别', names.join(' '));
+    check(names.length === 16 && names.every(x => /^(没关好|倒车|起步|停车|空挡)=$/.test(x) || /^(?!倒车|起步|停车|空挡).*=(重新)?识别\S+信号$/.test(x)), '挡位读得到就不用识别，别的场景都能识别', names.join(' '));
     await tap(doing('scene:left'));
     await shot('learn-left');
     await tap(doing('learn:left'));
     await tap(doing('learnOp:start'));
     check(await till(`/识别成功，已启用/.test($('#sheet').textContent)`) && await js('__mock.scene.learned.left'), '左转灯也认得出');
+    await js(`goBack();Do.learn('reverse')`);
+    check(/已经能读到，不用识别/.test(await text('#sheet')), '从别处打开识别倒挡，也说一声不用');
     await js('goBack()');
     await tap(doing('scene:low'));
     await tap(doing('learn:low'));
@@ -1596,12 +1605,16 @@ const STEPS = {
     check(await js(`/先点「启动」/.test($('#toast').textContent)`) && await W1('state') === 0, '没启动就踩，告诉他先点「启动」');
     await tap(doing('revStart'));
     check(await till('RV.state===2') && await till(`/停止地狱猫/.test($('#rail').textContent)`) && await js(`$('#stop').className.indexOf('dry')>0`), '启动了，左下角能停；车内响的不用橙色');
+    check(await W1('mode') === 1 && await text('.rr .seg .cur') === '自动', '一开始就是自动挡，踩了油门车速会走');
 
     await still();
     gas = await spot('gas', 0.9);
     const low = await spot('gas', 0.3), brake = await spot('brake', 0.8);
     await feet('touchStart', [Object.assign({id: 0}, gas)]);
     check(await till('__mock.W.gas>0.85&&__mock.W.gas<0.95') && await till('__mock.W.rpm>4500'), '按在哪里就是踩多深，转速跟着上来');
+    const bar = k => js(`(function(){var e=$('.pad.${k} em').getBoundingClientRect(),i=$('.pad.${k} i').getBoundingClientRect();return [Math.round(100-100*i.height/e.height),parseInt($('.pad.${k} s').textContent),e.width]})()`), b1 = await bar('gas');
+    check(b1[0] > 80 && Math.abs(b1[0] - b1[1]) < 6 && b1[2] >= 44, '踏板边上的力度条跟着走，写着百分之 ' + b1[1]);
+    check(await till(`RV.v.spd>20&&RV.v.num>3000`) && await js(`(function(){var s=[].map.call(document.querySelectorAll('.ds text'),function(e){return e.textContent});return s.indexOf(String(RV.v.spd))>=0&&s.indexOf(String(RV.v.num))>=0})()`), '没跟着实车时，车速和转速也算出来写在仪表上');
     await shot('rev-gas');
     await feet('touchMove', [{x: low.x, y: low.y, id: 0}]);
     check(await till('Math.abs(__mock.W.gas-0.3)<0.03'), '按住往下推，收一点油');
@@ -1615,14 +1628,25 @@ const STEPS = {
     await touch('touchEnd');
     check(await till('__mock.W.gas===0'), '松手就收油');
 
-    await tap(doing('revMode:2'));
-    await till('__mock.W.gear===1');
+    await till('__mock.W.kmh<1&&__mock.W.gear===1');
+    const paddle = await js(`[].map.call(document.querySelectorAll('.paddle .btn'),function(e){var r=e.getBoundingClientRect();return e.textContent+':'+(r.width>=180&&r.height>=160)}).join()`);
+    check(paddle === '降挡:true,升挡:true', '自动挡时也有升挡、降挡两个大按钮', paddle);
     await tap(doing('revGear:1'));
+    check(await W1('gear') === 2 && await W1('mode') === 2 && await till(`$('.rr .seg .cur').textContent==='手动'`), '点升挡就换，同时改成手动');
     await tap(doing('revGear:1'));
-    check(await W1('gear') === 3, '手动挡：点加号升挡');
+    check(await W1('gear') === 3, '再点再升');
     await tap(doing('revGear:-1'));
-    check(await W1('gear') === 2, '点减号降挡');
+    check(await W1('gear') === 2, '点降挡退一挡');
     await shot('rev-hand');
+    /* 顶在限转上：断油一秒八次，页面不跟着重画 */
+    await tap(doing('revMode:0'));
+    await js(`window.__n=0;window.__p=V.rev.paint;V.rev.paint=function(){window.__n++;return window.__p.apply(this,arguments)}`);
+    gas = await spot('gas', 0.95);
+    await feet('touchStart', [Object.assign({id: 0}, gas)]);
+    await till('RV.v.cut'); await js('window.__n=0'); await sleep(1500);
+    check(await js('RV.v.cut===1&&window.__n<=3'), '顶在限转上，页面不会一直重画', '1.5 秒重画 ' + await js('window.__n') + ' 次');
+    await touch('touchEnd');
+    await js('V.rev.paint=window.__p');
 
     await tap(doing('revCars'));
     const n = await js(`document.querySelectorAll('#sheet .say').length`), want = await js(`__CARS.length`);
@@ -1651,22 +1675,38 @@ const STEPS = {
     await js('closeSheet()'); await sleep(200);
 
     await tap(doing('revOut:1'));
-    check(/可能损坏车外喇叭/.test(await sheet()) && !await W1('out'), '换到车外先说清楚');
+    check(/音量不宜过高，时间不宜过长，否则会损伤喇叭/.test(await sheet()) && !await W1('out'), '换到车外先说清楚');
     await shot('rev-out');
     await sleep(700);
     await tap('#sheet .foot ' + doing('close'));
     check(!await W1('out'), '点取消就不换');
     await tap(doing('revOut:1')); await sleep(700);
-    await tap(doing('revSure'));
+    await tap(doing('hornGo'));
     check(await W1('out') === true && await till(`$('#stop').className.trim()==='live'`) && await till(`!!$('.rr [data-lvl=rev_out]')`), '确认了才换到车外，左下角变橙色，音量也分开调');
     await shot('rev-outside');
     const [vx, vy] = await at('.rr [data-lvl=rev_out]');
     await touch('touchStart', vx + 60, vy); await sleep(60); await touch('touchEnd');
     check(await till('__mock.W.volOut!==5') && await W1('vol') === 7, '只改车外的音量');
 
+    await tap(doing('revOut:0')); await till('!__mock.W.out'); await tap(doing('revOut:1')); await sleep(300);
+    check(!!await sheet() && !await js(`$('#sheet .tick').classList.contains('on')`), '没勾「下次不再提示」，下次还问');
+    await tap(doing('hornSkip')); check(await till(`$('#sheet .tick').classList.contains('on')`), '能勾上「下次不再提示」');
+    await shot('rev-out-skip');
+    await tap(doing('hornGo')); await till('__mock.W.out');
+    await tap(doing('revOut:0')); await till('!__mock.W.out'); await tap(doing('revOut:1'));
+    check(await till('__mock.W.out') && !await sheet() && await js('__mock.d.said.rev&&!__mock.d.said.song'), '勾过就直接换，唱歌的还照样问');
+
+    await js('__mock.W.real={kmh:43,brake:1,lever:4,gear:3,gas:0}');
     await tap('.rr ' + doing('revFollow:1'));
-    check(await till('__mock.W.mode===3') && !await W1('out') && await till(`getComputedStyle($('.pads')).display==='none'`) && /跟着实际车速/.test(await text('.pace')), '跟随车速：踏板收起来，自动换回车内');
+    check(await till('__mock.W.mode===3') && !await W1('out') && await till(`$('.pads').className==='pads see'`) && /车速、刹车、挡位从车上读取/.test(await text('.pace')) && !await js(`!!$('.paddle .btn')`), '跟随车速：自动换回车内，踏板只给看，写明哪些是车上读的');
+    check(await till(`RV.v.brake>0.95&&RV.v.gear===3&&RV.v.spd===43`) && (await bar('brake'))[1] > 95, '车上的刹车、挡位、车速照着显示');
     await shot('rev-follow');
+    gas = await spot('gas', 0.9);
+    await touch('touchStart', gas.x, gas.y); await sleep(80); await touch('touchEnd');
+    check(await js('RV.gas===0'), '跟随车速时踩屏幕没用');
+    let sign = '';
+    for (const k of [1, 2, 3]) { await js(`__mock.W.real={kmh:0,brake:0,lever:${k},gear:${k === 2 ? 1 : 0},gas:0}`); await till(`RV.v.lever===${k}`); sign += await js('dGear(RV.v)'); }
+    check(sign === 'PRN', 'P、R、N 照挡杆写', sign);
     await tap('[data-tab=scene]'); await sleep(300);
     check(await W1('state') === 2 && /停止/.test(await text('#rail')), '跟着车速的，离开这一页接着响');
     await tap('[data-tab=rev]'); await till(`!!$('.ds.on')`);
@@ -1693,6 +1733,9 @@ const STEPS = {
     check(await till('RV.state===2'), '开着车可以跟随车速');
     await see('pace=0');
     check(/读不到车速/.test(await text('.rr')) && !await js(`!!$('.rr .sw')`), '读不到车速的车，说清楚');
+    await see('reads=0');
+    await tap('.rr ' + doing('revFollow:1'));
+    check(await till(`$('.pads').className==='pads see one'`) && /^车速从车上读取/.test(await text('.pace')) && await js(`getComputedStyle($('.pad.brake')).display`) === 'none', '只读得到车速的车：不放刹车，也写明白');
     await see('rev=1');
     await js('__mock.d.talk.on=true');
     check(await till(`/先不出声/.test($('.rm .tip').textContent)`), '麦克风开着时说明为什么没声音');
@@ -1702,6 +1745,41 @@ const STEPS = {
     check(await till(`/正在接通车外/.test($('.rm .tip').textContent)`), '以后只说正在接通');
     await js('__mock.W.wait=0');
     check(await till(`!$('.rm .tip').textContent`), '接通了就不说了');
+  },
+  /* 顶在限转上（一秒断油八次）、收油放炮时，大块的东西不能跟着一闪一闪 */
+  async calm() {
+    await go('http://127.0.0.1:' + HTTP + '/?bg=0', '[data-tab]'); await tap('[data-tab=rev]'); await till(`!!$('.ds.on')`);
+    const r = await js(`new Promise(function(done){
+      var ids=LOOKS.map(function(x){return x[0]}),E=RL.filter(function(x){return x.id==='hellcat'})[0],box=document.createElement('div'),C=Node1.prototype.css,A=Node1.prototype.a,log=null,T=0,out={};
+      box.style.cssText='position:fixed;left:0;top:0;width:1536px;height:980px;z-index:99';document.body.appendChild(box);
+      function hear(n,k,v){if(!log||!/opacity|fill|stroke$|display|visibility|color|background/.test(k))return;var e=log.get(n);if(!e)log.set(n,e={});(e[k]=e[k]||[]).push([T,v])}
+      Node1.prototype.css=function(k,v){if(this.was['_'+k]!==String(v))hear(this,k,v);return C.call(this,k,v)};
+      Node1.prototype.a=function(k,v){if(this.was[k]!==String(v))hear(this,k,v);return A.call(this,k,v)};
+      /* 来回变了几次：透明度差两成以上才算一次，颜色变一次算一次。返回最忙的那一秒 */
+      function flips(l,k){var at=[],most=0,op=/opacity/.test(k),last=op?+l[0][1]:0,way=0;
+        l.forEach(function(x){if(!op){at.push(x[0]);return}var v=+x[1];if(Math.abs(v-last)>=0.2){var w=v>last?1:-1;if(w!==way){at.push(x[0]);way=w}last=v}else if(way&&(v-last)*way>0)last=v});
+        at.forEach(function(t,i){var n=0;for(var j=i;j<at.length&&at[j]<t+1;j++)n++;most=Math.max(most,n)});return most}
+      (function next(i){
+        if(i===ids.length){Node1.prototype.css=C;Node1.prototype.a=A;box.remove();return done(out)}
+        var d=dashOpen(box,ids[i],E,function(){
+          var v=revNew([2,E.cut,0,0,90,80,0,0,100,0,0],0),bad=[];log=new Map();
+          for(var f=0;f<330;f++){T=f/60;var up=T>3,cut=!up&&Math.floor(T*16)%2;
+            revStep(v,[2,up?Math.max(E.idle,E.cut-(T-3)*1500):E.cut-cut*170,Math.round(900+(up?-60*(T-3):40*T)),2,up?0:cut?40:95,up?10:80,cut,Math.floor(T*(up?12:5)),up?0:100,0,0],1/60);d.draw(v)}
+          log.forEach(function(e,n){var r=n.el.getBoundingClientRect(),big=r.width*r.height/1536/980;if(big<0.02)return;for(var k in e){var m=flips(e[k],k);if(m>5)bad.push(k+' 一秒 '+m+' 次，占 '+Math.round(big*100)+'%：'+n.el.outerHTML.slice(0,70))}});
+          log=null;out[ids[i]]=bad;d.drop();setTimeout(function(){next(i+1)},0)});
+      })(0)})`);
+    for (const id of Object.keys(r)) check(!r[id].length, id + '：断油、放炮时大块的东西不闪', r[id].slice(0, 3).join(' | '));
+    check(Object.keys(r).length >= 13, '每一套都看过');
+    /* 踩油门、换挡、每秒问一次状态的时候，页面不能把图重新装一遍，重装会白一下 */
+    await tap(doing('revStart'));
+    check(await till('RV.state===2'), '启动了');
+    await sleep(600);
+    await js(`window.__new={};window.__eye=new MutationObserver(function(l){l.forEach(function(m){[].forEach.call(m.addedNodes,function(x){if(x.nodeType===1){var k=m.target.getAttribute('class')||m.target.tagName;__new[k]=(__new[k]||0)+1}})})});__eye.observe($('.rm'),{childList:true,subtree:true})`);
+    const [gx, gy] = await at('[data-pad=gas]');
+    await touch('touchStart', gx, gy - 80); await sleep(1500); await touch('touchEnd'); await sleep(500);
+    await tap(doing('revGear:1')); await js('refresh()'); await sleep(1200);
+    const born = await js('__eye.disconnect();__new');
+    check(!Object.keys(born).length, '踩油门、换挡、刷新状态，仪表都不重新装', JSON.stringify(born));
   },
   /* 每套仪表配每台发动机，几种宽窄、几种样子：画得出来，没有算坏的数，字体里都有这些字 */
   async dash() {
@@ -1717,8 +1795,8 @@ const STEPS = {
           var E=jobs[i][0];box.style.width=jobs[i][1]+'px';box.style.height='980px';box.style.right='auto';i++;
           var d=dashOpen(box,'${id}',E,function(){
             var base=state(3),t=0;base.name=E.name;
-            [{on:0,rpm:0,kmh:0,gear:0,load:0,boost:0,gas:0},{on:1,rpm:220,gear:0},{on:2,rpm:E.idle,kmh:0,gear:0,load:4,boost:0,gas:0},{rpm:E.red*0.7,kmh:E.fast*0.4,gear:2},{rpm:E.cut,kmh:E.fast,gear:E.gears,cut:1,flash:1,g:1.6,lat:-1.3},{rpm:E.cut*1.1,kmh:E.fast*1.1,gear:9,g:-1.6,lat:1.3,brake:1,best:0,mute:16,launch:4,shift:2}].forEach(function(x){
-              for(var k=0;k<4;k++){t+=0.4;var v=Object.assign({},base,x,{t:t,dist:t*40,dt:0.016});try{var a=performance.now();d.draw(v);slow=Math.max(slow,performance.now()-a);all+=performance.now()-a}catch(e){bad[E.id+' '+(e.stack||e).slice(0,200)]=1}}
+            [{on:0,rpm:0,kmh:0,gear:0,load:0,boost:0,gas:0},{on:1,rpm:220,gear:0},{on:2,rpm:E.idle,kmh:0,gear:0,load:4,boost:0,gas:0},{rpm:E.red*0.7,kmh:E.fast*0.4,gear:2},{rpm:E.cut,kmh:E.fast,gear:E.gears,cut:1,flash:1,g:1.6,lat:-1.3},{rpm:E.cut*1.1,kmh:E.fast*1.1,gear:9,g:-1.6,lat:1.3,brake:1,best:0,mute:16,launch:4,shift:2},{rpm:E.idle,kmh:0,gear:0,lever:1},{rpm:E.idle*1.2,kmh:7,gear:1,lever:2}].forEach(function(x){
+              for(var k=0;k<4;k++){t+=0.4;var v=Object.assign({},base,x,{t:t,dist:t*40,way:t*30,dt:0.016});v.lim=v.cut?1:0;v.pop=v.puff=v.flash;v.num=Math.round(v.rpm/10)*10;v.spd=Math.round(v.kmh);try{var a=performance.now();d.draw(v);slow=Math.max(slow,performance.now()-a);all+=performance.now()-a}catch(e){bad[E.id+' '+(e.stack||e).slice(0,200)]=1}}
               var h=box.innerHTML.match(/[^"<>]{0,40}(?:NaN|undefined|Infinity)[^"<>]{0,20}/);if(h)bad[E.id+' '+h[0]]=1;
               [].forEach.call(box.querySelectorAll('text,tspan,div'),function(e){var s='';[].forEach.call(e.childNodes,function(c){if(c.nodeType===3)s+=c.data});if(s.trim()){var f=getComputedStyle(e).fontFamily;words[f]=(words[f]||'');for(var c=0;c<s.length;c++)if(words[f].indexOf(s[c])<0)words[f]+=s[c]}});
             });
@@ -1901,10 +1979,10 @@ const STEPS = {
     await js(`__mock.d.set.music_on=true;__mock.join('小米 14 Ultra',118);__mock.join('Mate 60',96);refresh()`);
     await sleep(200);
     /* 带冒号的是弹层：开在哪一页、怎么打开 */
-    const SHEET = {'talk:takes': 'Do.takes()', 'talk:phone': 'Do.phone()', 'talk:in': `Do.phone('in')`, 'scene:car': `Do.scene('')`, 'scene:learn': `Do.learn('reverse')`, 'scene:low': `Do.learn('low')`, 'scene:book': 'Do.book()', 'scene:auto': `Do.scene('auto')`, 'scene:autonew': 'Do.autoNew(3)', 'scene:autoown': `Do.autoNew(1);setTimeout(function(){Do.autoSet('when:place')},100)`, 'scene:autopick': 'Do.autoNew();Do.autoPick()', 'scene:autosnd': `Do.autoNew(3);Do.autoPick()`, 'setup:mind': `mindPull().then(Do.mindSet)`, 'setup:wake': 'Do.wake()', 'setup:pick': 'Do.bgPick()', 'setup:edit': `Do.bgTake('/storage/U/1/竖着拍的.jpg');setTimeout(function(){Do.bgFit('0');Do.bgFill('color')},350)`,
+    const SHEET = {'talk:takes': 'Do.takes()', 'talk:phone': 'Do.phone()', 'talk:in': `Do.phone('in')`, 'scene:car': `Do.scene('')`, 'scene:learn': `Do.learn('reverse')`, 'scene:own': `Do.learn('lock')`, 'scene:low': `Do.learn('low')`, 'scene:book': 'Do.book()', 'scene:auto': `Do.scene('auto')`, 'scene:autonew': 'Do.autoNew(3)', 'scene:autoown': `Do.autoNew(1);setTimeout(function(){Do.autoSet('when:place')},100)`, 'scene:autopick': 'Do.autoNew();Do.autoPick()', 'scene:autosnd': `Do.autoNew(3);Do.autoPick()`, 'setup:mind': `mindPull().then(Do.mindSet)`, 'setup:wake': 'Do.wake()', 'setup:pick': 'Do.bgPick()', 'setup:edit': `Do.bgTake('/storage/U/1/竖着拍的.jpg');setTimeout(function(){Do.bgFit('0');Do.bgFill('color')},350)`,
       'talk:edit': 'Do.homeEdit()', 'scene:unlock': `Do.scene('unlock')`, 'setup:use': `pullCars().then(function(){Do.carSee('stock')})`, 'setup:out': 'Do.carOut()', 'setup:shop': 'Do.carShop()', 'setup:file': 'Do.carPick()',
       'song:pick': `closeSheet();Do.pickSheet();Do.abc('L')`, 'song:ways': `M.cut=true;M.voices=2;waySheet()`, 'song:wait': `closeSheet();api('music/queue',{op:'add',id:'m1'});api('music/queue',{op:'add',id:'m2'});songPull(false);Do.shelf('wait')`, 'song:big': `api('music/play',{id:'m3'});songPull(false);Do.big()`, 'song:in': `__mock.d.set.music_on=false;refresh();songPull(false)`,
-      'rev:cars': 'Do.revCars()', 'rev:looks': 'Do.revLooks()', 'rev:sound': 'Do.revSound()', 'rev:out': 'revOutSheet()', 'rev:hand': `closeSheet();revSet('mode',2)`, 'rev:follow': `revSet('mode',3)`, 'rev:lock': `__mock.d.locked=true;revSet('mode',0)`, 'rev:wide': `__mock.d.locked=false;Do.revWide()`};
+      'rev:cars': 'Do.revCars()', 'rev:looks': 'Do.revLooks()', 'rev:sound': 'Do.revSound()', 'rev:out': `Do.revOut('1')`, 'rev:hand': `closeSheet();revSet('mode',2)`, 'rev:follow': `revSet('mode',3)`, 'rev:lock': `__mock.d.locked=true;revSet('mode',0)`, 'rev:wide': `__mock.d.locked=false;Do.revWide()`};
     for (let i = 1; i <= 6; i++) SHEET['setup:step' + i] = `guideOpen();for(var i=1;i<${i};i++)guideGo(1)`;
     for (const t of ['talk', 'sound', 'sfx', 'song', 'rev', 'scene', 'setup', 'voice', 'phone', 'horn', 'key', 'cars', 'look', 'mind', 'gen', 'about'].concat(Object.keys(SHEET))) {
       if (SHEET[t]) { await js(`GD.on&&guideGo('end');goBack()`); await sleep(60); await tap(`[data-tab=${t.split(':')[0]}]`); await sleep(250); if (t === 'setup:edit') { await js('Do.bgPick()'); await sleep(400); } await js(SHEET[t] + ';1'); await sleep(500); }

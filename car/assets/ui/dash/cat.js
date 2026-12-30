@@ -95,7 +95,7 @@ LOOK.cat = {
     var mood = -1, hold = 0, wait = 0, show = [0, 0, 0, 0, 0], flick = 0;
 
     /* ---- 数字 ---- */
-    var n1 = D.svg(L - 110, Y + 95, 220, 110, 1), rpm = n1.el('text', {x: L, y: Y + 152, 'text-anchor': 'middle', 'font-family': 'Fredoka', 'font-size': 50, fill: INK});
+    var n1 = D.svg(L - 110, Y + 95, 220, 110, 1), rpm = n1.el('text', {x: L, y: Y + 155, 'text-anchor': 'middle', 'font-family': 'Fredoka', 'font-size': 62, fill: INK});
     s.add('<text x="' + L + '" y="' + (Y + 184) + '" text-anchor="middle" font-family="Fredoka" font-size="27" fill="#a77d8b">' + R.unit + ' r/min</text>');
     var n2 = D.svg(Q - 115, Y - 80, 230, 140, 1), kmh = n2.el('text', {x: Q, y: Y + 34, 'text-anchor': 'middle', 'font-family': 'Fredoka', 'font-size': 122, fill: '#e2607f'});
     D.svg(Q - 100, Y + 40, 200, 50).add('<text x="' + Q + '" y="' + (Y + 74) + '" text-anchor="middle" font-family="Fredoka" font-size="34" fill="#8a6a77">km/h</text>');
@@ -137,29 +137,29 @@ LOOK.cat = {
       var even = n % 2 === 0 || n < 5, odd = n % 2 === 1 || n < 5;                 // 要紧的每帧都动，别的单双帧轮着来
 
       /* ---- 每一帧：路、草地、路边的东西、小车、指针 ---- */
-      for (i = 0; i < 4; i++) { z = 9 + (((i * 30 - v.dist) % 120) + 120) % 120; y = HY + 4560 / (z + 15); y2 = HY + 4560 / z; strips[i].go(0, 0, y, 1, (y2 - y) / 100); }
+      for (i = 0; i < 4; i++) { z = 9 + (((i * 30 - v.way) % 120) + 120) % 120; y = HY + 4560 / (z + 15); y2 = HY + 4560 / z; strips[i].go(0, 0, y, 1, (y2 - y) / 100); }
       var o = dRoad(road, v);
       if (even) lay(o);                                                            // 边线弯得慢，隔一帧算一次
-      rib.a('d', marks(o, v.dist, 3.52, 0.23, 3.4, 7, 48)); seam.a('d', marks(o, v.dist, 1.25, 0.09, 4, 9, 58));
+      rib.a('d', marks(o, v.way, 3.52, 0.23, 6, 12, 48)); seam.a('d', marks(o, v.way, 1.25, 0.09, 6, 14, 58));
       for (i = 0; i < things.length; i++) {
-        p = things[i]; k = Math.ceil((v.dist + 7 - p.i * STEP) / (STEP * LOT)); z = p.i * STEP + k * STEP * LOT - v.dist; h = p.i + k * LOT;
+        p = things[i]; k = Math.ceil((v.way + 7 - p.i * STEP) / (STEP * LOT)); z = p.i * STEP + k * STEP * LOT - v.way; h = p.i + k * LOT;
         if (h !== p.h) { p.h = h; p.p.css('zIndex', 90000 - h % 80000); } else if (z > 50 && (n + i) % 4 || p.out && (n + i) % 2) continue;        // 远的动得慢，四帧挪一次；两边的隔一帧
         k = o.at((h % 2 ? 1 : -1) * ((p.low ? 4.7 : 5.6) + (h * 7 % 5) * 0.7 + p.out), z);
         p.p.go(0, k[0], k[1], 912 / z * p.big).fade(z < 12 ? (z - 7) / 3 : (STEP * LOT - z) / 40);
       }
       /* 小车：跟着路，弯里侧一点，一直在颠 */
-      var bob = run ? Math.sin(t * 13) * (0.7 + fast * 1.6) + Math.sin(t * 47) * (0.3 + v.load * 0.006) : 0, lean = dLim(v.lat, -1.5, 1.5), cx = o.at(0, 14)[0] + lean * 9, wig = v.launch ? Math.sin(t * 21) : 0;     // 弹射起步前：压低，左右晃
+      var bob = run ? Math.sin(t * 13) * (0.7 + fast * 1.2) : 0, lean = dLim(v.lat, -1.5, 1.5), cx = o.at(0, 14)[0] + lean * 9, wig = v.launch ? Math.sin(t * 12) : 0;     // 弹射起步前：压低，左右晃
       wheels.go(0, cx, 0);
       car.go(-lean * 3.2 + wig * 1.8, cx + wig * 4, bob + (v.launch ? 5 : dLim(v.g, -1.5, 1.5) * 3), v.launch ? 1.03 : undefined, v.launch ? 0.965 : undefined);
       if (v.brake) { stop1.go(-lean * 3.2, cx, bob).fade(1); stop2.go(-lean * 3.2, cx, bob).fade(1); } else { stop1.fade(0); stop2.fade(0); }
       var a = at(v.rpm, R.most), c = at(v.kmh, K.most);
-      fish.go(a + (v.cut ? Math.sin(t * 90) * 1.4 : 0)); wand.go(c);
+      fish.go(a); wand.go(c);
 
       /* ---- 单帧：糖豆、数字、下面一排 ---- */
       if (odd) {
         cover1.a('d', a > B - 1.5 ? '' : dArc(L, Y, 205, a + 1.5, B)); cover2.a('d', c > B - 1.5 ? '' : dArc(Q, Y, 205, c + 1.5, B));
-        rpm.say(Math.round(v.rpm / 10) * 10);
-        kmh.say(Math.round(v.kmh));
+        rpm.say(v.num);
+        kmh.say(v.spd);
         gasBar.a('width', Math.round(28 + 194 * dLim(v.gas, 0, 1)));
         airBar.a('width', Math.round(28 + 194 * dLim((blow ? v.boost : v.load) / 100, 0, 1)));
         peak.say(Math.round(v.peak));
@@ -195,8 +195,8 @@ LOOK.cat = {
       /* 放炮抖耳朵，平时隔一会儿也动一下 */
       if (t - flick > 5.2 || t < flick) flick = t;
       k = t - flick < 0.4 ? Math.sin((t - flick) * 32) * 5 * (1 - (t - flick) / 0.4) : 0;
-      for (i = 0; i < 4; i++) ears[i][0].go(ears[i][1] * (24 + v.flash * (7 + 8 * Math.sin(t * 60 + i))) + (i % 3 ? 0 : k));
-      k = v.flash * 14 * Math.sin(t * 60) + (mood === 4 ? 16 : 0) + (mood ? 0 : 8) + (v.launch ? 26 : 0);
+      for (i = 0; i < 4; i++) ears[i][0].go(ears[i][1] * (24 + v.flash * (7 + 6 * Math.sin(t * 15 + i))) + (i % 3 ? 0 : k));
+      k = v.flash * 9 * Math.sin(t * 15) + (mood === 4 ? 16 : 0) + (mood ? 0 : 8) + (v.launch ? 26 : 0);
       ear1.go(-13 - k); ear2.go(13 + k);
 
       h = n >> 1;
@@ -206,13 +206,13 @@ LOOK.cat = {
         if (Math.abs(sway - was0) > 0.3) { was0 = sway; hills.go(0, sway, 0); }
         if (D.wide) { roll = near(roll, dLim(v.lat, -1.2, 1.2) * 46, dt * 20); kit.go(roll * -0.05, 0, 0); nap.go(0, 0, 0, 1, 1 + 0.012 * Math.sin(t * 1.5)); }
       } else {
-        glow1.fade(run ? 0.06 + r * r * 0.8 + (v.cut ? 0.15 * Math.sin(t * 40) : 0) + (v.launch ? 0.3 + 0.2 * Math.sin(t * 9) : 0) : 0); glow2.fade(run ? fast * fast * 0.7 : 0);
+        glow1.fade(run ? 0.06 + r * r * 0.8 + 0.1 * v.lim + (v.launch ? 0.3 + 0.2 * Math.sin(t * 9) : 0) : 0); glow2.fade(run ? fast * fast * 0.7 : 0);
         if (D.wide) { yarn.go(roll * 1.27, roll, 0); tail.go(Math.sin(t * (2 + r * 3)) * 9); }
       }
       sail.go(spin % 360, was0, 0);
       i = h % 3; p = (phase + i / 3) % 1;
       puffs[i].go(0, cx + (i % 2 ? 34 : -34) * (1 + p * 0.5), CY - 8 + p * 26 - p * p * 34, 0.16 + p * (0.34 + r * 0.3 + (v.launch ? 0.5 : 0))).fade(run ? (1 - p) * (0.75 + v.flash * 0.25) : 0);
-      for (i = 0; i < 6; i++) if (v.flash < 0.02) burst[i].fade(0); else { p = 1 - v.flash; k = (i * 60 + v.shots * 37) * Math.PI / 180; burst[i].go(i * 50 + p * 160, cx + (i % 2 ? 34 : -34) + Math.cos(k) * p * 96, CY - 14 + Math.sin(k) * p * 52 - p * 20, 0.3 + v.flash * 0.75).fade(v.flash * 1.6); }
+      for (i = 0; i < 6; i++) if (v.puff < 0.02) burst[i].fade(0); else { p = 1 - v.puff; k = (i * 60 + v.shots * 37) * Math.PI / 180; burst[i].go(i * 50 + p * 160, cx + (i % 2 ? 34 : -34) + Math.cos(k) * p * 96, CY - 14 + Math.sin(k) * p * 52 - p * 20, 0.3 + v.puff * 0.75).fade(v.puff * 1.6); }
       /* 高兴了冒星星和爱心 */
       if (happy < 0.02) for (i = 0; i < 6; i++) joy[i].fade(0);
       else for (i = h % 2; i < 6; i += 2) { p = (t * 0.7 + i * 0.377) % 1; k = (i % 3 - 1) * 92 + (i < 3 ? L : Q); joy[i].go(Math.sin(t * 3 + i) * 24, k + Math.sin(p * 6 + i) * 14, 214 - p * 130 - (i % 2) * 14, 0.45 + 0.55 * Math.sin(p * Math.PI)).fade(happy * Math.sin(p * Math.PI) * 1.2); }
