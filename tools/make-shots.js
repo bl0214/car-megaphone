@@ -236,11 +236,9 @@ const S = {
   /** 仪表的小样，「选仪表」那张单子用的，存到 car/assets/ui/dash/。不是说明里的图，要点名才拍 */
   async see() {
     const with_ = {yellow: ['f458', .8], track: ['gt3', .9], retro: ['supra', .72], grid: ['m5', .7], pixel: ['evo', .8],
-      unicorn: ['mecha', .82], zeon: ['gt3r', .84], gundam: ['volt', .74], eva: ['mecha', .76],
-      visor: ['jet', .8], aegis: ['gt350', .8],
-      tourbillon: ['zonda', .78], bull: ['v12bull', .82], f1wheel: ['f1v12', .86], forza: ['cgt', .82], initial: ['ae86', .82],
-      warp: ['ship', .78], tron: ['volt', .76], cyber: ['r35', .78], fighter: ['jet', .78], matrix: ['h2r', .8],
-      persona: ['f458', .78], manga: ['s15', .84], arcade: ['f40', .78], astral: ['zonda', .76]};
+      unicorn: ['mecha', .82], zeon: ['gt3r', .84], aegis: ['gt350', .8], visor: ['jet', .8],
+      bull: ['v12bull', .82], tourbillon: ['zonda', .78], f1wheel: ['f1v12', .86], initial: ['ae86', .82],
+      manga: ['s15', .84], cyber: ['r35', .78], warp: ['ship', .78], astral: ['zonda', .76]};
     await open(CAR, 'dash.html?id=yellow', 1960, 980, .27);
     for (const [id, name] of await js('LOOKS')) {
       const [eng, k] = with_[id];

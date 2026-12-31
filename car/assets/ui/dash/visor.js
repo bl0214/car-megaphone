@@ -1,72 +1,61 @@
-/* 纳米战甲：AR 头盔全息目镜 HUD + 旋转光学虹膜 + 动态锁定准星 */
+/* 机甲少女：右侧银发全息蓝翼动漫女机师立绘 + 左侧旋转光学虹膜 HUD */
 LOOK.visor = {
-  pics: ['visor-bg', 'visor-iris', 'visor-lock'], fonts: ['Chakra', 'Oxanium'], tone: '#020810',
+  pics: ['visor-bg', 'visor-iris'], fonts: ['Chakra', 'Oxanium'], tone: '#030812',
   make: function (D) {
     var E = D.E, R = D.rev, blow = E.turbo || E.blower, i;
-    var CX = 0, CY = 500, RAD = 304, A0 = -132, A1 = 132;
-    var CYAN = '#36eeff', GOLD = '#ffd25a', RED = '#ff3850', WHT = '#eefbff', DIM = '#74b4cc';
-    function word(x, y, t, z, f, a) { return '<text x="' + x + '" y="' + y + '" font-family="H" font-weight="700" font-size="' + (z || 24) + '" fill="' + (f || DIM) + '"' + (a ? ' text-anchor="' + a + '"' : '') + '>' + t + '</text>'; }
+    var CX = -370, CY = 435, RAD = 246, A0 = -132, A1 = 132;
+    var CYAN = '#36eeff', GOLD = '#ffd25a', RED = '#ff3858', WHT = '#eefbff', DIM = '#8ecae0';
+    function word(x, y, t, z, f, a) { return '<text x="' + x + '" y="' + y + '" font-family="H" font-weight="700" font-size="' + (z || 22) + '" fill="' + (f || DIM) + '"' + (a ? ' text-anchor="' + a + '"' : '') + '>' + t + '</text>'; }
     function txt(x, y, t, z, f, a, fm) { return '<text x="' + dNum(x) + '" y="' + dNum(y) + '" font-family="' + (fm || 'Oxanium') + '" font-size="' + z + '" fill="' + f + '" text-anchor="' + (a || 'middle') + '">' + t + '</text>'; }
     function memo(fn) { var was; return function (x) { if (x !== was) { was = x; fn(x); } }; }
 
-    D.pic('visor-bg', 0, 500);
-    [-190, 1000].forEach(function (y) { D.div(-1400, y, 2800, 190, 'background:#020810'); });
+    /* 全幅超宽银发机甲少女原画（人物与蓝晶光翼完整占据右侧，左侧为深邃星空舰桥窗） */
+    D.pic('visor-bg', 0, 500, {s: 1.25});
+    [-190, 1000].forEach(function (y) { D.div(-1400, y, 2800, 190, 'background:#030812'); });
 
-    /* 中央全息虹膜校准环（GPU 旋转）+ 追踪 G 值的半透锁定准星（GPU 平移） */
-    var iris = D.part('visor-iris', CX, CY, 360, 360, 1);
-    var lock = D.part('visor-lock', 0, 0, 60, 60, 0.72).fade(0.68);
+    /* 左侧旋转全息光学虹膜（纯 GPU 旋转，零消耗！） */
+    var iris = D.part('visor-iris', CX, CY, 360, 360, 0.8);
 
-    /* 静态 AR 标尺与左右悬浮全息栏 */
+    /* 左侧透明全息弧表 + 底部数据卡（右侧 +10..+750 100% 留给动漫机甲少女！） */
     var s = D.svg(-750, 0, 1500, 1000), h = '';
+    h += '<circle cx="' + CX + '" cy="' + CY + '" r="264" fill="rgba(4,16,30,0.62)"/>';
     var aRed = A0 + (A1 - A0) * dLim(R.red / R.most, 0, 1);
-    h += '<path d="' + dArc(CX, CY, RAD, A0, A1) + '" fill="none" stroke="#0c2d42" stroke-width="22"/>';
-    h += '<path d="' + dArc(CX, CY, RAD, aRed, A1) + '" fill="none" stroke="' + RED + '" stroke-opacity=".45" stroke-width="22"/>';
+    h += '<path d="' + dArc(CX, CY, RAD, A0, A1) + '" fill="none" stroke="rgba(54,238,255,0.18)" stroke-width="20"/>';
+    h += '<path d="' + dArc(CX, CY, RAD, aRed, A1) + '" fill="none" stroke="' + RED + '" stroke-opacity=".46" stroke-width="20"/>';
     for (i = 0; i <= R.n; i++) {
-      var a = A0 + (A1 - A0) * i / R.n, p = dAt(CX, CY, RAD - 42, a);
-      h += txt(p[0], p[1] + 9, R.say(i), 26, i * R.each >= R.red ? RED : CYAN);
+      var a = A0 + (A1 - A0) * i / R.n, p = dAt(CX, CY, RAD - 38, a);
+      h += txt(p[0], p[1] + 8, R.say(i), 24, i * R.each >= R.red ? RED : CYAN);
     }
-    h += txt(CX, CY + 54, 'KM/H', 28, GOLD) + txt(CX, CY - 134, R.unit + ' RPM', 20, DIM);
+    h += word(-710, 74, E.name, 32, WHT) + word(-710, 108, E.brief, 20, CYAN);
+    h += txt(CX, CY + 48, 'KM/H', 26, GOLD) + txt(CX, CY - 114, R.unit + ' RPM', 19, DIM);
 
-    /* 顶部弧形眉骨区标题 */
-    h += word(-520, 118, E.name, 28, WHT) + word(520, 118, E.brief, 22, CYAN, 'end');
-
-    /* 左侧悬浮 AR 窗：战甲能量核心与踏板 */
-    h += word(-694, 268, '能量核心', 26, GOLD) + txt(-420, 268, 'ARC CORE', 18, CYAN, 'end');
-    h += '<path d="M-694 288H-420" stroke="' + CYAN + '" stroke-opacity=".4" stroke-width="1.5"/>';
-    var LROWS = [['推进油门', 376], ['气动制动', 514], [blow ? (E.turbo ? '涡轮增压' : '机械增压') : '进气增压', 652]];
-    LROWS.forEach(function (r) {
-      h += word(-694, r[1], r[0], 22, WHT) + '<rect x="-694" y="' + (r[1] + 18) + '" width="272" height="18" rx="4" fill="#082436" stroke="' + CYAN + '" stroke-opacity=".45" stroke-width="1.5"/>';
-    });
-
-    /* 右侧悬浮 AR 窗：飞行战术遥测 */
-    h += word(422, 268, '战术遥测', 26, GOLD) + txt(694, 268, 'HUD LINK', 18, CYAN, 'end');
-    h += '<path d="M422 288H694" stroke="' + CYAN + '" stroke-opacity=".4" stroke-width="1.5"/>';
-    h += word(422, 366, '核心出力', 22, DIM) + word(422, 470, '峰值转速', 22, DIM) + word(422, 574, '零百加速', 22, DIM) + word(422, 678, '飞行过载', 22, DIM) + word(422, 748, '航程', 22, DIM);
+    /* 左下悬浮透明玻璃信息板 */
+    h += '<rect x="-712" y="758" width="690" height="184" rx="18" fill="rgba(4,18,34,0.76)" stroke="' + CYAN + '" stroke-opacity=".55" stroke-width="2"/>';
+    h += word(-684, 804, '油门', 22, CYAN) + word(-684, 858, '制动', 22, RED) + word(-684, 912, blow ? (E.turbo ? '涡轮' : '增压') : '进气', 22, GOLD);
+    [788, 842, 896].forEach(function (yy) { h += '<rect x="-624" y="' + yy + '" width="224" height="16" rx="8" fill="rgba(255,255,255,0.12)"/>'; });
+    h += word(-366, 806, '峰值转速', 20, DIM) + word(-182, 806, '零百加速', 20, DIM) + word(-366, 892, '离心载荷', 20, DIM) + word(-182, 892, '巡航里程', 20, DIM);
     s.add(h);
 
-    /* 中央全息弧 + 读数 + 挡位 */
-    var cSvg = D.svg(-350, 160, 700, 680, 1);
-    cSvg.add('<defs><linearGradient id="vsg" x1="-300" y1="680" x2="300" y2="280" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#36eeff"/><stop offset=".68" stop-color="#ffd25a"/><stop offset="1" stop-color="#ff3850"/></linearGradient></defs>');
-    var revArc = cSvg.el('path', {fill: 'none', stroke: 'url(#vsg)', 'stroke-width': 22});
-    var spdTxt = cSvg.el('text', {x: CX, y: CY + 14, 'text-anchor': 'middle', 'font-family': 'Chakra', 'font-size': 184, fill: WHT, style: 'font-feature-settings:"tnum"'});
-    var rpmTxt = cSvg.el('text', {x: CX, y: CY - 166, 'text-anchor': 'middle', 'font-family': 'Oxanium', 'font-size': 38, fill: CYAN});
-    var gearRing = cSvg.el('rect', {x: -54, y: CY + 96, width: 108, height: 82, rx: 14, fill: 'rgba(6,32,52,0.85)', stroke: GOLD, 'stroke-width': 3});
-    var gearTxt = cSvg.el('text', {x: CX, y: CY + 160, 'text-anchor': 'middle', 'font-family': 'Chakra', 'font-size': 64, fill: GOLD});
-    var statTxt = cSvg.el('text', {x: CX, y: CY + 220, 'text-anchor': 'middle', 'font-family': 'H', 'font-weight': 700, 'font-size': 22, fill: CYAN}).say('目标锁定');
+    /* 动态图层 */
+    var dyn = D.svg(-740, 130, 820, 830, 1);
+    dyn.add('<defs><linearGradient id="vsg" x1="-610" y1="620" x2="-120" y2="260" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#36eeff"/><stop offset=".68" stop-color="#ffd25a"/><stop offset="1" stop-color="#ff3858"/></linearGradient></defs>');
+    var revArc = dyn.el('path', {fill: 'none', stroke: 'url(#vsg)', 'stroke-width': 20});
+    var spdTxt = dyn.el('text', {x: CX, y: CY + 12, 'text-anchor': 'middle', 'font-family': 'Chakra', 'font-size': 164, fill: WHT, style: 'font-feature-settings:"tnum"'});
+    var rpmTxt = dyn.el('text', {x: CX, y: CY - 142, 'text-anchor': 'middle', 'font-family': 'Oxanium', 'font-size': 32, fill: CYAN});
+    var gearBox = dyn.el('rect', {x: CX - 50, y: CY + 82, width: 100, height: 74, rx: 14, fill: 'rgba(6,30,52,0.9)', stroke: GOLD, 'stroke-width': 3});
+    var gearTxt = dyn.el('text', {x: CX, y: CY + 142, 'text-anchor': 'middle', 'font-family': 'Chakra', 'font-size': 58, fill: GOLD});
+    var statTxt = dyn.el('text', {x: CX, y: CY + 194, 'text-anchor': 'middle', 'font-family': 'H', 'font-weight': 700, 'font-size': 22, fill: CYAN}).say('星翼同步');
 
-    /* 左侧能量条 */
+    var peakVal = dyn.el('text', {x: -366, y: 850, 'font-family': 'Oxanium', 'font-size': 36, fill: WHT});
+    var bestVal = dyn.el('text', {x: -182, y: 850, 'font-family': 'Oxanium', 'font-size': 36, fill: CYAN});
+    var gVal = dyn.el('text', {x: -366, y: 930, 'font-family': 'Oxanium', 'font-size': 32, fill: GOLD});
+    var distVal = dyn.el('text', {x: -182, y: 930, 'font-family': 'Oxanium', 'font-size': 32, fill: WHT});
+
     var bars = [
-      D.div(-692, 396, 268, 14, 'background:linear-gradient(90deg,#18b8e8,#36eeff);border-radius:3px;transform-origin:0 50%;will-change:transform'),
-      D.div(-692, 534, 268, 14, 'background:linear-gradient(90deg,#cc1838,#ff4a68);border-radius:3px;transform-origin:0 50%;will-change:transform'),
-      D.div(-692, 672, 268, 14, 'background:linear-gradient(90deg,#d89618,#ffd25a);border-radius:3px;transform-origin:0 50%;will-change:transform')
+      D.div(-624, 788, 224, 16, 'background:linear-gradient(90deg,#18b8e8,#36eeff);border-radius:8px;transform-origin:0 50%;will-change:transform'),
+      D.div(-624, 842, 224, 16, 'background:linear-gradient(90deg,#cc1838,#ff4a68);border-radius:8px;transform-origin:0 50%;will-change:transform'),
+      D.div(-624, 896, 224, 16, 'background:linear-gradient(90deg,#d89618,#ffd25a);border-radius:8px;transform-origin:0 50%;will-change:transform')
     ];
-    var sideSvg = D.svg(-710, 320, 1420, 480, 1);
-    var lPcts = [376, 514, 652].map(function (y) { return sideSvg.el('text', {x: -422, y: y, 'text-anchor': 'end', 'font-family': 'Oxanium', 'font-size': 28, fill: CYAN}); });
-    var pwrVal = sideSvg.el('text', {x: 694, y: 372, 'text-anchor': 'end', 'font-family': 'Chakra', 'font-size': 46, fill: GOLD});
-    var peakVal = sideSvg.el('text', {x: 694, y: 474, 'text-anchor': 'end', 'font-family': 'Oxanium', 'font-size': 38, fill: WHT});
-    var bestVal = sideSvg.el('text', {x: 694, y: 578, 'text-anchor': 'end', 'font-family': 'Oxanium', 'font-size': 38, fill: CYAN});
-    var gVal = sideSvg.el('text', {x: 694, y: 682, 'text-anchor': 'end', 'font-family': 'Oxanium', 'font-size': 38, fill: GOLD});
-    var distVal = sideSvg.el('text', {x: 694, y: 752, 'text-anchor': 'end', 'font-family': 'Oxanium', 'font-size': 32, fill: WHT});
 
     var setSpd = memo(function (n) { spdTxt.say(n); });
     var setRpm = memo(function (n) { rpmTxt.say(n); });
@@ -76,31 +65,22 @@ LOOK.visor = {
     return function (v) {
       var rk = dLim(v.rpm / R.most, 0, 1), u = v.rpm / R.red, dt = dLim(v.dt, 0, 0.05);
       revArc.a('d', rk > 0.008 ? dArc(CX, CY, RAD, A0, A0 + (A1 - A0) * rk) : '');
-
-      rot = (rot + (7 + 48 * rk) * dt) % 360;
+      rot = (rot + (8 + 50 * rk) * dt) % 360;
       iris.go(rot);
-      /* 目标准星平滑跟踪当前加速度矢量 */
-      lock.go(0, dLim(v.lat * 110, -145, 145), 500 + dLim(v.g * 90, -125, 125));
 
       setSpd(v.spd); setRpm(v.num); setGear(dGear(v));
       var hot = u > 0.92 || v.lim > 0.2;
-      gearRing.a('stroke', hot ? RED : GOLD);
-      statTxt.say(v.lim > 0.2 ? '核心过载' : v.launch ? '全推力弹射' : hot ? '升挡建议' : v.on ? '全息巡航' : '战甲休眠').a('fill', hot ? RED : CYAN);
+      gearBox.a('stroke', hot ? RED : GOLD);
+      statTxt.say(v.lim > 0.2 ? '核心过载' : v.launch ? '全推力弹射' : hot ? '升挡建议' : v.on ? '星翼同步' : '待机中').a('fill', hot ? RED : CYAN);
 
-      var air = dLim((blow ? v.boost : v.load) / 100, 0, 1);
       bars[0].go(0, 0, 0, Math.max(0.01, dLim(v.gas, 0, 1)), 1);
       bars[1].go(0, 0, 0, Math.max(0.01, dLim(v.brake, 0, 1)), 1);
-      bars[2].go(0, 0, 0, Math.max(0.01, air), 1);
-      lPcts[0].say(Math.round(v.gas * 100) + '%');
-      lPcts[1].say(Math.round(v.brake * 100) + '%');
-      lPcts[2].say(Math.round(air * 100) + '%');
+      bars[2].go(0, 0, 0, Math.max(0.01, dLim((blow ? v.boost : v.load) / 100, 0, 1)), 1);
 
-      var pwr = v.on ? Math.min(200, Math.round(28 + rk * 72 + v.load * 0.45)) : 0;
-      pwrVal.say(pwr + '%').a('fill', pwr > 110 ? RED : GOLD);
       peakVal.say(Math.round(v.peak));
       bestVal.say(v.best ? v.best.toFixed(1) + 's' : '--');
-      gVal.say(Math.hypot(v.g, v.lat).toFixed(2) + ' G');
-      distVal.say((v.dist / 1000).toFixed(v.dist < 1e4 ? 2 : 1) + ' km');
+      gVal.say(Math.hypot(v.g, v.lat).toFixed(2) + 'G');
+      distVal.say((v.dist / 1000).toFixed(v.dist < 1e4 ? 2 : 1) + 'km');
     };
   }
 };
