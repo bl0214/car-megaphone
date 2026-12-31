@@ -8,9 +8,9 @@
  */
 var LOOKS = [
   ['yellow', '黄盘跑车'], ['track', '赛道'], ['retro', '八零'], ['grid', '工业'], ['pixel', '像素'],
-  ['unicorn', '白翼高达'], ['zeon', '赤红独眼'], ['aegis', '神盾战甲'], ['visor', '机甲少女'],
-  ['bull', '烈焰超跑'], ['tourbillon', '机械超跑'], ['f1wheel', '方程式'], ['initial', '秋名车神'],
-  ['manga', '热血漫画'], ['cyber', '夜城骇客'], ['warp', '星舰跃迁'], ['astral', '星辉剑姬']
+  ['unicorn', '白翼高达'], ['visor', '机甲少女'], ['bull', '烈焰超跑'],
+  ['tourbillon', '机械超跑'], ['f1wheel', '方程式'], ['initial', '秋名车神'],
+  ['manga', '热血漫画'], ['warp', '星舰跃迁']
 ];
 var LOOK = {};
 var D_NS = 'http://www.w3.org/2000/svg', D_IMG = {};

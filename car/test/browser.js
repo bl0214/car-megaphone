@@ -1450,7 +1450,7 @@ const STEPS = {
     await tap(doing('faqToggle:6')); await sleep(100);
     check(/登录密码/.test(await text('.answer')) && /关闭 23 端口/.test(await text('.answer')) && /USB 外接声卡/.test(await text('.answer')), '常见问题说明坦克 500 与 25 款坦克 300 适配原厂喇叭的结论与条件');
     await tap(doing('faqToggle:7')); await sleep(100);
-    check(/2 针无源/.test(await text('.answer')) && /特斯拉/.test(await text('.answer')) && /岚图/.test(await text('.answer')) && /直接并联/.test(await text('.answer')), '常见问题说明更换特斯拉/岚图等车外喇叭的可行方式与避坑');
+    check(/2 针无源/.test(await text('.answer')) && /特斯拉/.test(await text('.answer')) && /VOYAH/.test(await text('.answer')) && /直接并联/.test(await text('.answer')), '常见问题说明更换特斯拉/VOYAH等车外喇叭的可行方式与避坑');
     for (const p of ['voice', 'phone', 'look', 'gen', 'horn', 'ball', 'key', 'faq', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
     check(await js(`[].every.call(document.querySelectorAll('.gifts img'),function(i){return i.naturalWidth>200&&i.offsetWidth>300})&&document.querySelectorAll('.gifts img').length`) === 2 && /自愿打赏/.test(await text('.gifts')) && /提意见/.test(await text('.gifts')) && !/不收费|没有打赏|没有捐赠/.test(await text('.detail')), '致谢：自愿的收款码、提意见的入口都在，看得清');
     await tap(doing('notice')); await sleep(700); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200); check(!await js('sheetPaint'), '看完关得掉');

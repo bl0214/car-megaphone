@@ -396,7 +396,7 @@ const STEPS = {
     await tap(doing('faqToggle:6')); await sleep(100);
     check(/登录密码/.test(await text('.answer')) && /关闭 23 端口/.test(await text('.answer')) && /USB 外接声卡/.test(await text('.answer')), '手机端常见问题说明坦克 500 与 25 款坦克 300 适配原厂喇叭的结论与条件');
     await tap(doing('faqToggle:7')); await sleep(100);
-    check(/2 针无源/.test(await text('.answer')) && /特斯拉/.test(await text('.answer')) && /岚图/.test(await text('.answer')) && /直接并联/.test(await text('.answer')), '手机端常见问题说明更换特斯拉/岚图等车外喇叭的可行方式与避坑');
+    check(/2 针无源/.test(await text('.answer')) && /特斯拉/.test(await text('.answer')) && /VOYAH/.test(await text('.answer')) && /直接并联/.test(await text('.answer')), '手机端常见问题说明更换特斯拉/VOYAH等车外喇叭的可行方式与避坑');
     await tap('.back');
     await tap(doing('page:about')); await sleep(200); await shot('set-about');
     check(await js(`document.querySelector('.gift img').naturalWidth`) > 300 && /自愿打赏/.test(await text('.gift')) && !/不收费|没有打赏|没有捐赠/.test(await text('.scroll')), '致谢：自愿的收款码看得清');
