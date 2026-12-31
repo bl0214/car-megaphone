@@ -147,6 +147,56 @@ public class TellCheck {
         big.delete();
         check(send(big).contains("不存在"), "日志包已经清掉了：叫人重新打包");
         zip.delete();
+
+        System.out.println("== 背景落盘与动态视频重试");
+        File root = java.nio.file.Files.createTempDirectory("backdrop-test").toFile();
+        try {
+            File now = new File(root, "now"), fresh = new File(root, "new"), old = new File(root, "old");
+            now.mkdirs();
+            try (FileOutputStream o = new FileOutputStream(new File(now, "vid.mp4"))) { o.write(new byte[]{0, 0, 0, 24, 'f', 't', 'y', 'p'}); }
+            JSONObject bm = new JSONObject().put("kind", "vid").put("file", "vid.mp4").put("w", 1920).put("h", 1080).put("name", "live.mp4");
+            Backdrop.write(now, bm);
+            check(new File(now, "meta.json").length() > 0 && new File(now, "meta.bak").length() > 0, "背景配置同时写盘并生成 meta.bak 备份");
+            JSONObject gotMeta = Backdrop.read(now);
+            check(gotMeta != null && "vid".equals(gotMeta.optString("kind")), "正常读取动态背景配置");
+
+            /* 模拟断电导致 meta.json 变成 0 字节，应从 meta.bak 自动恢复并修好 meta.json */
+            try (FileOutputStream o = new FileOutputStream(new File(now, "meta.json"))) { /* truncate to 0 */ }
+            gotMeta = Backdrop.read(now);
+            check(gotMeta != null && "vid.mp4".equals(gotMeta.optString("file")) && new File(now, "meta.json").length() > 0, "meta.json 截断为 0 字节时可从 meta.bak 自动恢复并修复");
+
+            /* 模拟视频文件断电截断为 0 字节，不把坏文件当有效背景 */
+            try (FileOutputStream o = new FileOutputStream(new File(now, "vid.mp4"))) { /* truncate to 0 */ }
+            check(Backdrop.read(now) == null, "视频文件为空（0 字节）时拒绝误认");
+
+            /* 模拟切换背景中途断电：now 丢失但 old 完好，启动 recover 自动还原 old */
+            old.mkdirs();
+            try (FileOutputStream o = new FileOutputStream(new File(old, "vid.mp4"))) { o.write(new byte[]{1, 2, 3, 4}); }
+            Backdrop.write(old, new JSONObject().put("kind", "vid").put("file", "vid.mp4").put("w", 1280).put("h", 720).put("name", "prev.mp4"));
+            gotMeta = Backdrop.recover(now, old);
+            check(gotMeta != null && "prev.mp4".equals(gotMeta.optString("name")) && !old.exists() && new File(now, "vid.mp4").length() == 4, "切换中途断电时从 old 目录自动恢复原背景");
+
+            /* 正常 swapDir 原子切换 */
+            fresh.mkdirs();
+            try (FileOutputStream o = new FileOutputStream(new File(fresh, "vid.mp4"))) { o.write(new byte[]{9, 8, 7, 6, 5}); }
+            Backdrop.write(fresh, new JSONObject().put("kind", "vid").put("file", "vid.mp4").put("w", 1920).put("h", 1080).put("name", "next.mp4"));
+            Backdrop.swapDir(fresh, now, old);
+            gotMeta = Backdrop.read(now);
+            check(gotMeta != null && "next.mp4".equals(gotMeta.optString("name")) && !fresh.exists() && !old.exists(), "swapDir 完整切入新背景并清理旧目录");
+
+            /* 动态视频失败退避重试间隔 */
+            check(Backdrop.nextRetryDelay(0) == 1500L && Backdrop.nextRetryDelay(1) == 3000L
+                    && Backdrop.nextRetryDelay(2) == 6000L && Backdrop.nextRetryDelay(3) == 12000L
+                    && Backdrop.nextRetryDelay(4) == -1L, "动态视频播放失败按 1.5s→3s→6s→12s 退避重试且有上限");
+        } finally {
+            for (File sub : new File[]{new File(root, "now"), new File(root, "new"), new File(root, "old")}) {
+                File[] fs = sub.listFiles();
+                if (fs != null) for (File f : fs) f.delete();
+                sub.delete();
+            }
+            root.delete();
+        }
+
         System.out.println(bad == 0 ? "全部通过" : bad + " 项失败");
         System.exit(bad == 0 ? 0 : 1);
     }

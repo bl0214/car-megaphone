@@ -38,6 +38,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.concurrent.locks.ReentrantLock;
@@ -67,7 +68,7 @@ public final class Backdrop {
     private final String key;
     /** 铺满整个窗口，状态栏、导航栏底下也有 */
     private final boolean whole;
-    private final File now, fresh, plain;
+    private final File now, fresh, prevDir, plain;
     /** 没换过的时候，有没有自带的可铺。替车机收拾背景的那一份没有 */
     private final boolean stock;
     private final Ear ear;
@@ -82,6 +83,10 @@ public final class Backdrop {
     private volatile Under under;
     private volatile boolean dark = true;
 
+    /** 动态视频播放失败后的退避重试间隔（毫秒）：车机刚开机或 360 环视占解码器时自动恢复 */
+    static final long[] RETRY_MS = {1500L, 3000L, 6000L, 12000L};
+    static long nextRetryDelay(int attempt) { return attempt >= 0 && attempt < RETRY_MS.length ? RETRY_MS[attempt] : -1L; }
+
     /**
      * @param key   放在哪个目录，也是界面取小图的地址
      * @param stock 没换过就铺自带的
@@ -95,10 +100,15 @@ public final class Backdrop {
         File d = new File(app.getFilesDir(), key);
         now = new File(d, "now");
         fresh = new File(d, "new");
+        prevDir = new File(d, "old");
         plain = new File(d, "plain");
         wipe(fresh);
-        meta = read(now);
+        meta = recover(now, prevDir);
         bare = plain.exists();
+        if (meta != null) {
+            Log.i(TAG, "已加载自定义背景: " + meta.optString("kind") + " " + meta.optInt("w") + "x" + meta.optInt("h")
+                    + " file=" + new File(now, meta.optString("file")).length() + "B");
+        }
     }
 
     public boolean on() { return meta != null || stock && !bare; }
@@ -213,32 +223,38 @@ public final class Backdrop {
         synchronized (this) {
             JSONObject m = swap ? read(fresh) : meta == null ? null : new JSONObject(meta.toString());
             if (m == null) throw new IOException(swap ? "请重新选择" : "请先选图片");
-            if (swap) {
-                wipe(now);
-                if (!fresh.renameTo(now)) throw new IOException("保存失败，请重试");
-                bare(false);
-            }
             for (String k : new String[]{"cx", "cy"}) if (g.has(k)) m.put(k, Math.max(-50, Math.min(50, g.optDouble(k, 0.5))));       // 图缩得很小、放在边上时，会超出 0~1
             if (g.has("z")) m.put("z", Math.max(0.02, Math.min(8, g.optDouble("z", 1))));
             if (g.has("show")) m.put("show", Math.max(1, Math.min(10, g.optInt("show", 6))));
             if (g.has("fill")) m.put("fill", g.optString("fill").matches("color|stretch") ? g.optString("fill") : "soft");
             if (g.has("color")) m.put("color", g.optString("color").matches("#[0-9a-fA-F]{6}") ? g.optString("color") : "");
-            write(now, m);
+            if (swap) {
+                write(fresh, m);
+                swapDir(fresh, now, prevDir);
+                bare(false);
+            } else {
+                write(now, m);
+            }
             meta = m;
             seq++;
+            Log.i(TAG, "背景已落盘: " + m.optString("kind") + " " + m.optInt("w") + "x" + m.optInt("h")
+                    + " file=" + new File(now, m.optString("file")).length() + "B");
         }
     }
 
     /** 用户自己的不用了。own = 换回自带的，不然就什么都不铺 */
     public void clear(boolean own) {
-        synchronized (this) { wipe(now); meta = null; bare(!own); seq++; }
+        synchronized (this) { wipe(now); wipe(prevDir); meta = null; bare(!own); seq++; }
         tell();
     }
 
     private void bare(boolean yes) {
         bare = yes;
         if (!yes) plain.delete();
-        else try { plain.getParentFile().mkdirs(); new FileOutputStream(plain).close(); } catch (IOException e) { Log.w(TAG, "没记住不用背景: " + e); }
+        else try {
+            plain.getParentFile().mkdirs();
+            try (FileOutputStream o = new FileOutputStream(plain)) { o.getFD().sync(); }
+        } catch (IOException e) { Log.w(TAG, "没记住不用背景: " + e); }
     }
 
     /** 替车机挑的背景，收拾好、取好景了：要传过去的文件 */
@@ -270,7 +286,11 @@ public final class Backdrop {
         if (b == null) throw new IOException("图片打不开，请换一张 JPG 或 PNG");
         b = upright(fit(b, MOST), turn);
         String file = b.hasAlpha() ? "pic.png" : "pic.jpg";
-        try (OutputStream out = new FileOutputStream(new File(fresh, file))) { b.compress(b.hasAlpha() ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 92, out); }
+        try (FileOutputStream out = new FileOutputStream(new File(fresh, file))) {
+            b.compress(b.hasAlpha() ? Bitmap.CompressFormat.PNG : Bitmap.CompressFormat.JPEG, 92, out);
+            out.flush();
+            out.getFD().sync();
+        }
         m.put("kind", "pic").put("file", file).put("w", b.getWidth()).put("h", b.getHeight());
         return b;
     }
@@ -303,7 +323,11 @@ public final class Backdrop {
             c.drawColor(Color.BLACK);
             c.drawBitmap(b, 0, 0, null);
         }
-        try (OutputStream out = new FileOutputStream(f)) { flat.compress(Bitmap.CompressFormat.JPEG, 88, out); }
+        try (FileOutputStream out = new FileOutputStream(f)) {
+            flat.compress(Bitmap.CompressFormat.JPEG, 88, out);
+            out.flush();
+            out.getFD().sync();
+        }
     }
 
     /** 模糊的一小张，放大了垫在四边 */
@@ -351,7 +375,7 @@ public final class Backdrop {
         Bitmap b;
         if (video(path)) {
             MediaMetadataRetriever r = new MediaMetadataRetriever();
-            try { r.setDataSource(path); b = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC); }
+            try { r.setDataSource(path); b = pickFrame(r); }
             catch (RuntimeException e) { b = null; }
             finally { try { r.release(); } catch (Exception ignore) { } }
         } else {
@@ -376,7 +400,7 @@ public final class Backdrop {
         Bitmap b;
         try {
             r.setDataSource(app, u);
-            b = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            b = pickFrame(r);
         } catch (RuntimeException e) { Log.w(TAG, "视频打不开: " + e); b = null; }
         finally { try { r.release(); } catch (Exception ignore) { } }
         File f = new File(fresh, "vid.mp4");
@@ -385,6 +409,41 @@ public final class Backdrop {
         if (f.length() > FATTEST) throw new IOException("视频太大，请剪短");
         m.put("kind", "vid").put("file", f.getName()).put("w", b.getWidth()).put("h", b.getHeight());
         return b;
+    }
+
+    /** 避开片头第 0 秒纯黑渐变帧，防止解码器短暂忙时首帧垫成黑底 */
+    private static Bitmap pickFrame(MediaMetadataRetriever r) {
+        Bitmap first = r.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        if (first == null || !isDarkFrame(first)) return first;
+        for (long us : new long[]{500000L, 1000000L, 2000000L}) {
+            Bitmap alt = r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+            if (alt == null) continue;
+            if (!isDarkFrame(alt)) {
+                first.recycle();
+                return alt;
+            }
+            alt.recycle();
+        }
+        return first;
+    }
+
+    private static boolean isDarkFrame(Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight();
+        if (w <= 0 || h <= 0) return false;
+        long sum = 0;
+        int max = 0, n = 0;
+        for (int iy = 1; iy <= 8; iy++) {
+            int y = Math.min(h - 1, iy * h / 9);
+            for (int ix = 1; ix <= 8; ix++) {
+                int x = Math.min(w - 1, ix * w / 9);
+                int c = b.getPixel(x, y);
+                int lum = (Color.red(c) * 30 + Color.green(c) * 59 + Color.blue(c) * 11) / 100;
+                sum += lum;
+                if (lum > max) max = lum;
+                n++;
+            }
+        }
+        return n > 0 && sum / n < 12 && max < 24;
     }
 
     /** 只留画面，不重新压缩。有的格式装不进 MP4，就整个抄过来，放的时候静音 */
@@ -420,13 +479,18 @@ public final class Backdrop {
                 out.writeSampleData(track, b, k);
             }
             out.stop();
+            out.release();
+            out = null;
+            syncFile(to);
         } catch (IllegalStateException | IllegalArgumentException e) {
             Log.w(TAG, "只留画面没成，整个抄过来: " + e);
             to.delete();
-            try (InputStream in = app.getContentResolver().openInputStream(u); OutputStream o = new FileOutputStream(to)) {
+            try (InputStream in = app.getContentResolver().openInputStream(u); FileOutputStream o = new FileOutputStream(to)) {
                 byte[] b = new byte[65536];
                 long all = 0;
                 for (int n; (n = in.read(b)) > 0; o.write(b, 0, n)) if ((all += n) > FATTEST) throw new IOException("视频太大，请剪短");
+                o.flush();
+                o.getFD().sync();
             }
         } finally {
             if (out != null) try { out.release(); } catch (RuntimeException ignore) { }
@@ -446,23 +510,102 @@ public final class Backdrop {
 
     // ---------------------------------------------------------------- 存着的
 
-    private static JSONObject read(File d) {
-        try (FileInputStream in = new FileInputStream(new File(d, "meta.json"))) {
+    static JSONObject recover(File now, File old) {
+        JSONObject m = read(now);
+        if (m != null) {
+            wipe(old);
+            return m;
+        }
+        if (old != null && old.isDirectory()) {
+            JSONObject bak = read(old);
+            if (bak != null) {
+                wipe(now);
+                if (old.renameTo(now)) {
+                    Log.w(TAG, "上次切换背景中途断电，已从旧目录恢复");
+                    return bak;
+                }
+            }
+        }
+        wipe(old);
+        if (now != null && now.isDirectory()) {
+            File mf = new File(now, "meta.json"), bf = new File(now, "meta.bak");
+            File[] fs = now.listFiles();
+            Log.w(TAG, "自定义背景目录存在但无法读取: meta=" + (mf.isFile() ? mf.length() : -1)
+                    + "B, bak=" + (bf.isFile() ? bf.length() : -1) + "B, files=" + (fs == null ? 0 : fs.length));
+        }
+        return null;
+    }
+
+    static JSONObject read(File d) {
+        if (d == null || !d.isDirectory()) return null;
+        JSONObject m = readMeta(d, "meta.json");
+        if (m != null) return m;
+        m = readMeta(d, "meta.bak");
+        if (m != null) {
+            Log.w(TAG, "meta.json 损坏或丢失，已从 meta.bak 恢复背景");
+            try { writeAtomic(new File(d, "meta.json"), m.toString().getBytes("UTF-8")); } catch (IOException ignore) { }
+            return m;
+        }
+        return null;
+    }
+
+    private static JSONObject readMeta(File d, String name) {
+        File f = new File(d, name);
+        if (!f.isFile() || f.length() == 0) return null;
+        try (FileInputStream in = new FileInputStream(f)) {
             ByteArrayOutputStream o = new ByteArrayOutputStream();
             byte[] b = new byte[4096];
             for (int n; (n = in.read(b)) > 0; ) o.write(b, 0, n);
             JSONObject m = new JSONObject(o.toString("UTF-8"));
-            return new File(d, m.getString("file")).isFile() && m.getInt("w") > 0 && m.getInt("h") > 0 ? m : null;
-        } catch (Exception e) { return null; }
+            File media = new File(d, m.getString("file"));
+            return media.isFile() && media.length() > 0 && m.getInt("w") > 0 && m.getInt("h") > 0 ? m : null;
+        } catch (Exception e) {
+            Log.w(TAG, "读取背景配置 " + name + " 失败: " + e.getMessage());
+            return null;
+        }
     }
 
-    private static void write(File d, JSONObject m) throws IOException {
-        File t = new File(d, "meta.tmp");
-        try (FileOutputStream o = new FileOutputStream(t)) { o.write(m.toString().getBytes("UTF-8")); }
-        if (!t.renameTo(new File(d, "meta.json"))) throw new IOException("保存失败，请重试");
+    static void write(File d, JSONObject m) throws IOException {
+        byte[] bytes = m.toString().getBytes("UTF-8");
+        writeAtomic(new File(d, "meta.json"), bytes);
+        try { writeAtomic(new File(d, "meta.bak"), bytes); } catch (IOException ignore) { }
+    }
+
+    private static void writeAtomic(File target, byte[] bytes) throws IOException {
+        File t = new File(target.getParentFile(), target.getName() + ".tmp");
+        try (FileOutputStream o = new FileOutputStream(t)) {
+            o.write(bytes);
+            o.flush();
+            o.getFD().sync();
+        }
+        if (!t.renameTo(target)) {
+            if (!target.delete() || !t.renameTo(target)) {
+                t.delete();
+                throw new IOException("保存失败，请重试");
+            }
+        }
+    }
+
+    /** 先移旧目录到 old 再切入 fresh，避免切到一半断电导致新旧背景全丢 */
+    static void swapDir(File fresh, File now, File old) throws IOException {
+        wipe(old);
+        boolean movedOld = now.exists() && now.renameTo(old);
+        if (now.exists() && !movedOld) wipe(now);
+        if (!fresh.renameTo(now)) {
+            if (movedOld && old.exists()) old.renameTo(now);
+            throw new IOException("保存失败，请重试");
+        }
+        wipe(old);
+    }
+
+    private static void syncFile(File f) {
+        if (f == null || !f.isFile()) return;
+        try (RandomAccessFile raf = new RandomAccessFile(f, "rw")) { raf.getFD().sync(); }
+        catch (IOException ignore) { }
     }
 
     private static void wipe(File d) {
+        if (d == null) return;
         File[] a = d.listFiles();
         if (a != null) for (File f : a) f.delete();
         d.delete();
@@ -473,8 +616,20 @@ public final class Backdrop {
     /** 铺背景的那一层，放在网页下面。只在界面线程用 */
     public View view(Context activity) { return under = new Under(activity); }
     public void drop(View v) { if (under == v) { under.stop(); under = null; } }
-    /** 界面看得见了 / 看不见了：看不见时不放视频 */
-    public void seen(boolean yes) { Under u = under; if (u != null) { u.seen = yes; if (yes) u.play(); else u.stop(); } }
+    /** 界面看得见了 / 看不见了：看不见时不放视频；回到前台时重置重试并拉起 */
+    public void seen(boolean yes) {
+        Under u = under;
+        if (u != null) {
+            u.seen = yes;
+            if (yes) {
+                u.retries = 0;
+                main.removeCallbacks(u.retry);
+                u.play();
+            } else {
+                u.stop();
+            }
+        }
+    }
     /** 跟着界面的深浅色压暗或者提亮。自带的白天夜里各一张，跟着换 */
     public void dark(boolean d) {
         boolean swap = d != dark && meta == null && on();
@@ -492,8 +647,9 @@ public final class Backdrop {
         private TextureView screen;
         private MediaPlayer mp;
         private Surface out;
-        private boolean seen;
-        private int turn;
+        private boolean seen, prepared;
+        private int turn, retries;
+        private final Runnable retry = new Runnable() { @Override public void run() { if (seen) play(); } };
 
         Under(Context c) {
             super(c);
@@ -590,42 +746,104 @@ public final class Backdrop {
             }
             if (!screen.isAvailable()) return;
             final MediaPlayer x = mp = new MediaPlayer();
+            prepared = false;
             try {
                 x.setDataSource(new File(now, m.optString("file")).getPath());
                 x.setSurface(out = new Surface(screen.getSurfaceTexture()));
                 x.setLooping(true);
                 x.setVolume(0, 0);
-                x.setOnPreparedListener(new MediaPlayer.OnPreparedListener() { @Override public void onPrepared(MediaPlayer p) { if (mp == p) { place(); p.start(); main.removeCallbacks(rest); main.postDelayed(rest, 300); } } });
+                x.setOnPreparedListener(new MediaPlayer.OnPreparedListener() {
+                    @Override public void onPrepared(MediaPlayer p) {
+                        if (mp != p) return;
+                        prepared = true;
+                        retries = 0;
+                        place();
+                        try {
+                            if (ear == null || !ear.busy()) p.start();
+                            main.removeCallbacks(rest);
+                            main.postDelayed(rest, 300);
+                        } catch (IllegalStateException e) {
+                            Log.w(TAG, "视频启动失败: " + e);
+                            failPlay();
+                        }
+                    }
+                });
+                x.setOnCompletionListener(new MediaPlayer.OnCompletionListener() {
+                    @Override public void onCompletion(MediaPlayer p) {
+                        if (mp != p || !seen) return;
+                        try {
+                            p.seekTo(0);
+                            if (ear == null || !ear.busy()) p.start();
+                        } catch (IllegalStateException e) {
+                            Log.w(TAG, "视频循环续播失败: " + e);
+                            failPlay();
+                        }
+                    }
+                });
                 x.setOnErrorListener(new MediaPlayer.OnErrorListener() {
-                    @Override public boolean onError(MediaPlayer p, int a, int b) { Log.w(TAG, "视频放不了，用第一帧代替: " + a + "/" + b); if (mp == p) stop(); return true; }
+                    @Override public boolean onError(MediaPlayer p, int a, int b) {
+                        Log.w(TAG, "视频放不了，将重试并暂用首帧: " + a + "/" + b);
+                        if (mp == p) failPlay();
+                        return true;
+                    }
                 });
                 x.prepareAsync();
-            } catch (Exception e) { Log.w(TAG, "视频打不开，用第一帧代替: " + e); stop(); }
+            } catch (Exception e) {
+                Log.w(TAG, "视频打不开，将重试并暂用首帧: " + e);
+                failPlay();
+            }
         }
 
         /** 说话时停住，说完接着放 */
         private final Runnable rest = new Runnable() {
             @Override public void run() {
-                if (mp == null) return;
+                if (mp == null || !prepared) return;
                 try {
                     boolean busy = ear != null && ear.busy();
                     if (busy == mp.isPlaying()) { if (busy) mp.pause(); else mp.start(); }
                     main.postDelayed(this, 300);
-                } catch (IllegalStateException e) { stop(); }          // 播放器坏了，剩第一帧
+                } catch (IllegalStateException e) {
+                    Log.w(TAG, "视频播放状态异常，将重试: " + e);
+                    failPlay();
+                }
             }
         };
 
-        void stop() {
-            if (mp != null) { mp.release(); mp = null; }
-            if (out != null) { out.release(); out = null; }
+        private void releasePlayer() {
+            main.removeCallbacks(rest);
+            prepared = false;
+            if (mp != null) { try { mp.release(); } catch (RuntimeException ignore) { } mp = null; }
+            if (out != null) { try { out.release(); } catch (RuntimeException ignore) { } out = null; }
             if (screen != null) { removeView(screen); screen = null; }
+        }
+
+        private void failPlay() {
+            releasePlayer();
+            if (!seen || m == null || !"vid".equals(m.optString("kind"))) return;
+            long delay = nextRetryDelay(retries);
+            if (delay > 0) {
+                retries++;
+                Log.w(TAG, "动态背景将于 " + delay + "ms 后重试（第 " + retries + " 次）");
+                main.removeCallbacks(retry);
+                main.postDelayed(retry, delay);
+            } else {
+                Log.w(TAG, "动态背景重试已达上限，暂用首帧显示");
+            }
+        }
+
+        void stop() {
+            main.removeCallbacks(retry);
+            retries = 0;
+            releasePlayer();
         }
 
         @Override public void onSurfaceTextureAvailable(SurfaceTexture t, int w, int h) { play(); }
         @Override public void onSurfaceTextureSizeChanged(SurfaceTexture t, int w, int h) { place(); }
         @Override public boolean onSurfaceTextureDestroyed(SurfaceTexture t) {
-            if (mp != null) { mp.release(); mp = null; }
-            if (out != null) { out.release(); out = null; }
+            main.removeCallbacks(rest);
+            prepared = false;
+            if (mp != null) { try { mp.release(); } catch (RuntimeException ignore) { } mp = null; }
+            if (out != null) { try { out.release(); } catch (RuntimeException ignore) { } out = null; }
             return true;
         }
         @Override public void onSurfaceTextureUpdated(SurfaceTexture t) { }

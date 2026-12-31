@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
 
     /** 每次打开都查一次有没有新版。自己带用户去了别的页（选文件、系统设置），回来不算重新打开 */
     @Override protected void onStart() { super.onStart(); hub.attach(this, !sent); sent = false; hub.changed(); hub.back.seen(true); }
+    @Override protected void onResume() { super.onResume(); hub.back.seen(true); }
     @Override public void startActivityForResult(Intent i, int code, Bundle o) { sent = true; super.startActivityForResult(i, code, o); }
     @Override protected void onStop() { hub.back.seen(false); hub.detach(this); super.onStop(); }
     @Override protected void onDestroy() { hub.back.drop(under); web.destroy(); super.onDestroy(); }

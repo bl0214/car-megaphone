@@ -1431,7 +1431,7 @@ public class TalkHost {
             if (on) HardKeyBinderMonitor.start(app);
             else { BallTalk.endCurrent(); HardKeyBinderMonitor.stop(); }
         }
-        e.apply();
+        e.commit();
         if (b.has("music_on")) { music.moved(); if (musicOn()) music.warm(); }
         if (b.has("phone")) PhoneLink.get(app).sync();
         if (b.has("ball") || b.has("phone") || b.has("vrkey")) applyBall();

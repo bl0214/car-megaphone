@@ -230,6 +230,8 @@ public class BoardActivity extends Activity {
         beat = SystemClock.elapsedRealtime();
         web.postDelayed(eye, 3000);
         checkStore();
+        /* 回到前台（如退出 360 环视或休眠唤醒）时若动态背景曾因解码器忙停掉，自动重置重试并拉起 */
+        host.back.seen(true);
         /* 从系统的悬浮窗授权页回来时，球在这里补上 */
         host.applyBall();
         FloatBallService.setBallVisible(false);

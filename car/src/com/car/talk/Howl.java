@@ -93,8 +93,8 @@ final class Howl {
         return new JSONObject().put("car", car).put("look", look).put("mode", mode).put("eager", eager).put("pipe", pipe).put("pops", pops).put("turbo", turbo).put("echo", echo).put("vol", vol).put("volOut", volOut);
     }
 
-    /** 记下来。v 是给 load 看的：1.10.2 没有这一项 */
-    private void keep() throws JSONException { sp.edit().putString(KEY, set().put("v", 1).toString()).apply(); }
+    /** 记下来。v 是给 load 看的：1.10.2 没有这一项；用 commit 避免刚切仪表立刻断电丢失 */
+    private void keep() throws JSONException { sp.edit().putString(KEY, set().put("v", 1).toString()).commit(); }
 
     // ---------------------------------------------------------------- 给界面用
 
