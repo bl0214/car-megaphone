@@ -1216,7 +1216,7 @@ const STEPS = {
     await js("mindShow()");
     check(await js(`[].map.call(document.querySelectorAll('.chat .ops .btn'),function(b){return b.textContent}).join()`) === '识别锁车信号,开始试车' && !/操作/.test(await text('.chat')), '说完了，能帮着做的变成按钮');
     await shot('mind-talk');
-    check(/^page ball（悬浮球与按键）/.test(await js('__mock.d.acts')) && !/issue|^page [^\n]*mind/.test(await js('__mock.d.acts')), '只告诉它这一端真的有的操作');
+    check(/^page about（致谢） ball（悬浮球与按键）/.test(await js('__mock.d.acts')) && !/issue|^page [^\n]*mind/.test(await js('__mock.d.acts')), '只告诉它这一端真的有的操作');
     await tap(doing('mindDo:learn lock'));
     check(await till(`/识别锁车信号/.test($('#sheet').textContent)`), '点了就打开识别');
     await js('goBack()');
