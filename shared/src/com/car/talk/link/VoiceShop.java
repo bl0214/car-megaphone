@@ -112,7 +112,8 @@ public final class VoiceShop {
         dir.mkdirs();
         if (dir.getUsableSpace() < all * 2 + (50 << 20)) throw new Down.Bad("存储空间不足，请先清理");
         File part = new File(dir, n + ".part"), f = new File(dir, n);
-        d.get(x.optString("api"), Down.WEB + "releases/download/" + RELEASE + "/" + n, part, all);
+        String tail = "releases/download/" + RELEASE + "/" + n;
+        d.get(part, all, Down.CNB + tail, x.optString("api"), Down.WEB + tail);
         try {
             if (x.optString("sha").length() > 0 && !x.optString("sha").equalsIgnoreCase(Down.sha(part))) throw new Down.Bad("文件校验失败，请重新下载");
             f.delete();
@@ -127,12 +128,16 @@ public final class VoiceShop {
         JSONObject x = shelf == null ? null : shelf.optJSONObject(name);
         if (x != null) return x;
         try {
-            try { shelf = fromApi(new JSONObject(d.text(Down.API + "releases/tags/" + RELEASE))); }
-            catch (IOException | JSONException e) {
+            try { shelf = new JSONObject(d.text(Down.CNB + "releases/download/" + RELEASE + "/voices.json")).getJSONObject("files"); }
+            catch (IOException | JSONException e0) {
                 if (d.quit) throw new Down.Bad("");
-                Log.w(TAG, "接口查不到，换网页那条: " + e);
-                try { shelf = new JSONObject(d.text(Down.WEB + "releases/download/" + RELEASE + "/voices.json")).getJSONObject("files"); }
-                catch (IOException | JSONException e2) { throw e instanceof IOException ? (IOException) e : new Down.Bad("GitHub 返回异常，请稍后再试"); }
+                try { shelf = fromApi(new JSONObject(d.text(Down.API + "releases/tags/" + RELEASE))); }
+                catch (IOException | JSONException e) {
+                    if (d.quit) throw new Down.Bad("");
+                    Log.w(TAG, "接口查不到，换网页那条: " + e);
+                    try { shelf = new JSONObject(d.text(Down.WEB + "releases/download/" + RELEASE + "/voices.json")).getJSONObject("files"); }
+                    catch (IOException | JSONException e2) { throw e instanceof IOException ? (IOException) e : new Down.Bad("GitHub 返回异常，请稍后再试"); }
+                }
             }
         } catch (IOException e) { shelf = null; throw e; }
         x = shelf.optJSONObject(name);

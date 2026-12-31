@@ -17,34 +17,40 @@ import org.json.JSONObject;
 
 /** 在独立的 JVM 里拦下所有 HTTPS。只使用内存中的响应，不能连外网。 */
 public final class DownloadCheck {
-    private static final String API = Down.API + "asset", WEB = Down.WEB + "asset";
+    private static final String API = Down.API + "asset", WEB = Down.WEB + "asset", CNB = Down.CNB + "asset";
     private static final String SHA = "bef57ec7f53a6d40beb640a780a639c83bc29ac8a9816f1fc6c5c6dcd93c4721";
-    private static final AtomicInteger api = new AtomicInteger(), web = new AtomicInteger(), closed = new AtomicInteger();
+    private static final AtomicInteger cnb = new AtomicInteger(), api = new AtomicInteger(), web = new AtomicInteger(), closed = new AtomicInteger();
     private static volatile String mode, range;
     private static volatile CountDownLatch waiting;
 
     private static void setup(String value) {
         mode = value;
         range = null;
-        api.set(0); web.set(0); closed.set(0);
+        cnb.set(0); api.set(0); web.set(0); closed.set(0);
         waiting = new CountDownLatch(1);
     }
 
     private static class Fake extends HttpURLConnection {
+        final String host;
         final boolean primary;
         final String scenario;
         volatile boolean stopped;
         Fake(URL url) {
             super(url);
-            primary = url.getHost().equals("api.github.com");
+            host = url.getHost();
+            primary = host.equals("api.github.com") || host.equals("cnb.cool") && scenarioIsCnbSlow();
             scenario = mode;
-            (primary ? api : web).incrementAndGet();
+            if (host.equals("cnb.cool")) cnb.incrementAndGet();
+            else if (host.equals("api.github.com")) api.incrementAndGet();
+            else web.incrementAndGet();
         }
+        private static boolean scenarioIsCnbSlow() { return "cnb-slow".equals(mode); }
         @Override public void connect() {}
         @Override public boolean usingProxy() { return false; }
         @Override public void disconnect() { stopped = true; closed.incrementAndGet(); }
         @Override public int getResponseCode() {
             range = getRequestProperty("Range");
+            if (host.equals("cnb.cool") && scenario.equals("release")) return 404;
             return scenario.startsWith("range") ? 206 : 200;
         }
         @Override public String getHeaderField(String field) {
@@ -52,7 +58,7 @@ public final class DownloadCheck {
             return null;
         }
         @Override public InputStream getInputStream() throws IOException {
-            if (primary && scenario.equals("slow")) {
+            if ((primary && scenario.equals("slow")) || (host.equals("cnb.cool") && scenario.equals("cnb-slow"))) {
                 waiting.countDown();
                 long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
                 while (!stopped && System.nanoTime() < end) try { Thread.sleep(5); }
@@ -62,8 +68,8 @@ public final class DownloadCheck {
             String bytes = "abcdef";
             if (scenario.startsWith("range")) bytes = "def";
             if (scenario.equals("ignore-truncated")) bytes = "ab";
-            if (scenario.equals("release")) {
-                if (primary) bytes = "{\"tag_name\":\"v1.10.6\",\"assets\":[]}";
+            if (scenario.equals("release") || scenario.equals("cnb-release")) {
+                if (host.equals("api.github.com")) bytes = "{\"tag_name\":\"v1.10.6\",\"assets\":[]}";
                 else bytes = "{\"ver\":\"1.10.6\",\"phone\":{\"name\":\"CarTalk-phone-1.10.6.apk\",\"size\":6,\"sha\":\"" + SHA + "\"}}";
             }
             return new ByteArrayInputStream(bytes.getBytes(StandardCharsets.UTF_8));
@@ -93,8 +99,10 @@ public final class DownloadCheck {
         check(Update.legacy(true, 10801) && !Update.legacy(true, 10810) && !Update.legacy(false, 10801)
                 && !Update.legacy(true, 0), "旧包热更新才提示换包，1.8.1 及已覆盖安装的用户不受影响");
         check(Down.ours(new URL(API)) && Down.ours(new URL("https://release-assets.githubusercontent.com/a"))
+                && Down.ours(new URL(CNB)) && Down.ours(new URL("https://asset.cnb.cool/assets/t/abc"))
                 && !Down.ours(new URL("https://github.com.example.org/a")) && !Down.ours(new URL("http://github.com/a"))
-                && !Down.ours(new URL("https://github.com:8080/a")), "更新只允许官方 HTTPS 地址");
+                && !Down.ours(new URL("https://github.com:8080/a")) && !Down.ours(new URL("https://cnb.cool.example.org/a"))
+                && !Down.ours(new URL("http://cnb.cool/a")) && !Down.ours(new URL("https://cnb.cool:8080/a")), "更新只允许官方和 CNB 镜像 HTTPS 地址");
         File part = File.createTempFile("download-check", ".part");
         try {
             setup("normal");
@@ -116,9 +124,19 @@ public final class DownloadCheck {
             setup("ignore");
             new Down().get("", WEB, part, 6);
             check(text(part).equals("abcdef"), "没有 API 地址且只返回整包也不重复追加");
+            setup("cnb-release");
+            JSONObject cf = Update.find(new Down(), "phone", "1.10.6");
+            check(cf.getString("ver").equals("1.10.6") && cnb.get() == 1 && api.get() == 0 && web.get() == 0, "CNB 镜像畅通时优先走 CNB，不连 GitHub");
+            setup("cnb-slow");
+            Files.write(part.toPath(), new byte[0]);
+            long ct = System.nanoTime();
+            new Down().get(part, 6, CNB, API, WEB);
+            long celapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - ct);
+            check(cnb.get() == 1 && api.get() == 1 && web.get() == 0 && celapsed < 4000 && text(part).equals("abcdef"),
+                    "CNB 首字节卡住时自动回退 GitHub，耗时 " + celapsed + "ms");
             setup("release");
             JSONObject f = Update.find(new Down(), "phone", "1.10.6");
-            check(f.getString("ver").equals("1.10.6") && api.get() == 1 && web.get() == 1, "缺少附件时从官方发布清单取得同版安装信息");
+            check(f.getString("ver").equals("1.10.6") && cnb.get() == 1 && api.get() == 1 && web.get() == 1, "CNB 404 且接口缺少附件时从官方发布清单取得同版安装信息");
             boolean wrong = false;
             try { Update.find(new Down(), "phone", "1.10.7"); } catch (IOException ok) { wrong = true; }
             check(wrong, "指定版本不符时拒绝安装");

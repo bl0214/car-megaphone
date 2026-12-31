@@ -193,3 +193,9 @@ jobs:
           CODE: ${{ needs.version.outputs.code }}
           LAST: ${{ needs.version.outputs.last }}
         run: bash tools/publish.sh dist
+      - name: 同步国内加速镜像（CNB）
+        env:
+          CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          NAME: ${{ needs.version.outputs.name }}
+          LAST: ${{ needs.version.outputs.last }}
+        run: bash tools/sync-cnb.sh dist

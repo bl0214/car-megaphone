@@ -299,12 +299,14 @@ public final class Update {
         ear.changed();
     }
 
-    /** 查指定版本时不动正常更新的进度。两条通路都必须先拿到对应平台的有效附件。 */
+    /** 查指定版本时不动正常更新的进度。优先走国内 CNB 加速通道，不通时自动回退 GitHub 两条官方通路。 */
     static JSONObject find(Down down, final String who, final String tag) throws IOException {
         final boolean latest = tag.isEmpty();
+        String tail = (latest ? "latest/download" : "download/v" + tag) + "/update.json";
+        String cnb = Down.CNB + "releases/" + tail;
         String api = Down.API + "releases/" + (latest ? "latest" : "tags/v" + tag);
-        String web = Down.WEB + "releases/" + (latest ? "latest/download" : "download/v" + tag) + "/update.json";
-        return down.first(api, web, new Down.Request<JSONObject>() {
+        String web = Down.WEB + "releases/" + tail;
+        return down.first(new Down.Request<JSONObject>() {
             @Override public JSONObject read(Down lane, String url) throws IOException {
                 try {
                     JSONObject data = new JSONObject(lane.text(url));
@@ -320,7 +322,7 @@ public final class Update {
                     return r;
                 } catch (JSONException e) { throw new Down.Bad("GitHub 返回异常，请稍后再试"); }
             }
-        });
+        }, cnb, api, web);
     }
 
     private void look() throws IOException {
@@ -372,20 +374,25 @@ public final class Update {
         long size = p.optLong("size");
         if (whole(p)) return verify(f, p);
         if (f.getParentFile().getUsableSpace() < size * 3 + (50 << 20)) throw new Down.Bad("存储空间不足，请先清理");
-        net.get(p.optString("api"), Down.WEB + "releases/download/v" + r.optString("ver") + "/" + p.optString("name"), part, size);
+        String tail = "releases/download/v" + r.optString("ver") + "/" + p.optString("name");
+        net.get(part, size, Down.CNB + tail, p.optString("api"), Down.WEB + tail);
         f.delete();
         if (!part.renameTo(f)) throw new Down.Bad("保存失败，请检查存储空间");
         Log.i(TAG, "下好了 " + f.getName());
         return verify(f, p);
     }
 
-    /** 仓库里的一个文字文件。车机上多半只有接口那条走得通。出错时的话能直接给人看 */
+    /** 仓库里的一个文字文件。优先走国内 CNB 镜像，不通再走 GitHub。出错时的话能直接给人看 */
     public static String repo(String path) throws IOException {
-        try { return Down.text(null, Down.API + "contents/" + path + "?ref=main", "application/vnd.github.raw"); }
-        catch (IOException e) {
-            Log.w(TAG, path + " 接口那条不行: " + e);
-            try { return Down.text(null, "https://raw.githubusercontent.com/" + Down.REPO + "/main/" + path, "text/plain"); }
-            catch (IOException e2) { throw new IOException(Down.say(e)); }
+        try { return Down.text(null, Down.CNB + "git/raw/main/" + path, "text/plain"); }
+        catch (IOException e0) {
+            Log.w(TAG, path + " CNB 那条不行: " + e0);
+            try { return Down.text(null, Down.API + "contents/" + path + "?ref=main", "application/vnd.github.raw"); }
+            catch (IOException e) {
+                Log.w(TAG, path + " 接口那条不行: " + e);
+                try { return Down.text(null, "https://raw.githubusercontent.com/" + Down.REPO + "/main/" + path, "text/plain"); }
+                catch (IOException e2) { throw new IOException(Down.say(e)); }
+            }
         }
     }
 
@@ -498,7 +505,8 @@ public final class Update {
             asset = find(download, who, AppVersion.NAME).optJSONObject(who);
             long size = asset.optLong("size");
             if (app.getCacheDir().getUsableSpace() < size + (10 << 20)) throw new Down.Bad("存储空间不足，请先清理");
-            download.get(asset.optString("api"), Down.WEB + "releases/download/v" + AppVersion.NAME + "/" + target.getName(), tmp, size);
+            String tail = "releases/download/v" + AppVersion.NAME + "/" + target.getName();
+            download.get(tmp, size, Down.CNB + tail, asset.optString("api"), Down.WEB + tail);
         }
         synchronized (copyLock) {
             if (download == null) {

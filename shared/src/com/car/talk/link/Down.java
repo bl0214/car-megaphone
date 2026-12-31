@@ -10,6 +10,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
@@ -26,7 +28,10 @@ import javax.net.ssl.SSLException;
  */
 final class Down {
     private static final String TAG = "Down";
-    static final String REPO = "shimmerjordan/car-megaphone", API = "https://api.github.com/repos/" + REPO + "/", WEB = "https://github.com/" + REPO + "/";
+    static final String REPO = "shimmerjordan/car-megaphone",
+            API = "https://api.github.com/repos/" + REPO + "/",
+            WEB = "https://github.com/" + REPO + "/",
+            CNB = "https://cnb.cool/" + REPO + "/-/";
 
     /** 能直接给人看的原因 */
     static final class Bad extends IOException { Bad(String s) { super(s); } }
@@ -79,41 +84,64 @@ final class Down {
         }
     }
 
-    /** 正常网络只发一个请求。首选入口超过 900ms 还没读到有效内容才同时试另一条，只由胜出的连接写文件。 */
+    /** 正常网络只发一个请求。首选入口失败或超过 900ms 还没读到有效内容才继续试后面的通道，只由胜出的连接写文件。 */
     <T> T first(final String primary, String other, final Request<T> request) throws IOException {
+        return first(request, primary, other);
+    }
+
+    <T> T first(final Request<T> request, String... raw) throws IOException {
         if (quit) throw new Bad("");
-        if (primary.isEmpty() || other.isEmpty()) {
-            final String url = primary.isEmpty() ? other : primary;
+        List<String> urls = new ArrayList<>();
+        for (String u : raw) if (u != null && !u.isEmpty()) urls.add(u);
+        if (urls.isEmpty()) throw new Bad("没有可用的下载地址");
+        if (urls.size() == 1) {
+            final String url = urls.get(0);
             return Net.run(new Net.Job<T>() {
                 @Override public T run() throws IOException { return request.read(Down.this, url); }
             });
         }
-        Down[] lanes = {new Down(), new Down()};
+        Down[] lanes = new Down[urls.size()];
+        for (int i = 0; i < lanes.length; i++) lanes[i] = new Down();
         LinkedBlockingQueue<Attempt<T>> results = new LinkedBlockingQueue<>();
         attempts = lanes;
         Down winner = null;
         try {
-            if (quit) throw new Bad("");
-            new Thread(new Attempt<>(lanes[0], primary, request, results), "download-1").start();
-            Attempt<T> result = null;
-            for (int waited = 0; result == null && !quit && waited < FALLBACK_MS; waited += 100)
-                result = results.poll(100, TimeUnit.MILLISECONDS);
-            if (quit) throw new Bad("");
-            if (result == null || result.error != null) {
-                new Thread(new Attempt<>(lanes[1], other, request, results), "download-2").start();
-                IOException error = result == null ? null : result.error;
-                while (!quit) {
+            int started = 0, failed = 0;
+            IOException lastError = null;
+            while (!quit) {
+                if (started < urls.size()) {
+                    int idx = started++;
+                    new Thread(new Attempt<>(lanes[idx], urls.get(idx), request, results), "download-" + (idx + 1)).start();
+                }
+                Attempt<T> result = null;
+                if (started < urls.size()) {
+                    for (int waited = 0; result == null && !quit && waited < FALLBACK_MS; waited += 100)
+                        result = results.poll(100, TimeUnit.MILLISECONDS);
+                } else {
+                    while (result == null && !quit) result = results.poll(100, TimeUnit.MILLISECONDS);
+                }
+                if (quit) throw new Bad("");
+                if (result == null) continue;
+                if (result.error == null) {
+                    winner = result.lane;
+                    conn = winner.conn;
+                    return result.value;
+                }
+                lastError = result.error;
+                if (++failed >= urls.size()) throw lastError;
+                while (!quit && started == urls.size()) {
                     result = results.poll(100, TimeUnit.MILLISECONDS);
                     if (result == null) continue;
-                    if (result.error == null) break;
-                    if (error != null) throw error;
-                    error = result.error;
+                    if (result.error == null) {
+                        winner = result.lane;
+                        conn = winner.conn;
+                        return result.value;
+                    }
+                    lastError = result.error;
+                    if (++failed >= urls.size()) throw lastError;
                 }
             }
-            if (quit || result == null) throw new Bad("");
-            winner = result.lane;
-            conn = winner.conn;
-            return result.value;
+            throw new Bad("");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new Bad("");
@@ -123,9 +151,16 @@ final class Down {
         }
     }
 
-    /** 断点续传。连续没有进展才退避，两个入口一起失败不用再等六次。 */
+    /** 断点续传。连续没有进展才退避，多个入口轮换首选。 */
     void get(final String api, final String web, final File part, final long size) throws IOException {
+        get(part, size, api, web);
+    }
+
+    void get(final File part, final long size, String... raw) throws IOException {
         if (size <= 0) throw new Bad("下载大小不对，请重新检查更新");
+        List<String> urls = new ArrayList<>();
+        for (String u : raw) if (u != null && !u.isEmpty()) urls.add(u);
+        if (urls.isEmpty()) throw new Bad("没有可用的下载地址");
         if (part.length() > size && !part.delete()) throw new Bad("请检查存储空间");
         done = part.length();
         IOException last = null;
@@ -133,12 +168,14 @@ final class Down {
             if (quit) throw new Bad("");
             final long had = part.length();
             final boolean restart = miss > 0;
+            String[] order = new String[urls.size()];
+            for (int i = 0; i < urls.size(); i++) order[i] = urls.get((i + miss) % urls.size());
             try {
-                Body response = first(miss % 2 == 0 ? api : web, miss % 2 == 0 ? web : api, new Request<Body>() {
+                Body response = first(new Request<Body>() {
                     @Override public Body read(Down lane, String url) throws IOException {
                         return lane.body(url, had, size, restart);
                     }
-                });
+                }, order);
                 pull(response, part);
             } catch (IOException e) {
                 last = e;
@@ -217,11 +254,12 @@ final class Down {
         } finally { response.connection.disconnect(); }
     }
 
-    /** 只连 GitHub 自己的地址，转去别处的一律不跟 */
+    /** 只连 GitHub 和 CNB 镜像自己的地址，转去别处的一律不跟 */
     static boolean ours(URL u) {
         String h = u.getHost();
         return "https".equals(u.getProtocol()) && u.getUserInfo() == null && (u.getPort() == -1 || u.getPort() == 443)
-                && (h.equals("api.github.com") || h.equals("github.com") || h.endsWith(".githubusercontent.com"));
+                && (h.equals("api.github.com") || h.equals("github.com") || h.endsWith(".githubusercontent.com")
+                || h.equals("cnb.cool") || h.endsWith(".cnb.cool"));
     }
 
     /** @param who 谁要的，它能半路断掉；空 = 没有人会来断 */
@@ -259,7 +297,9 @@ final class Down {
     static String text(final Down who, final String url, final String accept) throws IOException {
         return Net.run(new Net.Job<String>() { @Override public String run() throws IOException { return text(open(who, url, accept, 0)); } });
     }
-    String text(String url) throws IOException { return text(this, url, "application/vnd.github+json"); }
+    String text(String url) throws IOException {
+        return text(this, url, url.startsWith(API) ? "application/vnd.github+json" : "application/json, text/plain, */*");
+    }
 
     private static String text(HttpURLConnection c) throws IOException {
         try (InputStream in = c.getInputStream()) {
