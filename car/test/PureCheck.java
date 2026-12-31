@@ -2132,6 +2132,13 @@ public class PureCheck {
         r.to(200);
         check(r.got("lock", "unlock").isEmpty(), "没锁车就插枪、拔枪，锁自己开关了 6 回：一声不响：" + r.out);
 
+        /* 2026-12-31 坦克400 车主上报（R1231-YSCA）：停好车没熄火、人坐在车里，车门锁反复跳，车外误响了几次解锁。
+           防盗一直是 0（没有新的防盗行跟着跳）、转向灯也没闪 */
+        r = new Ride(true).old(60, WARN, theft(0)).old(50, AVAS, DOOR_LOCK + 1).at(2, AVAS, POWER + 2).at(3, AVAS, LEVER + 0);
+        for (int i = 0; i < 4; i++) r.at(20 + i * 15, AVAS, DOOR_LOCK + 3).at(28 + i * 15, AVAS, DOOR_LOCK + 1);
+        r.to(90);
+        check(r.got("lock", "unlock").isEmpty(), "停稳通着电、人在车里，车门锁自己来回跳：防盗、转向灯都没动，一声不响：" + r.out + "（" + r.l.why() + "）");
+
         /* 开后备厢：防盗解除，车门还锁着；关上又设上 */
         r = new Ride(true).old(60, WARN, theft(2)).old(60, AVAS, DOOR_LOCK + 1).at(1, AVAS, POWER + 0);
         r.at(10, WARN, theft(0)).at(12, HMI, warn(1, 0, 0, 0, 4)).at(40, HMI, warn(0, 1, 1, 0, 2)).at(45, WARN, theft(2)).to(60);
