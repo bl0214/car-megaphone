@@ -104,8 +104,9 @@
   /* 手机替车机下音色，下好当成一个文件传过去；没连着就先存着，连上了再传 */
   var voiceWant = '', shop = car.fakeShop(function (id) { var use = voiceWant === id; if (use) voiceWant = ''; packed(id, use); }, function () { me(); });
   function packed(id, use) {
-    var x = (window.__VOICES || []).filter(function (v) { return v.id === id; })[0], j = {id: ++no, up: true, kind: 'pack', name: x ? x.name : '54 个音色', size: x ? x.size : 30457280, done: 0, state: 'hold', why: '', say: '', tap: true, open: false};
-    j.then = function () { car.gotVoice(id); if (use) car.d.set.say_who = id; j.say = '已导入' + (x ? '音色：' + x.name : ' 54 个音色'); };
+    var total = (window.__VOICES || []).length || 76;
+    var x = (window.__VOICES || []).filter(function (v) { return v.id === id; })[0], j = {id: ++no, up: true, kind: 'pack', name: x ? x.name : total + ' 个音色', size: x ? x.size : 30457280, done: 0, state: 'hold', why: '', say: '', tap: true, open: false};
+    j.then = function () { car.gotVoice(id); if (use) car.d.set.say_who = id; j.say = '已导入' + (x ? '音色：' + x.name : ' ' + total + ' 个音色'); };
     if (d.phase === 'on') { j.state = 'run'; run(j, j.then); } else { d.jobs.push(j); me(); }
   }
   setInterval(function () { if (d.phase === 'on') d.jobs.forEach(function (j) { if (j.state === 'hold') { d.jobs = d.jobs.filter(function (x) { return x !== j; }); j.state = 'run'; run(j, j.then); } }); }, 300);

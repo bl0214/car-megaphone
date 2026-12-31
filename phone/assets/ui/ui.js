@@ -384,7 +384,7 @@ function songShow() {
   if (tab === 'talk') V.talk.paint(); else if (tab === 'sound' && kind === 'song') V.sound.paint();
   pickPaint();
 }
-function again() { if (tab === 'sound') V.sound.paint(); if (sheetPaint) sheetPaint(); }
+function again() { if (tab === 'sound') V.sound.paint(); if (tab === 'setup' && (!page || page === 'one' || page === 'fx')) V.setup.paint(); if (sheetPaint) sheetPaint(); }
 
 function tile(ref, name, extra) {
   var playing = S.now && S.now.id === ref;
@@ -411,9 +411,13 @@ V.sound = {
     if (kind === 'say') {
       var own = S.sounds.filter(function (x) { return x.voice; }), groups = {}, order = [];
       SAY.list.forEach(function (x) { if (!x.group) return; if (!groups[x.group]) { groups[x.group] = []; order.push(x.group); } groups[x.group].push(x); });
-      put($('.scroll'), (own.length ? '<div class="sub"><span>我的，长按可以改名、删除、存到手机</span></div><div class="says">' + own.map(function (x) { return tile('lib:' + x.id, x.name, span(x.dur) + ' 秒'); }).join('') + '</div>' : '')
-        + order.map(function (g, i) {
-          return '<div class="sub"><span>' + g + '</span>' + (i ? '' : SAY.voice ? '<button data-do="voices">' + esc(voiceName()) + '，换一个</button>' : '<button data-do="who:' + (SAY.who === 'f' ? 'm' : 'f') + '">' + (SAY.who === 'f' ? '女声' : '男声') + '，换一个</button>') + '</div><div class="says">'
+      var vcard = SAY.voice
+        ? '<button class="vbar" data-do="voices"><div class="vic">' + svg('swap') + '</div><div class="vm"><div class="vt b cut">内置音频音色：' + esc(voiceName() || '普通话 女声') + '</div><div class="vd cut">热门拟人、趣味角色和各地口音</div></div><span class="vg">换音色</span></button>'
+        : '<button class="vbar" data-do="who:' + (SAY.who === 'f' ? 'm' : 'f') + '"><div class="vic">' + svg('swap') + '</div><div class="vm"><div class="vt b cut">内置音频音色：' + (SAY.who === 'f' ? '普通话 女声' : '普通话 男声') + '</div><div class="vd cut">点一下切换男声或女声</div></div><span class="vg">换一个</span></button>';
+      put($('.scroll'), vcard
+        + (own.length ? '<div class="sub"><span>我的，长按可以改名、删除、存到手机</span></div><div class="says">' + own.map(function (x) { return tile('lib:' + x.id, x.name, span(x.dur) + ' 秒'); }).join('') + '</div>' : '')
+        + order.map(function (g) {
+          return '<div class="sub"><span>' + g + '</span></div><div class="says">'
             + groups[g].map(function (x) { return tile('say:' + x.id, x.name, esc(x.text)); }).join('') + '</div>';
         }).join(''));
     } else if (kind === 'sfx') {
@@ -641,7 +645,7 @@ var GLYPH = {lock: svg('lock'), unlock: svg('unlock'), ajar: svg('ajar'), belt: 
 function scene() { return C.list.filter(function (x) { return x.key === scenePick; })[0]; }
 
 V.setup = {
-  open: function () { $('#view').innerHTML = '<div class="head"></div><div class="scroll"></div><div class="askbar"></div>'; if (on()) pullSetup(); },
+  open: function () { $('#view').innerHTML = '<div class="head"></div><div class="scroll"></div><div class="askbar"></div>'; if (on()) { pullSetup(); if (!SAY.list.length) pullSay(); } },
   timer: function () {
     if (page === 'up') { if (Q.up.phone.state || Q.up.car.state || Q.jobs.length) pull(); return; }
     if (page === 'mind') mindPull();
@@ -667,7 +671,8 @@ V.setup = {
 var P = {
   root: function () {
     var c = on();
-    return row('连接', '', c ? esc(Q.car) : '未连接', 'page:link')
+    return row('致谢，提意见', '支持作者、进群交流与反馈', '', 'page:about')
+      + row('连接', '', c ? esc(Q.car) : '未连接', 'page:link')
       + '<div class="sub"><span>手机当话筒</span></div>'
       + set('播放方式', Q.defer ? '最响，没有回声，晚几秒' : '比说话晚一两秒，音量大时可能有回声', seg('me.defer', Q.defer ? 1 : 0, [[0, '边说边播'], [1, '说完再播']]))
       + set('「一直开着」的收音距离', ['只收贴近手机的声音，适合车里人多或开着窗', '正常说话都能收到', '小声也能收到，适合安静时'][Q.sense], seg('me.sense', Q.sense, [[0, '近'], [1, '适中'], [2, '远']]))
@@ -675,12 +680,12 @@ var P = {
       + row('「一直开着」时屏幕常亮', '关闭后锁屏也能用', sw('me.awake', Q.awake))
       + '<div class="sub"><span>车机</span></div>'
       + (!c || !U ? '<div class="note">' + (c ? '正在读取' : '连上车机后，可以在这里改车机的设置。') + '</div>'
-        : row('音量和音质', '', '喊话 ' + S.vol.talk + (U.hd.way ? '，高清' : ''), 'page:loud')
+        : row('音量和音质', '', '喊话 ' + S.vol.talk + (U.hd.way ? '，高清' : ''), 'page:loud') + (SAY.voice ? row('内置音频音色', '方言、拟人和趣味角色', esc(voiceName() || '普通话 女声'), 'voices') : '')
           + row('场景音效', '锁车、倒车等动作自动响', '', 'page:scene') + row('悬浮球', '', U.ball.on ? '显示' : '不显示', 'page:ball') + (U.model ? row('车型配置', '', esc(U.model.short), 'page:cars') : '') + row('车机通用', '外观、演练模式、放歌和唱歌', '', 'page:look'))
       + '<div class="sub"><span>软件</span></div>' + row('AI 助手', '查看使用方法，排查问题', Q.ai ? '已设置' : '未设置', 'page:mind') + row('背景', '手机和车机都能换', '', 'page:bg') + row('软件更新', '', news() ? '有新版 ' + esc(news()) : esc(Q.app), 'page:up')
       + row('常见问题', '喇叭、锁车没声音，先看这里', '', 'page:faq')
       + row('上报问题', Q.tell ? '把问题和日志发给作者' : '把问题和日志打包发给别人', '', 'bug')
-      + row('导出日志', '车机和手机的日志打成一包', '', 'logs') + row('退出', '也能让车机端退出、紧急恢复原厂', '', 'quit') + row('使用引导', '', '', 'guideOpen') + row('致谢，提意见', '', '', 'page:about');
+      + row('导出日志', '车机和手机的日志打成一包', '', 'logs') + row('退出', '也能让车机端退出、紧急恢复原厂', '', 'quit') + row('使用引导', '', '', 'guideOpen');
   },
   faq: function () { return faqView('bug'); },
   link: function () {
@@ -697,7 +702,22 @@ var P = {
       + row('声音效果', '', FX[S.fx], 'page:fx') + row('车机喊话方式', '', WAY[S.shout_mode], 'page:way')
       + row('车机话筒降噪', '用车机喊话时有效', sw('car.nr', U.nr)) + row('车机话筒加厚', '只用于实时喊话', sw('car.vb', U.vb));
   },
-  fx: function () { return '<div class="note">用于喊话和录音，喊话中也能换。</div><div class="pick">' + FX.map(function (n, i) { return '<button class="' + (i === S.fx ? 'cur' : '') + '" data-do="fx:' + i + '">' + n + '</button>'; }).join('') + '</div>'; },
+  fx: function () {
+    var list = [], cur = SAY.voice ? SAY.voice.now : SAY.who;
+    if (SAY.voice) {
+      list = PLAIN.slice();
+      var have = SAY.voice.list.filter(function (x) { return x.have; });
+      if (cur && !/^[fm]$/.test(cur)) {
+        var hit = have.filter(function (x) { return x.id === cur; })[0];
+        if (hit) list.push(hit);
+      }
+      have.forEach(function (x) { if (list.length < 6 && list.indexOf(x) < 0) list.push(x); });
+    }
+    return '<div class="note">用于喊话和录音，喊话中也能换。</div><div class="pick">' + FX.map(function (n, i) { return '<button class="' + (i === S.fx ? 'cur' : '') + '" data-do="fx:' + i + '">' + n + '</button>'; }).join('') + '</div>'
+      + (SAY.voice ? '<div class="sub"><span>内置音频音色（' + esc(voiceName() || '普通话 女声') + '）</span></div><div class="pick">' + list.map(function (o) {
+        return '<button class="cut ' + (o.id === cur ? 'cur' : '') + '" data-do="voiceUse:' + esc(o.id) + '">' + esc(o.name) + '</button>';
+      }).join('') + '</div><div style="height:.1rem"></div>' + btn('voices', '全部内置音频音色', 'hi big', 'swap') : '');
+  },
   way: function () {
     return set('车机首页的喊话键', {send: '松手后播到车外，最响', live: '边说边播，松手停', rec: '录完先在车里听，再播到车外'}[S.shout_mode], seg('way', S.shout_mode, [['send', '松手播出'], ['live', '实时'], ['rec', '录音试听']]))
       + (U.model && !U.model.wheel ? '' : row('方向盘语音键喊话', '长按说话，松手结束', sw('car.vrkey', U.vrkey)));
@@ -714,7 +734,7 @@ var P = {
     function one(o) { return '<button class="cut ' + (o[0] === x.sound ? 'cur' : '') + '" data-do="sceneSound:' + esc(o[0]) + '">' + esc(o[1]) + '</button>'; }
     /* 1.9 以前的车机不记怎么排，那就只能挑 */
     function grid(title, set) {
-      return '<div class="sub"><span>' + title + '</span></div><div class="pick"' + (C.deck ? ' data-jig="scene" data-set="' + set + '"' : '') + '>' + (set === 'chime' ? one(['default', '默认提示音']) : '') + deck[set].map(function (o) { return C.deck ? jigCell(o[0], one(o)) : one(o); }).join('') + '</div>';
+      return '<div class="sub"><span>' + title + (set === 'say' && SAY.voice ? '（' + esc(voiceName() || '普通话 女声') + '）' : '') + '</span>' + (set === 'say' && SAY.voice ? '<button data-do="voices">换音色</button>' : '') + '</div><div class="pick"' + (C.deck ? ' data-jig="scene" data-set="' + set + '"' : '') + '>' + (set === 'chime' ? one(['default', '默认提示音']) : '') + deck[set].map(function (o) { return C.deck ? jigCell(o[0], one(o)) : one(o); }).join('') + '</div>';
     }
     if (!SAY.list.length) pullSay().then(function () { if (tab === 'setup') V.setup.paint(); });
     var says = SAY.list.filter(function (s) { return s.group; }).sort(function (a, b) { return (b.id === SUIT[x.key]) - (a.id === SUIT[x.key]); });
@@ -798,7 +818,7 @@ var P = {
   },
   about: function () {
     return '<div class="gift"><img src="thanks.png"><h2>支持作者</h2><p>微信扫码，自愿打赏，不影响任何功能。</p>' + btn('thanks', '保存到相册', '', 'down') + '</div>'
-      + row('提意见', '到 GitHub 上写一条 issue', '', 'issues')
+      + row('交流群与提意见', '加入车友群，反馈问题或提建议', '', 'issues')
       + row('鸣野手机端 ' + esc(Q.app), '免费、开源，严禁商业盈利', '使用声明', 'notice')
       + peopleRow(credit) + '<div class="sub"><span>参考和用到的项目</span></div>' + worksRows(credit)
       + '<div class="note">居民区、学校、医院附近和夜间请少用，行驶中请由乘客操作。</div>';
@@ -850,7 +870,7 @@ function carOutSheet() {
 
 function credit(t, d, url) { return row(t, d, '', url ? 'web:https://' + url : ''); }
 function noticePage() {
-  return '<div class="nt"><p class="para told">' + NOTICE + '</p><p class="para told">' + DISCLAIM + '</p><p class="para told">' + invite('设置 → 上报问题') + '</p>' + row('作者主页', AUTHOR.web, '', 'web:https://' + AUTHOR.web) + row('作者邮箱', AUTHOR.mail, '复制', 'mail') + peopleRow(credit)
+  return '<div class="nt"><p class="para told">' + NOTICE + '</p><p class="para told">' + DISCLAIM + '</p><p class="para told">' + invite('设置 → 上报问题') + '</p>' + row('交流群与提意见', '加入车友群，反馈问题或提建议', '', 'issues') + row('作者主页', AUTHOR.web, '', 'web:https://' + AUTHOR.web) + row('作者邮箱', AUTHOR.mail, '复制', 'mail') + peopleRow(credit)
     + '<div class="sub"><span>参考和用到的项目</span></div>' + worksRows(credit) + '</div><div class="foot">' + btn('close', '知道了', 'hi') + '</div>';
 }
 function noticeSeen() { api('me/set', {noticed: true}).then(pull); }
@@ -870,7 +890,7 @@ function guideSteps() {
     {t: '手机当话筒', p: ['大面积变成橙色，就是车外正在响。'], pic: one('mic', '按住说', '松手停止') + one('sound', '一直开着', '说话就播到车外，锁屏也能用，用完请关闭') + one('song', '车外 / 车内', '下面选声音从哪里出来。唱歌在「声音 → 歌曲」里点「当话筒唱」')},
     {t: '在手机上改车机', p: ['连上后，手机上能改车机的大部分设置。'], pic: one('sound', '声音', '行车语、音效，也能录一句或打字') + one('file', '文件', '传到车机的 Download') + one('setup', '设置', '音量、悬浮球、场景音效、车型配置')},
     {t: '场景音效', p: ['锁车、解锁、倒车等动作会自动响，在「设置 → 场景音效」里开关和更换。', ASLEEP], pic: one('radio', '自动播放', '上车听新闻，到达地点提醒，也在「场景音效」里')},
-    {t: '遇到问题', p: ['以后可以在「设置 → 使用引导」里再看。'], pic: one('info', '上报问题', '「设置 → 上报问题」，连同车机和手机的日志') + one('stop', '停不下来', '「设置 → 退出」，让车机紧急恢复原厂')}
+    {t: '遇到问题', p: ['以后可以在「设置 → 使用引导」里再看。'], pic: one('info', '上报问题', '「设置 → 上报问题」，连同车机和手机的日志') + one('info', '交流群与提意见', '在「设置 → 致谢」打开车友交流页，进群反馈') + one('stop', '停不下来', '「设置 → 退出」，让车机紧急恢复原厂')}
   ];
 }
 function guideEnd() { guided = true; skin(); api('me/set', {guided: true}).then(pull); }
@@ -1018,6 +1038,7 @@ function bugSheet() {
       + '<textarea class="field" id="bug_text" maxlength="500" placeholder="' + (BUG_HINT[bug.what] || '时间、操作、听到什么（可不填）') + '">' + esc(bug.text) + '</textarea><div style="height:.1rem"></div>'
       + '<input class="field" id="bug_reach" maxlength="60" autocomplete="off" placeholder="联系方式（可不填）" value="' + esc(bug.reach) + '">'
       + '<p class="para">' + (Q.tell ? '只发给作者。' : '') + LOGS + (on() ? '' : '现在没连车机，只有手机的日志。') + '</p>'
+      + row('交流群与提意见', '打开车友交流页，加入群聊反馈', '', 'issues')
       + '<div class="foot">' + btn('close', '取消') + btn('bugGo', Q.tell ? '发给作者' : '打包', 'hi') + '</div>';
     if (run) return '<p class="para">' + (j && j.packed ? '已打包，正在发送。' : on() ? '正在收集车机和手机的日志，约半分钟。只读取，不改动车辆。' : '正在打包。') + (Q.tell ? '可以关掉这一页，编号在「文件」里也能看到。' : '') + '</p>';
     if (j.state === 'bad') return '<p class="para">' + esc(j.why) + '。</p><div class="foot">' + btn('bugGo', '重试', 'hi') + '</div>';
@@ -1324,7 +1345,7 @@ var Do = {
   },
   thanks: function () { api('me/thanks').then(function (d) { if (d.ok) toast('已存到相册，请用微信「扫一扫」从相册选择'); }); },
   web: function (url) { api('me/web', {url: url}); },
-  issues: function () { Do.web('https://' + AUTHOR.repo + '/issues'); },
+  issues: function () { Do.web(AUTHOR.community || ('https://' + AUTHOR.repo + '/issues')); },
   mail: function () {
     var t = document.createElement('textarea'), ok;
     t.value = AUTHOR.mail; t.readOnly = true;

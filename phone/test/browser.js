@@ -394,7 +394,7 @@ const STEPS = {
     await tap(doing('page:about')); await sleep(200); await shot('set-about');
     check(await js(`document.querySelector('.gift img').naturalWidth`) > 300 && /自愿打赏/.test(await text('.gift')) && !/不收费|没有打赏|没有捐赠/.test(await text('.scroll')), '致谢：自愿的收款码看得清');
     await tap(doing('thanks')); await sleep(100); check(await js('__phone.thanks') && /已存到相册/.test(await text('#toast')), '自己的屏幕自己扫不了，能存到相册再扫');
-    await tap(doing('issues')); check(await js('__phone.web') === 'https://github.com/shimmerjordan/car-megaphone/issues', '提意见：直接打开网页');
+    await tap(doing('issues')); check(await js('__phone.web') === await js('AUTHOR.community'), '提意见：直接打开网页');
     await tap(doing('notice')); await sleep(700); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200); check(!await js('sheetPaint'), '看完关得掉');
   },
   /* 最近说过的 10 句 */
