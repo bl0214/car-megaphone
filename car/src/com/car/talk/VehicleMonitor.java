@@ -623,6 +623,62 @@ public final class VehicleMonitor {
         return s.toString();
     }
 
+    /** 统计标准属性（0x1...）与厂商自定义属性（0x2...）数量，并抽样可读的厂商属性（不含车架号/长串隐私） */
+    static String vendorSummary() {
+        VehicleMonitor m = sharedInstance;
+        if (m == null || m.propIface == null) return "未连接车辆服务\n";
+        Map<Integer, int[]> snap;
+        synchronized (m.propAreas) { snap = new HashMap<Integer, int[]>(m.propAreas); }
+        int std = 0, vendor = 0, other = 0;
+        java.util.List<Integer> vendorIds = new java.util.ArrayList<Integer>();
+        for (Integer pid : snap.keySet()) {
+            int g = pid.intValue() & 0xF0000000;
+            if (g == 0x10000000) std++;
+            else if (g == 0x20000000) { vendor++; vendorIds.add(pid); }
+            else other++;
+        }
+        java.util.Collections.sort(vendorIds);
+        StringBuilder s = new StringBuilder();
+        s.append("总计 ").append(snap.size()).append(" 项（标准 ").append(std)
+                .append("，厂商 ").append(vendor).append("，其他 ").append(other)
+                .append("），样板判定=").append(toy).append('\n');
+        if (vendorIds.isEmpty()) return s.toString();
+        Object p = m.propIface;
+        int okCount = 0, tried = 0, printed = 0;
+        try {
+            Method get = p.getClass().getMethod("getProperty", int.class, int.class);
+            for (Integer pid : vendorIds) {
+                if (tried >= 120 || printed >= 40) break;
+                int id = pid.intValue();
+                // 跳过字符串类型属性（0x00100000），避免读到 VIN/车牌/账号类文本
+                if ((id & 0x00FF0000) == 0x00100000) continue;
+                int[] areas = snap.get(pid);
+                int area = areas != null && areas.length > 0 ? areas[0] : 0;
+                tried++;
+                try {
+                    Object pv = get.invoke(p, id, area);
+                    if (pv == null) continue;
+                    int st = -1;
+                    try { st = ((Number) pv.getClass().getMethod("getStatus").invoke(pv)).intValue(); } catch (Throwable ignore) { }
+                    Object val = pv.getClass().getMethod("getValue").invoke(pv);
+                    if (val == null || val.getClass().isArray()) continue;
+                    String text = String.valueOf(val);
+                    if (text.length() > 40) continue;
+                    if (st == 0) okCount++;
+                    if (st == 0 || printed < 15) {
+                        s.append("  0x").append(Integer.toHexString(id)).append(" area=0x").append(Integer.toHexString(area))
+                                .append(" val=").append(text).append(" status=").append(st).append('\n');
+                        printed++;
+                    }
+                } catch (Throwable ignore) { }
+            }
+            s.append("厂商属性抽样 ").append(tried).append(" 项，其中 status=0（可用）").append(okCount).append(" 项\n");
+        } catch (Throwable t) {
+            s.append("厂商属性抽样异常：").append(t.getClass().getSimpleName()).append('\n');
+        }
+        return s.toString();
+    }
+
     private void readDoorLockState(Method get, Object p) {
         int[] areas = areasFor(PROP_DOOR_LOCK);
         boolean sawAny = false;

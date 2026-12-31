@@ -118,8 +118,6 @@ public class ExtHarness {
             case "selftest": self(true); break;
             case "selftest-stale": self(false); break;
             case "auth": auth(); break;
-            case "authnone": authNone(); break;
-            case "authlock": authLock(); break;
             default: throw new IllegalArgumentException(s);
         }
     }
@@ -1182,25 +1180,28 @@ public class ExtHarness {
         check(count() - n0 >= 7, "分片方式播出 " + (count() - n0) + " 片");
     }
 
-    /* 车外系统要 root 密码时，试几个固定通用密码（坦克 500 那类）。假系统 --password tank */
+    /* 车外系统返回 Password for root@localhost: 时：没填密码报需要认证、错密码报未通过、填对密码正常登录并播放 */
     static void auth() throws Exception {
-        org.json.JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
-        check("hit".equals(r.optString("state")) && "tank".equals(r.optString("which")) && r.optInt("tried") == 4,
-                "候选密码一个个试，找到 tank：" + r);
-        check("tank".equals(ChannelConfig.pass()), "命中后把密码写进运行时配置，供存到本机");
-    }
+        String host = ChannelConfig.host(), user = ChannelConfig.user();
+        int port = ChannelConfig.port();
+        ChannelConfig.set(host, port, user, "");
+        String err1 = "";
+        QnxClient q1 = new QnxClient();
+        try { q1.connect(); } catch (IOException e) { err1 = String.valueOf(e.getMessage()); } finally { q1.close(); }
+        check(err1.contains("要求认证") && ChannelConfig.needsAuth(), "未填密码遇到 Password for root@localhost: 时报要求认证：" + err1);
 
-    /* 几个通用密码都不对（--password zzz）：如实说没找到，不乱设 */
-    static void authNone() throws Exception {
-        org.json.JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
-        check("none".equals(r.optString("state")) && r.optInt("tried") == 4, "都不对就说没找到：" + r);
-        check(ChannelConfig.pass().isEmpty(), "没找到就不设密码");
-    }
+        ChannelConfig.set(host, port, user, "wrongpass");
+        String err2 = "";
+        QnxClient q2 = new QnxClient();
+        try { q2.connect(); } catch (IOException e) { err2 = String.valueOf(e.getMessage()); } finally { q2.close(); }
+        check(err2.contains("未通过认证") && ChannelConfig.needsAuth(), "密码填错时立即报未通过认证：" + err2);
 
-    /* 疑似被锁就提前停（--password nope --lock-after 2） */
-    static void authLock() throws Exception {
-        org.json.JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
-        check("locked".equals(r.optString("state")) && r.optInt("tried") <= 4, "疑似锁定就提前停：" + r);
-        check(ChannelConfig.pass().isEmpty(), "疑似锁定时不设密码");
+        ChannelConfig.set(host, port, user, "tank");
+        ExtPlayer.get().reset();
+        byte[] pcm = tone(400, 660, 10000);
+        int n0 = count();
+        ExtPlayer.get().play(new ExtPlayer.Job(ExtPlayer.CLIP, "auth-ok", "密码测试"), src(pcm));
+        check(!ChannelConfig.needsAuth() && count() == n0 + 1 && Arrays.equals((byte[]) last(0)[0], pcm),
+                "填写正确密码后可正常登录 Password for root@localhost: 并播放");
     }
 }

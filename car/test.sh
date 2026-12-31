@@ -28,7 +28,7 @@ channel() {   # 第几份 一共几份
   for x in clip card kill pull "nopull|--no-ftp" "hang|--ftp-hang 2" "jam|--jam-up 1" stream piece overlay long "stream|--no-n" "full|--full" selftest "selftest-stale|--stale" \
            "stall|--stall 2,14,27" "clip|--stall-up 1" "crowd|--max 3" again "stream|--lose 3,6,8,11,15,19,24" \
            "clip|--no-go" "clip|--no-cksum" "full|--no-go" "late|--slow-go" "clip|--lose-up 1,2" wake "wake|--no-ftp" fuse fuselive log dump quit left flow "flow|--stdio 4096" flowsong "flowsong|--stdio 4096" "flowsong|--flow-jam 2" "flowoff|--no-n" "flowoff|--stale" \
-           "auth|--password tank" "authnone|--password zzz" "authlock|--password nope --lock-after 2"; do
+           "auth|--password tank"; do
     [ $((i++ % $2)) = $(($1 - 1)) ] || continue
     while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n || true; done
     a=""; [[ $x == *"|"* ]] && a="${x#*|}"

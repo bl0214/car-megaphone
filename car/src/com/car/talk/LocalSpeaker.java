@@ -1,6 +1,7 @@
 package com.car.talk;
 
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
@@ -27,6 +28,13 @@ final class LocalSpeaker {
                 .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 .setAudioFormat(new AudioFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                 .setBufferSizeInBytes(Math.max(min, rate * Math.max(ms, 100) / 1000 * 2 * Integer.bitCount(mask))).setTransferMode(AudioTrack.MODE_STREAM).build();
+    }
+
+    /** 给 USB 外接声卡开一路：直接指定首选 USB 输出设备，不申请车内媒体焦点，尽量不打断车内音乐。 */
+    static AudioTrack openUsb(int rate, int mask, int ms, AudioDeviceInfo dev) {
+        AudioTrack t = open(rate, mask, ms);
+        if (dev != null) t.setPreferredDevice(dev);
+        return t;
     }
 
     /** 立体声的缓冲从多少帧试起：系统说的最少的一半，不到 20 毫秒按 20 毫秒。断了再加 */

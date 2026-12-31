@@ -101,6 +101,8 @@ public class TalkHost {
         sp = c.getSharedPreferences("cartalk", Context.MODE_PRIVATE);
         CabinAudio.init(app, sp.getBoolean("cabin_fix", false));
         ChannelStore.init(app);
+        UsbSpeaker.get(app);
+        UsbSpeaker.onChanged = new Runnable() { @Override public void run() { repaint(); } };
         Tell.load(app);
         loadSettings();
         lib = new SoundLib(app);
@@ -138,7 +140,20 @@ public class TalkHost {
         StreamDsp.PRIOR_DELAY = sp.getInt("aec_delay", 0);
         ExtPlayer.route = new ExtPlayer.Route() {
             @Override public boolean play(final ExtPlayer.Job j, ExtPlayer.Pcm src) {
-                if (!isSandbox()) { Howl.free(); return music.claims() && music.playOver(j, src.get(RATE)); }
+                if (!isSandbox()) {
+                    if (UsbSpeaker.isUsbReady()) {
+                        Howl.free();
+                        byte[] pcm = src.get(Clip.MASTER);
+                        j.startAt = System.currentTimeMillis();
+                        j.sounding = true;
+                        UsbSpeaker.playOnce(pcm, Clip.MASTER, new LocalSpeaker.CancelCheck() {
+                            @Override public boolean isCancelled() { return j.stop || (j.hold != null && !j.hold.ok()); }
+                        });
+                        return true;
+                    }
+                    Howl.free();
+                    return music.claims() && music.playOver(j, src.get(RATE));
+                }
                 byte[] pcm = src.get(Clip.MASTER);
                 j.startAt = System.currentTimeMillis();
                 j.sounding = true;
@@ -213,23 +228,30 @@ public class TalkHost {
 
     // ---------------------------------------------------------------- 进程内其它部分用
 
-    /** 声音只在车里放：开着演练模式，或者这款车的车外喇叭还没适配 */
+    /** 声音只在车里放：开着演练模式，或者既没有原车外放通道也没有接通 USB 外接声卡 */
     static boolean isSandbox() {
         TalkHost h = I;
-        return !ChannelConfig.ready() || h != null && SAND.equals(h.mode);
+        boolean ready = ChannelConfig.ready() || UsbSpeaker.isUsbReady();
+        return !ready || h != null && SAND.equals(h.mode);
     }
 
     /** 为什么声音只在车里放 */
-    static String dry() { return ChannelConfig.ready() ? "演练中" : "车外喇叭还没适配"; }
+    static String dry() {
+        if (ChannelConfig.ready() || UsbSpeaker.isUsbReady()) return "演练中";
+        return UsbSpeaker.isUsbEnabled() ? "未检测到 USB 声卡" : "车外喇叭还没适配";
+    }
     /** 要到车外听的事现在做不了，为什么 */
-    static String muted() { return ChannelConfig.ready() ? "正在演练，请先关闭演练模式" : "车外喇叭还没适配"; }
+    static String muted() {
+        if (ChannelConfig.ready() || UsbSpeaker.isUsbReady()) return "正在演练，请先关闭演练模式";
+        return UsbSpeaker.isUsbEnabled() ? "请先将 USB 声卡插到车机数据口" : "车外喇叭还没适配";
+    }
 
     private int knocks;
     private long knockAt;
-    /** 车外喇叭还没适配的车，隔一阵试着连一次，连上了就能用。刚打开时勤一点，车外系统可能还没起来；以后十分钟一次 */
+    /** 车外喇叭还没适配的车，隔一阵试着连一次，连上了就能用。已选 USB 通道时不再敲原车通道 */
     private void knock() {
         long now = SystemClock.elapsedRealtime();
-        if (ChannelConfig.ready() || ChannelConfig.needsAuth() || SAND.equals(mode) || knocks > 0 && now - knockAt < (knocks < 4 ? 40000 : 600000)) return;
+        if (UsbSpeaker.isUsbEnabled() || ChannelConfig.ready() || ChannelConfig.needsAuth() || SAND.equals(mode) || knocks > 0 && now - knockAt < (knocks < 4 ? 40000 : 600000)) return;
         knocks++;
         knockAt = now;
         try { tryOutside(); } catch (IOException e) { Log.i(TAG, "车外喇叭还没适配，这次也没连上: " + e.getMessage()); }
@@ -298,7 +320,7 @@ public class TalkHost {
                             again = false;
                         }
                         knock();
-                        if (!isSandbox() && !BallTalk.isLive() && !music.claims() && !howl.outside() && !ExtStream.using()) {
+                        if (!UsbSpeaker.isUsbEnabled() && !isSandbox() && !BallTalk.isLive() && !music.claims() && !howl.outside() && !ExtStream.using()) {
                             LiveTalk.warmup();
                             if (ExtPlayer.get().keepAlive()) Scenes.get(app).prepareAll();
                             if (PhoneLink.get(app).peer().length() > 0) music.warm();
@@ -879,24 +901,16 @@ public class TalkHost {
             case "/api/logs": PhoneLink.get(app).logs(); return sync(ok());
             case "/api/overlay/grant": return sync(grantOverlay());
             case "/api/channel/probe": return async(new Task() { @Override public JSONObject run() { return ChannelProbe.scan(app, null); } }, id);
-            case "/api/channel/trypass": return async(new Task() { @Override public JSONObject run() {
-                // 车主勾选并知道风险后，试几个固定通用密码。找到了才落到本机并接通。
-                JSONObject r = AuthScan.tryPasswords(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user());
-                if ("hit".equals(r.optString("state"))) {
-                    ChannelStore.save(app, ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user(), ChannelConfig.pass(),
-                            ChannelConfig.device(), ChannelConfig.frag(), ChannelConfig.shareDir());
-                    ChannelConfig.worked();
-                    ChannelStore.found(app);
-                    channelChanged();
-                }
-                return r;
-            } }, id);
             case "/api/channel/set": return sync(setChannel(b));
             case "/api/channel/reset":
                 ChannelStore.reset(app);
                 channelChanged();
                 return sync(ok());
             case "/api/channel/test":
+                if (UsbSpeaker.isUsbEnabled()) {
+                    if (!UsbSpeaker.isUsbReady()) return sync(errObj("未检测到 USB 声卡，请插到车机 USB 数据口"));
+                    return sync(playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.test()));
+                }
                 if (!ChannelConfig.ready()) return async(new Task() {          // 没适配过的：真去连一次，连不上就说原因
                     @Override public JSONObject run() throws Exception {
                         try { tryOutside(); } catch (IOException e) { return errObj(e.getMessage()); }
@@ -904,6 +918,7 @@ public class TalkHost {
                     }
                 }, id);
                 return sync(playClip(new ExtPlayer.Job(ExtPlayer.CLIP, "test", "测试音"), BuiltinSounds.test()));
+            case "/api/usb": return sync(usbOp(b));
             case "/api/hd": return sync(hd(b));
             case "/api/wake": return sync(wake(b));
             case "/api/diag": return async(new Task() { @Override public JSONObject run() throws Exception { return Diag.run(app); } }, id);
@@ -1434,6 +1449,29 @@ public class TalkHost {
         return ok();
     }
 
+    /** USB 外接声卡通道：op = mode 切换原车/USB，pick 选设备，test 播测试音，空 = 刷新设备列表 */
+    private JSONObject usbOp(JSONObject b) throws Exception {
+        UsbSpeaker u = UsbSpeaker.get(app);
+        String op = b.optString("op");
+        if ("mode".equals(op)) {
+            u.setEnabled(b.optBoolean("on"));
+            channelChanged();
+        } else if ("pick".equals(op)) {
+            u.setPicked(b.optString("id"));
+            stopAll();
+        } else if ("test".equals(op)) {
+            if (u.device() == null) return errObj("未检测到 USB 声卡，请插到车机 USB 数据口");
+            stopCabin();
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    Clip c = BuiltinSounds.test();
+                    UsbSpeaker.get(app).testOnce(Render.out(c, WavUtil.effectiveSfxLevel(), Clip.MASTER), Clip.MASTER);
+                }
+            }, "usb-test").start();
+        }
+        return ok().put("usb", u.json());
+    }
+
     private void channelChanged() {
         stopAll();
         knocks = 0;          // 换了地址，马上试一次
@@ -1493,8 +1531,10 @@ public class TalkHost {
         o.put("notice", new JSONObject().put("seq", noticeSeq).put("text", noticeText).put("warn", noticeWarn));
         o.put("mic", granted(android.Manifest.permission.RECORD_AUDIO));
         o.put("store", granted(android.Manifest.permission.READ_EXTERNAL_STORAGE));
-        o.put("sandbox", isSandbox()).put("noext", !ChannelConfig.ready()).put("linkReason", ChannelConfig.hint());
-        o.put("link", ExtPlayer.linkState);
+        boolean usbOn = UsbSpeaker.isUsbEnabled(), usbOk = UsbSpeaker.isUsbReady();
+        o.put("sandbox", isSandbox()).put("noext", !ChannelConfig.ready() && !usbOk)
+                .put("linkReason", usbOn && !usbOk ? "未检测到 USB 声卡" : ChannelConfig.hint());
+        o.put("link", usbOk ? "ok" : usbOn ? "未检测到 USB 声卡" : ExtPlayer.linkState);
         o.put("theme", sp.getString("theme", "auto"));
         o.put("dark", dark());
         return o;
@@ -1557,6 +1597,7 @@ public class TalkHost {
         o.put("vrkey_link", HardKeyBinderMonitor.status());
         o.put("iccoa", Iccoa.isEnabled(app));
         o.put("channel", ChannelStore.toJson());
+        o.put("usb", UsbSpeaker.get(app).json());
         o.put("upload", uploadJson());
         o.put("car", new JSONObject().put("gear", Scenes.get(app).car().gear()).put("kmh", Scenes.get(app).car().kmh()));
         JSONObject f = factory.state();

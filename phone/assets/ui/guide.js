@@ -42,13 +42,24 @@ var FAQ = [
     '连续响约 20 秒后会自动改成响一段、歇一段，防止车外喇叭积热，信号还在就保持这个节奏，不会到固定时间就停。不想循环，可到「场景」里关掉对应场景的循环。'],
   ['遇到问题或想提需求怎么办？',
     '先在车机上安装应用，停车后试几次相关场景，记下发生时间、操作和实际结果。',
-    '打开「设置 → 上报问题」，选择最接近的情况，发送日志并保留编号。想补充说明或提新需求，可连接手机端后在上报页填写。']
+    '打开「设置 → 上报问题」，选择最接近的情况，发送日志并保留编号。想补充说明或提新需求，可连接手机端后在上报页填写。'],
+  ['原车喇叭连不上（坦克 500、25 款坦克 300 等）怎么用 USB 外接喇叭？',
+    '部分车型原车仪表系统加密或未开放车外通道（如坦克 500、25 款坦克 300 等）。把免驱 USB 声卡插到车机中控 USB 数据口（注意不是纯充电口），再到车机「设置 → 车外喇叭」把输出通道切到 USB 声卡，即可喊话、播音效、放场景音，且尽量不打断车内音乐。',
+    '方案一（有线直连，稳、无延迟，推荐）：车机 USB 数据口 → 免驱 USB 外置声卡（3.5mm 输出）→ 3.5mm 音频线穿防火墙或门缝 → 12V 迷你功放板（保险盒 ACC 取电，熄火自动断电）→ 机舱防水号角喇叭（固定在进气格栅内侧避高温处）。',
+    '方案二（无线免走线，安装简单）：车机 USB 数据口 → 免驱 USB 无线音频发射器（优先选 2.4G 低延迟款，其次蓝牙 5.3）→ 车外或机舱放防水蓝牙音箱，或无线接收器配 12V 防水号角。',
+    '选购避坑：① USB 声卡（约 15~40 元）搜「免驱 USB 外置声卡 3.5mm 车机」，选 UAC 1.0 免驱芯片（CM108 / KT0210 等），带绿色 3.5mm 输出口，不要买需装电脑驱动的；② 功放和喇叭（约 40~120 元）搜「12V 车载防水号角喇叭 喊话器」配「12V 迷你功放板 3.5mm 输入」（15~30W，注意防水与加装保险丝）；③ 全程走 USB 外设，不改动原车线路与总线。',
+    [['faq-usb-wire.webp', '有线直连 / 无线免走线两种接线示意图'], ['faq-usb-parts.webp', '推荐购买件外观与选购要点样例']]]
 ], faqAt = 1;
 function faqView(action) {
   return '<div class="faq">' + FAQ.map(function (entry, i) {
     var open = i === faqAt;
     return '<div class="qa' + (open ? ' current' : '') + '"><button data-do="faqToggle:' + i + '" aria-expanded="' + open + '"><span>' + entry[0] + '</span><b>' + (open ? '−' : '+') + '</b></button>'
-      + (open ? '<div class="answer"><p>' + entry[1] + '</p><p>' + entry[2] + '</p>'
+      + (open ? '<div class="answer">' + entry.slice(1).map(function (part) {
+        if (typeof part === 'string') return '<p>' + part + '</p>';
+        return '<div class="faq-pics">' + part.map(function (pic) {
+          return '<div class="faq-pic"><img src="' + pic[0] + '" alt="' + pic[1] + '"><span>' + pic[1] + '</span></div>';
+        }).join('') + '</div>';
+      }).join('')
         + (i > 0 && action ? btn(action, '上报问题', 'hi') : '') + '</div>' : '') + '</div>';
   }).join('') + '</div>';
 }

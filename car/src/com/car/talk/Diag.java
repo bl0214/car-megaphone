@@ -80,6 +80,7 @@ final class Diag {
         s.append("连接记录（本次运行）").append(ChannelConfig.history()).append('\n');
         s.append("当前模板（不代表实际年款）").append(Cars.now(c).name).append('\n');
         s.append(HeadUnit.paths(c));
+        s.append(CarProbe.summary(c));
         s.append("\n== 车辆信号\n");
         s.append(Scenes.get(c).car().about());
         int[] n = Brief.count(Scenes.get(c).book().json());

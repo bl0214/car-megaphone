@@ -236,7 +236,7 @@ public final class ChannelProbe {
             OutputStream out = sock.getOutputStream();
             ByteArrayOutputStream plain = new ByteArrayOutputStream();
 
-            String banner = readUntil(in, out, plain, new String[]{"login:", "#"}, 3000);
+            String banner = readUntil(in, out, plain, new String[]{"login:", "#"}, 3000, false);
             boolean rootAlready = banner.contains("#");
             boolean hasLogin = banner.contains("login:");
 
@@ -249,7 +249,7 @@ public final class ChannelProbe {
             if (!rootAlready) {
                 writeLine(out, ChannelConfig.user());
                 String afterUser = readUntil(in, out, plain,
-                        new String[]{"#", "Password:", "password:"}, 3500);
+                        new String[]{"#", "Password:", "password:"}, 3500, true);
                 if (QnxClient.asksForAuth(afterUser)) {
                     // 发现的设备并非已配置的目标，不能把保存的密码发给它。
                     o.put("state", "need_password");
@@ -283,7 +283,7 @@ public final class ChannelProbe {
 
     /** 读到出现任一 marker 或超时；顺带回 telnet 协商（全部拒绝） */
     private static String readUntil(InputStream in, OutputStream out, ByteArrayOutputStream plain,
-                                    String[] markers, int timeoutMs) throws IOException {
+                                    String[] markers, int timeoutMs, boolean authStop) throws IOException {
         long deadline = System.currentTimeMillis() + timeoutMs;
         byte[] buf = new byte[2048];
         while (System.currentTimeMillis() < deadline) {
@@ -317,6 +317,7 @@ public final class ChannelProbe {
                 }
             }
             String s = new String(plain.toByteArray(), StandardCharsets.ISO_8859_1);
+            if (authStop && QnxClient.asksForAuth(s)) return s;
             for (String m : markers) if (s.contains(m)) return s;
         }
         return new String(plain.toByteArray(), StandardCharsets.ISO_8859_1);

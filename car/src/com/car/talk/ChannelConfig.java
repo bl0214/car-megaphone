@@ -139,6 +139,6 @@ public final class ChannelConfig {
 
     /** 和这款车的配置里写的一样，没有改过 */
     public static boolean isDefault() {
-        return host.equals(host0) && port == port0 && user.equals(user0) && device.equals(device0) && hwVol == vol0 && frag == frag0 && shareDir.equals(dir0);
+        return host.equals(host0) && port == port0 && user.equals(user0) && pass.isEmpty() && device.equals(device0) && hwVol == vol0 && frag == frag0 && shareDir.equals(dir0);
     }
 }

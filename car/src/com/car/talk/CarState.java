@@ -37,7 +37,7 @@ import java.util.concurrent.TimeUnit;
  * 让人做一遍动作学会的信号 → 标准的车辆属性 → 车外系统日志里现成的（见 CarLog）。都没有就是不知道。
  * 学会的都记在记忆库里（Book）；还没有来源的，记忆库里有、日志里又听到了，就直接用上，不用再学一遍。
  */
-final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink, LogTail.Sink {
+final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink, LogTail.Sink, AdapterSignals.Listener, FdbusClient.Listener {
     private static final String TAG = "CarState";
     /** 刚接上时翻出来的旧日志，这么久以内的还当成刚发生 */
     private static final long JUST_NOW_MS = 8000;
@@ -91,6 +91,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 上一次记下的闪灯 */
     private long flash;
     private long darkAt;
+    private volatile boolean altStarted;
     private volatile String seen = "";
     /** 车外日志里数字变过的都记在这里，见 CarTrace */
     private static Journal flow;
@@ -140,14 +141,17 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         VehicleMonitor.getShared(app).start();
         look();                 // 先记下现在的样子；不然什么都读不到时，第一次熄屏会被当成「初始状态」漏掉
         bind();
-        /* 还没适配的车听不到车外日志：系统设置、系统广播有变化就记进流水账，也许哪一项就是车门锁、挡位 */
-        if (!ChannelConfig.ready()) SignalWatch.quiet(app, new SignalWatch.Sink() {
-            @Override public void on(String key, String val) {
-                long t = System.currentTimeMillis();
-                String s = trace.take(key, val, t);
-                if (s.length() > 0) flow.put(t, s);
-            }
-        }).start();
+        /* 还没适配的车听不到车外日志：系统设置、系统广播有变化就记进流水账，同时启动只读 FDBus 与平台适配服务探路 */
+        if (!ChannelConfig.ready()) {
+            startAltSources();
+            SignalWatch.quiet(app, new SignalWatch.Sink() {
+                @Override public void on(String key, String val) {
+                    long t = System.currentTimeMillis();
+                    String s = trace.take(key, val, t);
+                    if (s.length() > 0) flow.put(t, s);
+                }
+            }).start();
+        }
         /* 1.7 以前学会的只在设置里，也记进记忆库：手机上能留一份，换了车机带得过去 */
         for (Sig x : sigs.values()) if (book.get(x.topic, x.key) == null) jot(x.topic, "learn");
         clock.scheduleWithFixedDelay(new Runnable() {
@@ -262,23 +266,24 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
 
     /** 不用学就有来源了 */
     private boolean sourced(String topic) {
-        if (SignalMatch.LOCK.equals(topic)) return VehicleMonitor.doorLocked() != null || known.contains("lock");
+        if (SignalMatch.LOCK.equals(topic)) return VehicleMonitor.doorLocked() != null || known.contains("lock") || AdapterSignals.doorLocked() != null;
         if (SignalMatch.BELT.equals(topic)) return VehicleMonitor.belted() != null || known.contains("belt");
         if (Topic.gear(topic)) return builtGear();
         if ("left".equals(topic) || "right".equals(topic)) return VehicleMonitor.turnState() >= 0 || known.contains("turn");
         if ("hazard".equals(topic)) return VehicleMonitor.hazard() != null || known.contains("turn");
         if ("door".equals(topic)) return VehicleMonitor.doorOpen() != null || known.contains("door")
-                || known.contains("doorfl") || known.contains("doorfr") || known.contains("doorrl") || known.contains("doorrr");
-        if ("power".equals(topic)) return VehicleMonitor.ignition() >= 0 || known.contains("power");
+                || known.contains("doorfl") || known.contains("doorfr") || known.contains("doorrl") || known.contains("doorrr")
+                || AdapterSignals.doorOpen() != null;
+        if ("power".equals(topic)) return VehicleMonitor.ignition() >= 0 || known.contains("power") || AdapterSignals.ignition() >= 0;
         if ("charge".equals(topic)) return VehicleMonitor.chargeConnected() != null || known.contains("charge");
         if (Topic.part(topic)) return known.contains(topic);
-        return VehicleMonitor.battery() >= 0 || known.contains("battery");
+        return VehicleMonitor.battery() >= 0 || known.contains("battery") || AdapterSignals.battery() >= 0;
     }
 
     /** 换挡杆自己报得出是哪个挡，挡位都不用识别 */
     boolean levered() { return known.contains("lever"); }
     /** 挡位不用学就知道 */
-    private boolean builtGear() { return VehicleMonitor.gearCanonical().length() > 0 || known.contains("lever") || car.prnd; }
+    private boolean builtGear() { return VehicleMonitor.gearCanonical().length() > 0 || known.contains("lever") || car.prnd || AdapterSignals.gear().length() > 0; }
 
     /** 记忆库里的哪些可以顶上。别的车主认出来的，要正用着他那份配置才算，配置里的规则认得的也不用它 */
     private void recall() {
@@ -572,7 +577,18 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         }, 200, TimeUnit.MILLISECONDS);
     }
 
+    /** 启动备选只读信号源（平台适配服务 getData + FDBus MCU CAN），仅在无 QNX 日志/标准 VHAL 为样板时兜底 */
+    private void startAltSources() {
+        if (altStarted) return;
+        altStarted = true;
+        AdapterSignals.setListener(this);
+        AdapterSignals.get(app).start();
+        FdbusClient.setListener(this);
+        FdbusClient.get(app).start();
+    }
+
     private void look() {
+        if (!altStarted && VehicleMonitor.toy() && known.isEmpty()) startAltSources();
         List<String> hits;
         synchronized (this) {
             present(System.currentTimeMillis());
@@ -580,6 +596,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         }
         to.fired(hits);
     }
+
+    @Override public void onAdapterUpdated() { look(); }
+    @Override public void onFdbusUpdated() { look(); }
 
     /** 上一次说出去的：哪几处开着、是不是正等着 */
     private List<String> told = Collections.emptyList();
@@ -626,6 +645,9 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         s.old = old;
         s.gear = read();
         float v = VehicleMonitor.speedKmh();
+        if (v < 0 && car.paced()) v = car.kmh;
+        if (v < 0) v = FdbusClient.speedKph();
+        if (v < 0) v = AdapterSignals.speedKmh();
         s.kmh = Math.max(0, v >= 0 ? v : car.kmh);
         s.ignition = ignition();
         s.locked = locked();
@@ -653,6 +675,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
         if (mine.length() > 0 && !mine.equals("-")) return mine;
         String g = VehicleMonitor.gearCanonical();
         if (g.length() == 0) g = lever ? car.lever() : car.prnd ? CarLog.letter(car.gear, "1", "0") : "";
+        if (g.length() == 0) g = AdapterSignals.gear();
         return g.length() > 0 ? g : mine;
     }
 
@@ -660,12 +683,18 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     int ignition() {
         Sig x = sigs.get("power");
         Boolean off = x == null ? null : x.state(System.currentTimeMillis());
-        return off != null ? off ? 1 : 4 : VehicleMonitor.ignition() >= 0 ? VehicleMonitor.ignition() : car.ignition();
+        if (off != null) return off ? 1 : 4;
+        if (VehicleMonitor.ignition() >= 0) return VehicleMonitor.ignition();
+        int c = car.ignition();
+        return c >= 0 ? c : AdapterSignals.ignition();
     }
 
     private Boolean door(long t) {
         Sig x = sigs.get("door");
-        return x != null ? x.known(t) : VehicleMonitor.doorOpen() != null ? VehicleMonitor.doorOpen() : car.door == null && known.contains("door") ? Boolean.FALSE : car.door;
+        if (x != null) return x.known(t);
+        if (VehicleMonitor.doorOpen() != null) return VehicleMonitor.doorOpen();
+        Boolean cd = car.door == null && known.contains("door") ? Boolean.FALSE : car.door;
+        return cd != null ? cd : AdapterSignals.doorOpen();
     }
 
     /** 这一处开没开着，空 = 不知道 */
@@ -711,30 +740,40 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     /** 百分之几，-1 = 读不到 */
     private int battery() {
         Sig x = sigs.get("low");
-        return x != null ? x.now() == null ? -1 : SignalMatch.percent(x.now(), x.scale) : VehicleMonitor.battery() >= 0 ? VehicleMonitor.battery() : car.battery;
+        if (x != null) return x.now() == null ? -1 : SignalMatch.percent(x.now(), x.scale);
+        if (VehicleMonitor.battery() >= 0) return VehicleMonitor.battery();
+        return car.battery >= 0 ? car.battery : AdapterSignals.battery();
     }
 
     int kmh() {
         float v = VehicleMonitor.speedKmh();
+        if (v < 0 && car.paced()) v = car.kmh;
+        if (v < 0) v = FdbusClient.speedKph();
+        if (v < 0) v = AdapterSignals.speedKmh();
         return Math.round(v >= 0 ? v : car.kmh);
     }
 
     /** 实时车速，声浪跟着它走；-1 = 这款车没有。不动的时候不会报，没听到过就是停着 */
     float pace() {
         if (VehicleMonitor.freshSpeed() && !CarLog.recent(car.paceAt, System.currentTimeMillis(), 1200)) return VehicleMonitor.speedKmh();
-        return car.paced() ? roadLive() ? car.pace : 0 : -1;
+        if (car.paced()) return roadLive() ? car.pace : 0;
+        float fv = FdbusClient.speedKph();
+        if (fv >= 0) return fv;
+        return AdapterSignals.speedKmh();
     }
 
     /** 日志里的车速只在变化时出现，匀速时仍有约每 30 秒一次的状态行。 */
     private boolean logFresh() { return CarLog.recent(car.liveAt, System.currentTimeMillis(), 45000); }
-    boolean roadLive() { return VehicleMonitor.freshSpeed() || car.paced() && speedWithin(45000); }
-    boolean speedWithin(long ms) { return CarLog.recent(car.speedAt, System.currentTimeMillis(), ms); }
+    boolean roadLive() { return VehicleMonitor.freshSpeed() || car.paced() && speedWithin(45000) || FdbusClient.speedWithin(4000) || AdapterSignals.speedWithin(5000); }
+    boolean speedWithin(long ms) { return CarLog.recent(car.speedAt, System.currentTimeMillis(), ms) || FdbusClient.speedWithin(ms) || AdapterSignals.speedWithin(ms); }
     int foot() { return logFresh() ? car.foot : -1; }
     int cog() {
         int g = VehicleMonitor.cog();
-        return g > 0 ? g : logFresh() ? car.cog : -1;
+        if (g > 0) return g;
+        if (logFresh() && car.cog > 0) return car.cog;
+        return AdapterSignals.cog();
     }
-    boolean manual() { return VehicleMonitor.manual() || car.manual && logFresh(); }
+    boolean manual() { return VehicleMonitor.manual() || car.manual && logFresh() || AdapterSignals.manual(); }
     int pedal(boolean accelerator) {
         int v = VehicleMonitor.pedal(accelerator);
         return v >= 0 ? v : car.pedal(accelerator, System.currentTimeMillis());
@@ -743,7 +782,8 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     private Boolean locked() {
         Sig x = sigs.get(SignalMatch.LOCK);
         if (x != null) return x.state(System.currentTimeMillis());
-        return VehicleMonitor.doorLocked() != null ? VehicleMonitor.doorLocked() : car.locked;
+        if (VehicleMonitor.doorLocked() != null) return VehicleMonitor.doorLocked();
+        return car.locked != null ? car.locked : AdapterSignals.doorLocked();
     }
 
     /** 主驾安全带：true 系着，false 没系，null 不知道 */
@@ -921,7 +961,14 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
             l.add(new String[]{(String) o[0], o[1].equals("") ? "" : o[1] + (o[2].equals("") ? "" : " " + o[2]), (Long) o[3] == 0 ? "" : f.format(new Date((Long) o[3]))});
             had.add((String) o[0]);
         }
-        for (String n : WANT) if (had.add(n)) l.add(new String[]{n, VehicleMonitor.known(n), ""});
+        for (String n : WANT) if (had.add(n)) {
+            String v = VehicleMonitor.known(n);
+            if (v.length() == 0 && "发动机转速".equals(n)) {
+                int r = FdbusClient.rpm() >= 0 ? FdbusClient.rpm() : AdapterSignals.rpm();
+                if (r >= 0) v = r + " rpm";
+            }
+            l.add(new String[]{n, v, ""});
+        }
         int got = 0;
         StringBuilder yes = new StringBuilder(), no = new StringBuilder();
         for (String[] r : l) {
@@ -936,6 +983,7 @@ final class CarState implements VehicleMonitor.SignalListener, SignalWatch.Sink,
     String about() {
         StringBuilder b = new StringBuilder("车辆属性").append(VehicleMonitor.toy() ? "是系统自带的样板数据，没有用\n" : "是真的\n");
         b.append("车外日志：连续听了 ").append(tail == null ? 0 : tail.steadyMs() / 1000).append(" 秒，报得出的 ").append(known).append('\n');
+        b.append("备选信号：FDBus ").append(FdbusClient.brief(app)).append("；平台适配 ").append(AdapterSignals.brief(app)).append('\n');
         for (Sig x : sigs.values()) b.append("学会的 ").append(x.topic).append("：").append(x.key).append("，").append(Arrays.toString(x.on)).append(" / ").append(x.off)
                 .append(x.hold > 0 ? "，停了 " + x.hold + " 毫秒算没了" : "").append("，现在 ").append(x.last()).append('\n');
         JSONArray a = now();

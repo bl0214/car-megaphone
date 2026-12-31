@@ -1,5 +1,6 @@
 package com.car.talk;
 
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
@@ -38,8 +39,10 @@ final class Deck {
     private static final int AHEAD = 14000 * MixTrack.BYTES_PER_MS, ROOM_MS = 500;
 
     final String path;
-    /** 车外放的那一份；空 = 在车里放 */
+    /** 车外放的那一份；空 = 在车里放或走 USB 声卡直出 */
     final SongRing ring;
+    /** 非空 = 直接路由到指定 USB 声卡输出 */
+    final AudioDeviceInfo usbOut;
     /** 多长，毫秒；有几条声音；有没有画面 */
     final int durMs, voices;
     final boolean film;
@@ -64,7 +67,12 @@ final class Deck {
 
     /** @param durMs 不知道多长时用这个 */
     Deck(String path, boolean outside, int fromMs, int durMs, Ear ear) throws IOException {
+        this(path, outside, null, fromMs, durMs, ear);
+    }
+
+    Deck(String path, boolean outside, AudioDeviceInfo usbOut, int fromMs, int durMs, Ear ear) throws IOException {
         this.path = path;
+        this.usbOut = usbOut;
         this.ear = ear;
         if (!new File(path).isFile()) throw new IOException("找不到歌曲文件，U 盘可能已拔出");
         long us = 0;
@@ -94,7 +102,7 @@ final class Deck {
         film = pic;
         from = Math.max(0, fromMs) * 1000L;
         heard = fromMs * MixTrack.BYTES_PER_MS & ~1;
-        ring = outside ? new SongRing(this.durMs, heard) : null;
+        ring = outside && usbOut == null ? new SongRing(this.durMs, heard) : null;
         jump = new Jump(from, -1);
     }
 
@@ -217,10 +225,14 @@ final class Deck {
 
     private void speaker() throws IOException {
         AudioTrack t;
-        try { t = LocalSpeaker.open(hz, AudioFormat.CHANNEL_OUT_STEREO, ROOM_MS); }
+        try {
+            t = usbOut != null
+                    ? LocalSpeaker.openUsb(hz, AudioFormat.CHANNEL_OUT_STEREO, ROOM_MS, usbOut)
+                    : LocalSpeaker.open(hz, AudioFormat.CHANNEL_OUT_STEREO, ROOM_MS);
+        }
         catch (RuntimeException e) {
-            Log.w(TAG, "车内音响打不开 " + hz + " Hz: " + e);
-            throw new IOException("车内音响打不开");
+            Log.w(TAG, (usbOut != null ? "USB 声卡" : "车内音响") + "打不开 " + hz + " Hz: " + e);
+            throw new IOException(usbOut != null ? "USB 声卡打不开" : "车内音响打不开");
         }
         t.setVolume(volume);
         synchronized (gate) {

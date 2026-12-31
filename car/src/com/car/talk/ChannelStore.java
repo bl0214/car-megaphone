@@ -19,7 +19,7 @@ public final class ChannelStore {
      * 这几项是这台车的接法，不是用户的喜好：恢复默认设置、紧急恢复原厂都留着，清掉了有的车就再也连不上。改乱了有单独的「恢复默认」。
      * qnx_car 是 1.9.0 以前存的，没有用处
      */
-    static final String[] KEYS = {K_HOST, K_PORT, K_USER, K_PASS, K_DEV, K_VOL, K_FRAG, K_DIR, K_OK, "qnx_car"};
+    static final String[] KEYS = {K_HOST, K_PORT, K_USER, K_PASS, K_DEV, K_VOL, K_FRAG, K_DIR, K_OK, "qnx_car", UsbSpeaker.K_WAY, UsbSpeaker.K_DEV};
 
     private ChannelStore() { }
 

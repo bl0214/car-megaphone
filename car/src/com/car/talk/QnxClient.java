@@ -152,11 +152,17 @@ public class QnxClient {
             throw new IOException("未收到完整的登录响应");
         }
         String seen = new String(plain.toByteArray(), StandardCharsets.ISO_8859_1);
-        if (asksForAuth(seen) && (ChannelConfig.pass().isEmpty() || !seen.contains("Password:") && !seen.contains("password:")))
-            throw new Authentication(ChannelConfig.Result.AUTH);
-        if (seen.contains("Password:") || seen.contains("password:")) {
+        if (asksForAuth(seen)) {
+            if (ChannelConfig.pass().isEmpty()) {
+                throw new Authentication(ChannelConfig.Result.AUTH);
+            }
+            plain.reset();
             sendLine(ChannelConfig.pass());
-            if (!waitFor("#", 12000)) {
+            if (!waitForAny(new String[]{"#", "incorrect", "denied", "failed", "login:"}, 12000)) {
+                throw new Authentication(ChannelConfig.Result.REJECTED);
+            }
+            String after = new String(plain.toByteArray(), StandardCharsets.ISO_8859_1);
+            if (!after.contains("#")) {
                 throw new Authentication(ChannelConfig.Result.REJECTED);
             }
         } else if (!seen.contains("#")) {

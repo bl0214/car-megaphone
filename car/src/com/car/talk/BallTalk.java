@@ -83,6 +83,7 @@ final class BallTalk {
     private volatile int fxMode;
     private volatile LiveTalk live;
     private volatile LocalSpeaker local;
+    private volatile UsbSpeaker.Stream usb;
     private volatile String fail = "";
 
     private final Talking talking = new Talking(REC_RATE);
@@ -241,8 +242,8 @@ final class BallTalk {
                 Howl.free();
                 ExtPlayer.get().stop(400);
                 if (take != null) {
-                    /* 录着的时候就把车外喇叭叫醒，松手马上能放，开头也不缺 */
-                    if (!TalkHost.isSandbox() && !stopFlag) ExtPlayer.get().rouse();
+                    /* 录着的时候就把车外喇叭叫醒，松手马上能放，开头也不缺（USB 声卡无需预热） */
+                    if (!TalkHost.isSandbox() && !UsbSpeaker.isUsbReady() && !stopFlag) ExtPlayer.get().rouse();
                     started = true;
                     listener.onTalkState(true, "正在录，松手播出");
                 } else if (song() != null) {
@@ -280,11 +281,13 @@ final class BallTalk {
 
     /** 接通车外（或演练时的车内喇叭）。已经接通就直接返回 */
     private synchronized boolean connect() {
-        if (live != null || local != null) return true;
+        if (live != null || local != null || usb != null) return true;
         if (fail.length() > 0) return false;
         try {
             if (TalkHost.isSandbox()) {
                 local = new LocalSpeaker(OUT_RATE, phone != null ? 180 : 560);
+            } else if (UsbSpeaker.isUsbReady()) {
+                usb = UsbSpeaker.openStream(OUT_RATE, phone != null ? 140 : 240);
             } else {
                 LiveTalk s = new LiveTalk(true, phone != null);
                 s.start();
@@ -315,6 +318,9 @@ final class BallTalk {
         LocalSpeaker spk = local;
         local = null;
         if (spk != null) spk.finish(dropped);
+        UsbSpeaker.Stream u = usb;
+        usb = null;
+        if (u != null) u.finish(dropped);
     }
 
     // ---------------------------------------------------------------- 采集
@@ -443,7 +449,7 @@ final class BallTalk {
 
         int pRaw = peak(raw);
         String how = "";
-        if (phone == null && m == null && !TalkHost.isSandbox()) {
+        if (phone == null && m == null && !TalkHost.isSandbox() && !UsbSpeaker.isUsbReady()) {
             if (gain == null) {
                 gain = new LiveGain(OUT_RATE, app.getSharedPreferences("cartalk", Context.MODE_PRIVATE).getFloat("mic_voice", 0), learned);
                 dsp.setCleaned(true);
@@ -474,7 +480,7 @@ final class BallTalk {
             out = Rates.bytes(x);
         } else {
             dsp.setMusicMode(kind() == SING || want == WavUtil.VOICE_KTV);
-            dsp.setContinuous(m != null || TalkHost.isSandbox());
+            dsp.setContinuous(m != null || TalkHost.isSandbox() || UsbSpeaker.isUsbReady());
             byte[] y = fx.process(dsp.process(raw));
             /* 叠在歌上的、带混响的不压平：那是唱歌，要留住轻重 */
             out = m == null && want != WavUtil.VOICE_KTV
@@ -490,7 +496,7 @@ final class BallTalk {
         else {
             tap.feed(pcm16k, spoke, kind() == HOLD);
             /* 接通以后队列满了丢最旧，保实时不越拖越久；还没接通时先都留着 */
-            for (int most = (live != null || local != null ? LiveTalk.MAX_QUEUE : WAITING) * (phone != null ? NEAR : 1); queue.size() >= most; ) {
+            for (int most = (live != null || local != null || usb != null ? LiveTalk.MAX_QUEUE : WAITING) * (phone != null ? NEAR : 1); queue.size() >= most; ) {
                 Out old = queue.poll();
                 if (old != null && old.pcm != null) lostMs += old.pcm.length * 500 / OUT_RATE;
             }
@@ -535,8 +541,10 @@ final class BallTalk {
                 if (!connect()) { end(); return; }
                 LiveTalk s = live;
                 LocalSpeaker spk = local;
+                UsbSpeaker.Stream u = usb;
                 if (c == GAP) { if (s != null) s.gap(); }
                 else if (s != null) s.push(c.pcm, OUT_RATE, c.voice);
+                else if (u != null) u.write(c.pcm);
                 else if (spk != null) spk.write(c.pcm);
             } catch (Exception e) {
                 Log.w(TAG, "推流中断: " + e.getMessage());
@@ -570,7 +578,7 @@ final class BallTalk {
                 joinQuiet(pipeThread, 20000);
                 LiveTalk s = live;
                 String tail = s != null ? "已播" + s.playedCount() + "片 · 首片起播" + s.firstPlayMs() + "ms"
-                        : local != null ? "只在车里响" : fail.length() > 0 ? fail : "叠在歌上";
+                        : usb != null ? "USB 外接喇叭" : local != null ? "只在车里响" : fail.length() > 0 ? fail : "叠在歌上";
                 disconnect();
                 Log.w(TAG, "喊话结束 " + String.format(java.util.Locale.US, "%.1f", elapsedMs() / 1000.0) + "s · "
                         + tail + " · 采集排队丢失 " + lostMs + "ms" + (why == AutoOff.NO ? "" : " · 自动关麦"));

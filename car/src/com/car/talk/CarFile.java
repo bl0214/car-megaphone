@@ -492,10 +492,17 @@ final class CarFile {
     // ---------------------------------------------------------------- 核对
 
     /** 车里的地址。193.18 是长城车机和车外系统之间用的 */
-    private static boolean inside(String ip) {
+    static boolean inside(String ip) {
+        if (ip == null) return false;
         int[] n = new int[4];
         String[] p = ip.split("\\.");
-        for (int i = 0; i < 4; i++) if ((n[i] = Integer.parseInt(p[i])) > 255) return false;
+        if (p.length != 4) return false;
+        try {
+            for (int i = 0; i < 4; i++) {
+                n[i] = Integer.parseInt(p[i]);
+                if (n[i] < 0 || n[i] > 255) return false;
+            }
+        } catch (NumberFormatException e) { return false; }
         return n[0] == 10 || n[0] == 127 || n[0] == 172 && n[1] >= 16 && n[1] < 32 || n[0] == 192 && n[1] == 168 || n[0] == 169 && n[1] == 254 || n[0] == 193 && n[1] == 18;
     }
 

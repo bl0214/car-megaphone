@@ -27,14 +27,10 @@ public class FileCheck {
                 && !five.ready && five.locked && five.rules.isEmpty() && same(five, CarFile.read(five.json().toString())), "坦克 500 的试配模板不借用 400 的信号");
         check(QnxClient.asksForAuth("Password for example: ") && QnxClient.asksForAuth("password:") && !QnxClient.asksForAuth("password expired")
                 && !QnxClient.asksForAuth("No password for example\nok:") && !QnxClient.asksForAuth("login:"), "识别认证提示，不误判普通文字");
-        check("hit".equals(AuthScan.verdict(AuthScan.Try.OK, false)) && "locked".equals(AuthScan.verdict(AuthScan.Try.LOCKED, false))
-                && "busy".equals(AuthScan.verdict(AuthScan.Try.BUSY, false)) && AuthScan.verdict(AuthScan.Try.WRONG, false) == null
-                && "locked".equals(AuthScan.verdict(AuthScan.Try.DOWN, true)) && "down".equals(AuthScan.verdict(AuthScan.Try.DOWN, false)),
-                "试密码：先前到过登录又连不上算疑似锁，一开始就连不上只是地址问题");
-        check(AuthScan.locked("Maximum number of login attempts exceeded") && AuthScan.locked("account is locked") && AuthScan.locked("请稍后再试")
-                && !AuthScan.locked("Login incorrect") && !AuthScan.locked("login:"), "只把锁定字样当锁定，密码错不算");
-        check(AuthScan.CANDS.length == 4 && AuthScan.CANDS[0][0].isEmpty()
-                && !java.util.Arrays.deepToString(AuthScan.CANDS).toUpperCase().contains("VIN"), "候选是写死的小清单，不含隐私");
+        ChannelConfig.set(ChannelConfig.host(), ChannelConfig.port(), ChannelConfig.user(), "secret");
+        check(!ChannelConfig.isDefault(), "只填写密码时也不再视作未改默认配置");
+        ChannelConfig.reset();
+        check(ChannelConfig.isDefault(), "恢复默认会清除密码");
         check(HeadUnit.exterior("BUS16_AVAS") && HeadUnit.exterior("bus_exterior_output") && !HeadUnit.exterior("BUS08_CHIME_TTS")
                 && !HeadUnit.exterior("BUS00_MEDIA") && !HeadUnit.exterior("external") && !HeadUnit.exterior("NAVAS"), "只将明确的车外音频总线列为候选");
         ChannelConfig.record(ChannelConfig.Result.AUTH, 42);
@@ -51,6 +47,7 @@ public class FileCheck {
         fuzz(tank);
         export(CarFile.read(tank), CarFile.read(stock));
         shop(root);
+        extraProbes();
         System.out.println(fails == 0 ? "全部通过" : fails + " 项失败");
         System.exit(fails == 0 ? 0 : 1);
     }
@@ -399,5 +396,114 @@ public class FileCheck {
         for (java.io.File f : dir.toFile().listFiles()) if (f.getName().endsWith(".json") && !f.getName().equals("index.json")) there.add(f.getName());
         check(bad.isEmpty() && listed.equals(there) && listed.size() == a.length(), "目录和文件对得上，每一份都读得通：" + listed + bad);
         check(text(dir.resolve("tank400-hi4t-2024.json")).equals(text(root.resolve("car/assets/cars/tank400-hi4t-2024.json"))), "坦克 400 那份和软件自带的一样");
+    }
+
+    /** FDBus 编解码、平台适配防重启保护与解析、深度只读探测工具、USB 音频类型判断 */
+    static void extraProbes() throws Exception {
+        System.out.println("== 坦克 500 扩展探测与通道（FDBus / 平台适配 / USB / 探测桩）");
+        // 1. FDBus v4 与 v5 组帧、解帧与订阅包往返
+        for (boolean v5 : new boolean[]{false, true}) {
+            byte[] q = FdbusProto.encodeQueryServices(7, v5);
+            byte[][] out = new byte[1][];
+            FdbusProto.Header h = FdbusProto.readFrame(new java.io.ByteArrayInputStream(q), out);
+            check(h != null && h.v5 == v5 && h.type == FdbusProto.MT_REQUEST && h.sn == 7 && h.code == FdbusProto.REQ_QUERY_SERVICE && out[0].length == 0,
+                    "FDBus " + (v5 ? "v5" : "v4") + " 服务查询帧编解码一致");
+            byte[] sub = FdbusProto.encodeSubscribe(9, FdbusProto.MCU_CAN_EVENT, "can", v5);
+            FdbusProto.Header hs = FdbusProto.readFrame(new java.io.ByteArrayInputStream(sub), out);
+            check(hs != null && hs.v5 == v5 && hs.type == FdbusProto.MT_SUBSCRIBE_REQ && hs.sn == 9 && out[0].length > 6,
+                    "FDBus " + (v5 ? "v5" : "v4") + " 只读订阅帧编解码一致");
+            byte[] si = FdbusProto.encodeSessionInfo(11, "cartalk_ro", 1234, v5);
+            FdbusProto.Header hi = FdbusProto.readFrame(new java.io.ByteArrayInputStream(si), out);
+            check(hi != null && hi.v5 == v5 && hi.type == FdbusProto.MT_SIDEBAND_REQUEST && hi.code == FdbusProto.SIDEBAND_SESSION_INFO,
+                    "FDBus " + (v5 ? "v5" : "v4") + " 会话信息帧编解码一致");
+        }
+        // 2. FdbMsgServiceTable（v4 字符串数组 vs v5 AddressItem）解析
+        FdbusProto.Writer w4 = new FdbusProto.Writer();
+        w4.u16(1); w4.str("fdbus_mcu_ipc"); w4.str("sa8155"); w4.u8(1);
+        w4.u16(2); w4.str("ipc://@/data/misc/fdbus/fdb-ipc1"); w4.str("tcp://193.18.1.200:60100");
+        w4.u8(0); w4.str("193.18.1.200"); w4.str("tcp://193.18.1.200:60001"); w4.str("sa8155"); w4.u8(0);
+        List<FdbusProto.ServiceInfo> t4 = FdbusProto.parseServiceTable(w4.toBytes(), false);
+        check(t4.size() == 1 && "fdbus_mcu_ipc".equals(t4.get(0).serviceName) && t4.get(0).urls.size() == 2 && t4.get(0).urls.get(0).contains("fdb-ipc1"),
+                "FDBus v4 服务表解析完整");
+
+        FdbusProto.Writer w5 = new FdbusProto.Writer();
+        w5.u16(1); w5.str("fdbus_mcu_ipc"); w5.str("qnx"); w5.u8(0);
+        w5.u16(1); w5.str("193.18.1.200"); w5.i32(60102); w5.u8(1); w5.str("tcp://193.18.1.200:60102"); w5.u8(0);
+        w5.u8(0); w5.str("193.18.1.200"); w5.str("tcp://193.18.1.200:60001"); w5.str("qnx"); w5.u8(0);
+        List<FdbusProto.ServiceInfo> t5 = FdbusProto.parseServiceTable(w5.toBytes(), true);
+        check(t5.size() == 1 && "fdbus_mcu_ipc".equals(t5.get(0).serviceName) && "tcp://193.18.1.200:60102".equals(t5.get(0).urls.get(0)),
+                "FDBus v5 服务表解析完整");
+
+        // 3. MCU CAN 0x0100（ABS3 车速 & ECM1 转速）
+        // ABS3: raw=1600 -> 1600 * 0.05625 = 90.0 km/h, valid flag 0x20 set -> byte1 = 0x20 | (1600 >> 8) = 0x26, byte2 = 0x40
+        byte[] absOk = new byte[]{0x0a, 15, 0x00, 0x00, 0x08, 0x00, 0x00, 0x02, 0x65, 0x00, 0x26, 0x40, 0, 0, 0, 0, 0};
+        FdbusProto.CanFrame cfSpd = FdbusProto.parseMcuCanFrame(absOk);
+        check(cfSpd != null && cfSpd.channel == 0 && cfSpd.id == FdbusProto.CAN_ABS3_SPEED && Math.abs(FdbusProto.decodeSpeedKph(cfSpd) - 90.0f) < 0.01f,
+                "ABS3 (0x265) 车速解码准确：" + (cfSpd == null ? -1 : FdbusProto.decodeSpeedKph(cfSpd)));
+        byte[] absNoFlag = absOk.clone(); absNoFlag[10] = 0x06; // 有效位 0x20 未置位
+        byte[] absWrongCh = absOk.clone(); absWrongCh[2] = 0x01; // 非通道 0
+        byte[] absOver = absOk.clone(); absOver[10] = 0x3f; absOver[11] = (byte) 0xff; // raw=8191 > 5333
+        check(FdbusProto.decodeSpeedKph(FdbusProto.parseMcuCanFrame(absNoFlag)) < 0
+                && FdbusProto.decodeSpeedKph(FdbusProto.parseMcuCanFrame(absWrongCh)) < 0
+                && FdbusProto.decodeSpeedKph(FdbusProto.parseMcuCanFrame(absOver)) < 0,
+                "ABS3 无效标志位、错误通道、越界值全部丢弃");
+
+        // ECM1 0x111: 1200 rpm -> raw = 9600 = 0x2580 -> bytes 5..6
+        byte[] ecmOk = new byte[]{0x0a, 15, 0x00, 0x00, 0x08, 0x00, 0x00, 0x01, 0x11, 0, 0, 0, 0, 0, 0x25, (byte) 0x80, 0};
+        FdbusProto.CanFrame cfRpm = FdbusProto.parseMcuCanFrame(ecmOk);
+        byte[] ecmInvalid = ecmOk.clone(); ecmInvalid[14] = (byte) 0xff; ecmInvalid[15] = (byte) 0xff;
+        check(cfRpm != null && FdbusProto.decodeRpm(cfRpm) == 1200 && FdbusProto.decodeRpm(FdbusProto.parseMcuCanFrame(ecmInvalid)) < 0
+                && FdbusProto.parseMcuCanFrame(new byte[]{0x08, 0x01}) == null,
+                "ECM1 (0x111) 转速解码准确且过滤 0xFFFF 与错包");
+
+        // 4. AdapterSignals 防重启保护状态机 & 键值解析
+        Path tmp = Files.createTempDirectory("adapter-guard-test");
+        try {
+            java.io.File gCrash = tmp.resolve("crash_guard").toFile();
+            check(!AdapterSignals.guardBlocks(gCrash) && !AdapterSignals.guardOk(gCrash), "首次启动允许试探");
+            AdapterSignals.guardBegin(gCrash);
+            // 模拟中途崩溃未调用 guardFinish：下次启动必须永久拦截
+            check(AdapterSignals.guardBlocks(gCrash) && AdapterSignals.guardBlocks(gCrash) && !AdapterSignals.guardOk(gCrash),
+                    "探测中途异常退出后永久跳过，避免反复重启");
+
+            java.io.File gOk = tmp.resolve("ok_guard").toFile();
+            AdapterSignals.guardBegin(gOk);
+            AdapterSignals.guardFinish(gOk);
+            check(!AdapterSignals.guardBlocks(gOk) && AdapterSignals.guardOk(gOk), "正常完成探测后放行后续只读轮询");
+        } finally {
+            Files.walk(tmp).sorted(Comparator.reverseOrder()).forEach(p -> { try { Files.deleteIfExists(p); } catch (IOException ignore) { } });
+        }
+        check(AdapterSignals.parsePowerMode("0") == 1 && AdapterSignals.parsePowerMode("ACC") == 3 && AdapterSignals.parsePowerMode("2") == 4 && AdapterSignals.parsePowerMode("9") == -1,
+                "平台适配电源模式解析准确");
+        check("P".equals(AdapterSignals.parseGearStatus("3")) && "R".equals(AdapterSignals.parseGearStatus("4")) && "N".equals(AdapterSignals.parseGearStatus("0"))
+                && "D".equals(AdapterSignals.parseGearStatus("2")) && "D".equals(AdapterSignals.parseGearStatus("5")) && AdapterSignals.parseManual("5") && !AdapterSignals.parseManual("2"),
+                "平台适配挡位与手动模式解析准确");
+        check(AdapterSignals.parseCog("D4") == 4 && AdapterSignals.parseCog("M8") == 8 && AdapterSignals.parseCog("0") == -1 && AdapterSignals.parseCog("12") == -1,
+                "平台适配实际挡位 1..9 解析准确");
+        check(Math.abs(AdapterSignals.parseSpeedKmh("68.5") - 68.5f) < 0.01f && AdapterSignals.parseSpeedKmh("999") < 0
+                && AdapterSignals.parseBattery("0.72") == 72 && AdapterSignals.parseBattery("85") == 85 && AdapterSignals.parseBattery("0") == -1
+                && AdapterSignals.parseRpm("1850.2") == 1850 && AdapterSignals.parseRpm("99999") == -1
+                && Boolean.TRUE.equals(AdapterSignals.parseDoorLocked("locked")) && Boolean.FALSE.equals(AdapterSignals.parseDoorLocked("unlocked")) && AdapterSignals.parseDoorLocked("{\"fl\":1}") == null
+                && Boolean.TRUE.equals(AdapterSignals.parseDoorOpen("open")) && Boolean.FALSE.equals(AdapterSignals.parseDoorOpen("closed")),
+                "平台适配车速、电量、转速与保守门锁解析准确");
+
+        // 5. CarProbe 清洗、横幅解析、服务名过滤与内网白名单
+        String cleanBanner = CarProbe.sanitizeBanner("QNX Neutrino (localhost) (ttyp0)\r\nVIN LTEST7A58PH123456\u0007");
+        check(cleanBanner.contains("QNX Neutrino") && !cleanBanner.contains("PH123456") && !cleanBanner.contains("\u0007"),
+                "端口横幅去控制字符与车架号：" + cleanBanner);
+        String parsedBanner = CarProbe.parseQnxBanner("QNX Neutrino (tank500) (ttyp0) Password for root@localhost:");
+        check(parsedBanner.contains("OS=QNX Neutrino") && parsedBanner.contains("主机=tank500") && parsedBanner.contains("要求认证"),
+                "QNX 登录横幅解析清晰：" + parsedBanner);
+        check(CarProbe.safeServiceName("com.beantechs.adapterservice") && CarProbe.safeServiceName("media.audio_policy") && CarProbe.safeServiceName("fdbus_mcu_ipc")
+                && !CarProbe.safeServiceName("account_service") && !CarProbe.safeServiceName("telecom") && !CarProbe.safeServiceName("location_gps") && !CarProbe.safeServiceName("bluetooth_manager"),
+                "Binder 服务名只采车控/音频相关，屏蔽账号定位蓝牙");
+        List<String> hosts = CarProbe.candidateHosts("8.8.8.8", Arrays.asList("193.18.1.50", "1.1.1.1"));
+        check(hosts.contains("127.0.0.1") && hosts.contains("193.18.1.200") && !hosts.contains("8.8.8.8") && !hosts.contains("1.1.1.1"),
+                "多端口扫描仅限车内私网与回环，严禁公网");
+
+        // 6. UsbSpeaker 设备类型判断
+        check(UsbSpeaker.isUsbType(11) && UsbSpeaker.isUsbType(12) && UsbSpeaker.isUsbType(22)
+                && !UsbSpeaker.isUsbType(2) && !UsbSpeaker.isUsbType(21) && UsbSpeaker.kindName(22).contains("USB"),
+                "USB 音频输出类型识别准确，不混入车内喇叭或 BUS 总线");
     }
 }

@@ -49,7 +49,7 @@ final class Howl {
     private final PowerManager pm;
     private volatile Roar roar;
     private volatile Thread player;
-    private volatile boolean out, stopping;
+    private volatile boolean out, stopping, usbLoud;
     static boolean playing() { Howl h = I; return h != null && h.on(); }
     private volatile long touched, still;
     private volatile Far road;
@@ -102,7 +102,7 @@ final class Howl {
     /** 正在车外响 */
     boolean outside() { return player != null && out; }
     /** 车外已经接通，正往外放 */
-    boolean loud() { Far f = road; return outside() && f != null && f.talk != null; }
+    boolean loud() { Far f = road; return outside() && (usbLoud || f != null && f.talk != null); }
     boolean follow() { return mode == Revs.FOLLOW; }
     String title() { return Engines.of(car).name; }
 
@@ -511,6 +511,7 @@ final class Howl {
     // ---------------------------------------------------------------- 车外
 
     private void far() throws IOException {
+        if (UsbSpeaker.isUsbReady()) { farUsb(); return; }
         float[] l = new float[PART], r = new float[PART];
         Horn horn = new Horn();
         byte[] block = new byte[QnxClient.BLOCK], b;
@@ -543,6 +544,43 @@ final class Howl {
         } finally {
             road = null;
             f.close(!done);
+        }
+    }
+
+    /** USB 外接声卡车外声浪：直接 48 kHz 立体声直出，不走 QNX，不抢车内焦点 */
+    private void farUsb() throws IOException {
+        android.media.AudioDeviceInfo dev = UsbSpeaker.activeDevice();
+        if (dev == null) throw new IOException("未检测到 USB 声卡");
+        float[] l = new float[PART], r = new float[PART];
+        short[] b = new short[PART * 2];
+        TalkHost.get(app).clear();
+        ExtPlayer.get().stop(400);
+        TalkHost.get(app).watch();
+        AudioTrack t = LocalSpeaker.openUsb(RATE, AudioFormat.CHANNEL_OUT_STEREO, 200, dev);
+        t.play();
+        usbLoud = true;
+        try {
+            while (running() && out && !TalkHost.isSandbox() && UsbSpeaker.isUsbReady()) {
+                if (!look()) break;
+                if (Fuse.heat(Fuse.now()) >= Fuse.LOOP_MS) { stop(Fuse.HOT); stopping = true; break; }
+                part(l, r, SingFx.song(volOut));
+                for (int i = 0; i < PART; i++) {
+                    b[i * 2] = (short) (l[i] * 32000);
+                    b[i * 2 + 1] = (short) (r[i] * 32000);
+                }
+                int off = 0;
+                while (off < b.length && running() && out && !TalkHost.isSandbox()) {
+                    int n = t.write(b, off, b.length - off, AudioTrack.WRITE_NON_BLOCKING);
+                    if (n < 0) return;
+                    if (n == 0) SystemClock.sleep(2);
+                    else off += n;
+                }
+            }
+            if (TalkHost.isSandbox() && player == Thread.currentThread()) stopping = true;
+        } finally {
+            usbLoud = false;
+            try { t.pause(); t.flush(); } catch (RuntimeException ignore) { }
+            try { t.release(); } catch (RuntimeException ignore) { }
         }
     }
 

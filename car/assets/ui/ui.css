@@ -871,3 +871,7 @@ body.show{background:none}
 .qa .answer{font-size:.34rem;line-height:1.65;color:var(--t2);padding-bottom:.32rem}
 .qa .answer p+p{margin-top:.22rem}
 .qa .answer .btn{margin-top:.28rem}
+.faq-pics{display:flex;flex-wrap:wrap;margin:.24rem -.14rem 0}
+.faq-pic{flex:1;min-width:6.8rem;margin:0 .14rem .2rem;padding:.2rem;border-radius:.18rem;background:var(--s1)}
+.faq-pic img{display:block;width:100%;height:auto;border-radius:.12rem;background:#FFF}
+.faq-pic span{display:block;margin-top:.14rem;font-size:.28rem;color:var(--t2);text-align:center}

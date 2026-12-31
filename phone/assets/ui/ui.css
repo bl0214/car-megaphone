@@ -570,3 +570,7 @@ textarea.field{height:1.2rem;padding:.12rem .16rem;resize:none;border:0;outline:
 .qa .answer{font-size:.15rem;line-height:1.65;color:var(--t2);padding-bottom:.14rem}
 .qa .answer p+p{margin-top:.1rem}
 .qa .answer .btn{margin-top:.12rem}
+.faq-pics{margin-top:.12rem}
+.faq-pic{margin-bottom:.12rem;padding:.1rem;border-radius:.14rem;background:var(--s1)}
+.faq-pic img{display:block;width:100%;height:auto;border-radius:.1rem;background:#FFF}
+.faq-pic span{display:block;margin-top:.06rem;font-size:.13rem;color:var(--t2);text-align:center}

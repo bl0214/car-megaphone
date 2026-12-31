@@ -773,13 +773,23 @@ var P = {
       + p.list.map(function (x) { return line(esc(x.name), '已允许，自动连接', btn('phoneOp:forget:' + x.id, '移除')); }).join('');
   },
   horn: function () {
-    var ok = S.link === 'ok';
+    var ok = S.link === 'ok', u = U.usb || {on: false, ready: false, count: 0, name: '', picked: '', list: []};
+    var usbRow = line('输出通道', u.on ? (u.ready ? 'USB 声卡：' + esc(u.name) : '未检测到 USB 声卡，请插到车机 USB 数据口') : '走车内网连接原车车外喇叭',
+      seg('usbMode', u.on ? 'usb' : 'qnx', [['qnx', '原车通道'], ['usb', 'USB 声卡']]))
+      + (u.on ? line(u.ready ? 'USB 声卡已就绪' : '未检测到 USB 声卡', u.ready ? '尽量不打断车内音乐，支持喊话、音效、场景音与声浪' : '请确认插在可传数据的 USB 口（非纯充电口）并选用 UAC 免驱声卡',
+          btn('usbScan', '刷新设备') + btn('usbTest', '测试出声', u.ready ? 'hi' : '', 'horn') + btn('usbGuide', '接线与购买'))
+        + (u.list && u.list.length > 1 ? '<div class="pick" style="margin:.14rem 0">' + u.list.map(function (x) {
+            return '<button class="' + (x.id === u.picked ? 'cur' : '') + '" data-do="usbPick:' + esc(x.id) + '">' + esc(x.name) + '</button>';
+          }).join('') + '</div>' : '') : '');
     if (S.noext) return line(esc(S.linkReason || '车外喇叭还没接通'), esc(U.model.name) + ' · 声音暂时只在车内播放', btn('horn', '再试一次', 'hi', 'horn'))
+      + usbRow
+      + line('USB 外接喇叭方案', '原车连不上时，插免驱 USB 声卡接外置喇叭即可使用', btn('usbGuide', '查看接线与购买'))
       + (U.tell ? line('提交报告', '把这台车的信息发给作者，帮助适配', btn('page:bug', '上报', 'hi')) : '')
       + line('诊断', '只读取，不改动车辆', btn('diag', '开始检查'))
       + line('连接参数', '仅使用车主确认的配置', btn('link', '查看'));
-    return line(ok ? '已接通' : S.link ? '接不通' : '还没连接', ok ? '' : S.link ? esc(S.link) : '点右边测试', btn('horn', '车外响一声', 'hi', 'horn'))
-      + line('喇叭预热', '防止车外听不到开头', btn('wake', U.wake.ms ? '提前 ' + sec(U.wake.ms) + ' 秒' : '未开启'))
+    return line(ok ? (u.on ? 'USB 声卡已接通' : '已接通') : S.link ? '接不通' : '还没连接', ok ? (u.on ? esc(u.name) : '') : S.link ? esc(S.link) : '点右边测试', btn('horn', '车外响一声', 'hi', 'horn'))
+      + usbRow
+      + (u.on ? '' : line('喇叭预热', '防止车外听不到开头', btn('wake', U.wake.ms ? '提前 ' + sec(U.wake.ms) + ' 秒' : '未开启')))
       + line('演练模式', '声音只在车里响', sw('mode', S.sandbox))
       + line('车外放歌和唱歌', S.music ? '「唱歌」里的歌从车外喇叭播放，不要长时间大音量播放' : '「唱歌」里的歌从车内音响播放。车外喇叭长时间放歌可能损坏', sw('music', S.music))
       + line('原车锁车提示音', '由原车播放，这里关不掉。不想响两次，可以关掉「锁车」场景音')
@@ -1193,23 +1203,9 @@ function askSheet() {
   sheetKind = 'ask';
 }
 
-var probe = null, allowTry = false, tryOut = null;
-/** 试常见密码的结果说成人话。which 是写死清单里的名字，不是隐私 */
-function tryMsg(d) {
-  var n = d.tried || 0;
-  switch (d.state) {
-    case 'hit': return '已找到密码（' + (d.which || '') + '），已保存并接通车外喇叭。';
-    case 'none': return '这几个通用密码都不对（试了 ' + n + ' 个）。可能要别的密码，车外喇叭暂时连不上。';
-    case 'locked': return '像是被锁定了，已停下（试了 ' + n + ' 个）。请过一会儿再试，别反复试，以免锁得更久。';
-    case 'busy': return '车外系统正忙，连接已满，请稍后再试。';
-    case 'down': case 'tcp_only': return '连不上这个地址。请先用上面的参数或「自动搜索」确认地址对不对。';
-    default: return '没有结果，请重试。';
-  }
-}
+var probe = null;
 function linkSheet() {
   probe = null;
-  allowTry = false;
-  tryOut = null;
   sheet('连接参数', function () {
     var c = U.channel, STATE = {root: '可以用', need_password: '要密码', login_refused: '拒绝登录', tcp_only: '不是车外系统', error: '出错'};
     return '<p class="para">车外喇叭由仪表系统控制，通过车内网络连接。默认值来自当前的车型配置。</p><div class="form">'
@@ -1218,10 +1214,6 @@ function linkSheet() {
       }).join('') + '</div>'
       + (probe === 'run' ? '<p class="para" style="margin-top:.2rem">正在搜索，约半分钟</p>'
         : probe ? (probe.length ? probe.map(function (r) { return line(esc(r.host), STATE[r.state] || esc(r.state), r.state === 'root' ? btn('useHost:' + r.host, '使用', 'hi') : ''); }).join('') : '<p class="para" style="margin-top:.2rem">没有找到</p>') : '')
-      + line('尝试常见密码', '仅试「空、root、qnxroot、tank」几个通用密码，找车外喇叭的登录密码', sw('allowTry', allowTry))
-      + (allowTry ? '<p class="para big">' + svg('warn') + '多次失败可能锁定仪表系统的 root，锁定后更难连接。只试这一轮，确认后再点。</p>'
-        + '<div class="foot">' + btn('tryPassGo', tryOut === 'run' ? '正在尝试…' : '开始尝试', 'hi') + '</div>'
-        + (tryOut && tryOut !== 'run' ? '<p class="para">' + esc(tryMsg(tryOut)) + '</p>' : '') : '')
       + '<div class="foot">' + btn('linkReset', '恢复默认') + btn('linkProbe', '自动搜索') + btn('linkSave', '保存', 'hi') + '</div>';
   });
 }
@@ -1438,6 +1430,11 @@ var Do = {
   dbl: dblSheet,
   setDbl: function (id) { api('settings', {ball_dbl: id}).then(function () { closeSheet(); pullSetup(); }); },
   horn: function () { if (S.noext) toast('正在连接'); api('channel/test').then(refresh); },
+  usbMode: function (v) { api('usb', {op: 'mode', on: v === 'usb'}).then(function (d) { if (d.usb && U) U.usb = d.usb; refresh(); pullSetup(); }); },
+  usbPick: function (id) { api('usb', {op: 'pick', id: id}).then(function (d) { if (d.usb && U) U.usb = d.usb; pullSetup(); }); },
+  usbScan: function () { api('usb', {op: 'refresh'}).then(function (d) { if (d.usb && U) U.usb = d.usb; pullSetup(); toast(d.usb && d.usb.count ? '找到 ' + d.usb.count + ' 个 USB 音频设备' : '未检测到 USB 声卡'); }); },
+  usbTest: function () { api('usb', {op: 'test'}).then(function (d) { if (d.ok) toast('已向 USB 声卡播测试音'); }); },
+  usbGuide: function () { faqAt = 5; page = 'faq'; V.setup.paint(); $('.detail .scroll').scrollTop = 1e6; },
   hd: hdSheet, diag: diagSheet, bugGo: bugSheet, bugCar: bugCarSheet,
   bugChoose: function (arg) { var a = arg.split(':'); bugCar[+a[0]] = +a[1]; sheetPaint(); },
   reset: resetSheet, quit: function (how) { quitSheet(how === 'factory'); }, ballPic: picSheet, update: function () { updateSheet(); },
@@ -1470,16 +1467,6 @@ var Do = {
   },
   linkReset: function () { api('channel/reset').then(function () { closeSheet(); toast('已恢复默认'); pullSetup(); }); },
   linkProbe: function () { probe = 'run'; sheetPaint(); api('channel/probe').then(function (d) { probe = d.results || []; if (sheetPaint) sheetPaint(); }); },
-  allowTry: function (v) { allowTry = v === '1'; tryOut = null; sheetPaint(); },
-  tryPassGo: function () {
-    if (tryOut === 'run') return;
-    tryOut = 'run'; sheetPaint();
-    api('channel/trypass').then(function (d) {
-      tryOut = d || {state: 'error'};
-      if (sheetPaint) sheetPaint();
-      if (d && d.state === 'hit') { toast('已找到密码'); pullSetup(); }
-    });
-  },
   useHost: function (h) { $('#f_host').value = h; },
   restore: function () { api('factory/restore').then(pullSetup); },
 

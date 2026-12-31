@@ -510,14 +510,22 @@
         model: {id: cars.now, name: cars.list.filter(function (x) { return x.id === cars.now; })[0].name, short: {stock: '我的车', 'tank300-2025': '坦克 300', 'tank500-2023-2024': '坦克 500'}[cars.now] || '坦克 400', wheel: cars.now !== 'stock'},
         vrkey: s.vrkey, vrkey_link: d.key || 'direct', iccoa: true,
         channel: {host: '193.18.1.200', port: 23, user: 'root', has_pass: false, device: '0:4', hw_vol: 100, frag: 768, share_dir: '/usr/nfs_share/common/', car: '坦克 400', wave_args: '', hint: '', is_default: true},
+        usb: d.usb,
         upload: api.upload({on: d.up.on}), auto: true};
     },
     permission: function () { d.store = true; scene.list.forEach(function (x) { if (x.sig === 'ask') { x.sig = 'ok'; x.sig_text = '能读取电量，当前 63%'; } }); }, 'overlay/grant': function () { },
     'channel/probe': function () { return {results: [{host: '193.18.1.200', port: 23, state: 'root', hint: ''}]}; },
     'channel/set': function () { }, 'channel/reset': function () { },
-    'channel/trypass': function () { return {state: 'none', tried: 4}; },
-    'channel/test': function () { if (d.noext && !d.reach) return {ok: false, error: '车外系统拒绝连接（193.18.1.200:23）'}; d.noext = false; sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
+    usb: function (b) {
+      var u = d.usb;
+      if (b.op === 'mode') { u.on = !!b.on; u.ready = u.on && u.count > 0; }
+      if (b.op === 'pick') { u.picked = b.id || ''; var x = u.list.filter(function (o) { return o.id === u.picked; })[0]; if (x) u.name = x.name; }
+      if (b.op === 'test') { if (!u.count) return {ok: false, error: '未检测到 USB 声卡，请插到车机 USB 数据口'}; sound('clip', 'test', '测试音', 1200); }
+      return {usb: u};
+    },
+    'channel/test': function () { if (d.usb.on) { if (!d.usb.ready) return {ok: false, error: '未检测到 USB 声卡，请插到车机 USB 数据口'}; sound('clip', 'test', '测试音', 1500); return; } if (d.noext && !d.reach) return {ok: false, error: '车外系统拒绝连接（193.18.1.200:23）'}; d.noext = false; sound('clip', 'test', '测试音', 1500); }, 'factory/restore': function () { }
   };
+  d.usb = {on: false, ready: false, count: 1, picked: '11:USB Audio Device', name: 'USB Audio Device', list: [{id: '11:USB Audio Device', name: 'USB Audio Device', kind: 'USB 声卡', rates: '[48000]'}]};
   d.wake = {ms: 1000, step: '', said: ''};
   /*
    * 声浪：发动机的脾气比 Revs.java 简单得多，够页面动起来就行。

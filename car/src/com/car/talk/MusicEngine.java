@@ -59,8 +59,8 @@ final class MusicEngine {
     private volatile Deck deck;
     private volatile MusicOut out;
     private volatile boolean playing, loading, outOn;
-    /** 这一首在车外放 */
-    private volatile boolean outside;
+    /** 这一首在车外放；usbMode 表示走 USB 外接声卡而非 QNX */
+    private volatile boolean outside, usbMode;
     private volatile int pausedMs, durMs;
     private volatile String error = "", outError = "";
     /** 每次换歌、暂停、拖动加一；旧的车外任务发现号码变了就自己收尾 */
@@ -108,8 +108,8 @@ final class MusicEngine {
     /** 正在放的有没有画面 */
     boolean film() { Deck d = deck; return d != null && d.film; }
 
-    /** 车外这会儿归歌用：喊话、音效都要叠到歌上，不能另起一路 */
-    boolean claims() { return outside && (playing || loading) && !TalkHost.isSandbox(); }
+    /** 车外这会儿归歌用：走 QNX 通道时喊话、音效要叠到歌上；走 USB 声卡时系统自动混音，无需叠轨 */
+    boolean claims() { return outside && !usbMode && (playing || loading) && !TalkHost.isSandbox(); }
 
     void play(final String id) {
         h.post(new Runnable() {
@@ -162,7 +162,7 @@ final class MusicEngine {
         if (track == null) return;
         int to = Math.max(0, Math.min(Math.max(0, durMs - 1500), ms));
         Deck d = deck;
-        if (d != null && !outside) { d.seek(to); pausedMs = to; if (go && !playing) resume(); }
+        if (d != null && (!outside || usbMode)) { d.seek(to); pausedMs = to; if (go && !playing) resume(); }
         else if (playing || loading || go) open(track, to);
         else pausedMs = to;
     }
@@ -184,13 +184,16 @@ final class MusicEngine {
         sp.edit().putInt("music_level", level).apply();
         MusicOut o = out;
         if (o != null) o.setGain(gain());
+        Deck d = deck;
+        if (d != null && usbMode) d.volume(usbGain());
     }
+    private float usbGain() { return Math.max(0f, Math.min(1f, level / 10f)); }
 
     int posMs() {
         Deck d = deck;
         MusicOut o = out;
         if (d == null) return pausedMs;
-        if (outside) return outOn && o != null ? o.heardByte() / B : pausedMs;
+        if (outside && !usbMode) return outOn && o != null ? o.heardByte() / B : pausedMs;
         return (int) (d.us() / 1000);
     }
     /** 听到第几微秒了，给画面用；-1 = 没在放 */
@@ -198,7 +201,7 @@ final class MusicEngine {
         Deck d = deck;
         MusicOut o = out;
         if (d == null) return -1;
-        return outside ? outOn && o != null ? o.heardByte() * 1000L / B : -1 : d.us();
+        return outside && !usbMode ? outOn && o != null ? o.heardByte() * 1000L / B : -1 : d.us();
     }
 
     JSONObject json() {
@@ -214,7 +217,7 @@ final class MusicEngine {
             o.put("dur", durMs > 0 ? durMs : t == null ? 0 : Math.max(0, t.durMs));
             o.put("error", error);
             o.put("out", !sp.getBoolean("music_on", false) ? "in" : TalkHost.isSandbox() ? "sandbox" : outError.length() > 0 ? "error"
-                    : outOn ? "on" : loading ? "opening" : "off");
+                    : outOn || usbMode && playing ? "on" : loading ? "opening" : "off");
             o.put("out_error", outError);
             o.put("level", level);
             o.put("scanning", lib.scanning());
@@ -303,7 +306,7 @@ final class MusicEngine {
         int w = way(d), mode = w == CUT ? cut ? NoVoice.CUT : NoVoice.ALL : w == LEFT || w == RIGHT ? (w == LEFT) == cut ? NoVoice.LEFT : NoVoice.RIGHT : NoVoice.ALL;
         MusicOut o = out;
         /* 从头解过来要一会儿，留点时间 */
-        d.tone(mode, key, w >= SECOND && (w == SECOND) == cut ? 1 : 0, !outside ? 0 : outOn && o != null ? o.earliestByte() + 900 * B & ~1 : pausedMs * B);
+        d.tone(mode, key, w >= SECOND && (w == SECOND) == cut ? 1 : 0, !outside || usbMode ? 0 : outOn && o != null ? o.earliestByte() + 900 * B & ~1 : pausedMs * B);
     }
 
     /** 每首歌选过的伴奏、调，记着 */
@@ -335,8 +338,8 @@ final class MusicEngine {
     /** 歌在车外放 */
     boolean wide() { return sp.getBoolean("music_on", false) && !TalkHost.isSandbox(); }
 
-    /** 在车里放时，伴奏的音量自己调 */
-    void trim() { Deck d = deck; if (d != null) d.volume(Sing.get(app).songGain()); }
+    /** 在车里放时，伴奏的音量自己调；走 USB 车外时跟车外音量档走 */
+    void trim() { Deck d = deck; if (d != null) d.volume(usbMode ? usbGain() : Sing.get(app).songGain()); }
 
     private final Deck.Ear ear = new Deck.Ear() {
         @Override public void redo(Deck d, int at) { MusicOut o = out; if (d == deck && o != null) o.redo(at); }
@@ -372,6 +375,8 @@ final class MusicEngine {
         drop();
         hush = false;
         outside = wide();
+        android.media.AudioDeviceInfo usbDev = outside ? UsbSpeaker.activeDevice() : null;
+        usbMode = usbDev != null;
         playing = false;
         error = outError = "";
         long rest = !outside || quietAt - loudAt < MOST_MS ? 0 : quietAt + REST_MS - Fuse.now();
@@ -391,21 +396,21 @@ final class MusicEngine {
         final int g = gen;
         try {
             MusicLib.materialize(t);
-            Deck d = new Deck(t.path, outside, fromMs, Math.max(0, t.durMs), ear);
+            Deck d = new Deck(t.path, outside, usbDev, fromMs, Math.max(0, t.durMs), ear);
             deck = d;
             durMs = d.durMs;
             tone();
             trim();
             sp.edit().putString("music_last", t.id).apply();
-            requestFocus();
-            if (outside) out(g, d);
+            if (!usbMode) requestFocus();
+            if (outside && !usbMode) out(g, d);
             else {
                 d.play();
                 h.removeCallbacks(polite);
-                h.postDelayed(polite, 300);
+                if (!usbMode) h.postDelayed(polite, 300);
             }
             d.start();
-            if (!outside) h.post(new Runnable() {
+            if (!outside || usbMode) h.post(new Runnable() {
                 @Override public void run() {
                     if (g != gen || !loading) return;
                     if (deck.filled()) { loading = false; playing = true; } else h.postDelayed(this, 20);
@@ -429,13 +434,13 @@ final class MusicEngine {
 
     private void resume() {
         Deck d = deck;
-        if (d == null || outside || wide()) { open(track, pausedMs); return; }
-        requestFocus();
+        if (d == null || outside != wide() || outside && !usbMode) { open(track, pausedMs); return; }
+        if (!usbMode) requestFocus();
         d.play();
         playing = true;
         hush = false;
         h.removeCallbacks(polite);
-        h.postDelayed(polite, 300);
+        if (!usbMode) h.postDelayed(polite, 300);
     }
 
     private final Runnable polite = new Runnable() {
@@ -450,7 +455,7 @@ final class MusicEngine {
 
     private void doPause() {
         pausedMs = posMs();
-        if (outside || loading) drop();
+        if (outside && !usbMode || loading) drop();
         else { Deck d = deck; if (d != null) d.pause(); }
         playing = false;
         loading = false;
@@ -578,7 +583,7 @@ final class MusicEngine {
     // ---------------------------------------------------------------- 自检：能不能边放边改，低延迟行不行
 
     /** 要用低延迟了（手机连上了、打开了唱歌页），提前把连接和自检做掉。车外正用着就不去添乱 */
-    void warm() { if (!TalkHost.isSandbox() && !claims() && BallTalk.CURRENT == null && !ExtPlayer.get().busy() && !ExtStream.using()) probe(); }
+    void warm() { if (!UsbSpeaker.isUsbEnabled() && !TalkHost.isSandbox() && !claims() && BallTalk.CURRENT == null && !ExtPlayer.get().busy() && !ExtStream.using()) probe(); }
 
     /** 低延迟正试着，还不知道行不行 */
     boolean trying() { return probing != null && ExtStream.flow == null; }

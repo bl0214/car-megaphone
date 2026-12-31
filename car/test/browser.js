@@ -1434,7 +1434,7 @@ const STEPS = {
     check(await js('__mock.d.set.hd') === 2, '听清了才打开高清');
     await js('__mock.d.set.hd=0;__mock.d.now=null');
     await tap(doing('page:faq')); await sleep(120);
-    check(await js("document.querySelectorAll('.qa').length") === 5 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
+    check(await js("document.querySelectorAll('.qa').length") === 6 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
     await tap(doing('faqToggle:0'));
     check(/积热/.test(await text('.answer')), '高音量的使用风险');
     await tap(doing('faqToggle:2'));
@@ -1444,6 +1444,9 @@ const STEPS = {
     check(/信号在就一直循环/.test(await text('.answer')) && /响一段/.test(await text('.answer')), '转向灯、双闪会响多久：信号在就循环，20 秒后留散热间隔');
     await tap(doing('faqToggle:4'));
     check(/试几次相关场景/.test(await text('.answer')) && /上报问题/.test(await text('.answer')), '先复现再上报');
+    await tap(doing('faqToggle:5')); await sleep(200);
+    check(/免驱 USB 声卡/.test(await text('.answer')) && await js(`[].every.call(document.querySelectorAll('.faq-pics img'),function(i){return i.naturalWidth>200})&&document.querySelectorAll('.faq-pics img').length`) === 2, 'USB 外接喇叭方案说明与两张配图清晰可见');
+    await shot('faq-usb');
     for (const p of ['voice', 'phone', 'look', 'gen', 'horn', 'ball', 'key', 'faq', 'about']) { await tap(doing('page:' + p)); await sleep(100); await shot('setup-' + p); }
     check(await js(`[].every.call(document.querySelectorAll('.gifts img'),function(i){return i.naturalWidth>200&&i.offsetWidth>300})&&document.querySelectorAll('.gifts img').length`) === 2 && /自愿打赏/.test(await text('.gifts')) && /提意见/.test(await text('.gifts')) && !/不收费|没有打赏|没有捐赠/.test(await text('.detail')), '致谢：自愿的收款码、提意见的入口都在，看得清');
     await tap(doing('notice')); await sleep(700); check(await js('sheetKind') === 'notice' && /侵权/.test(await text('#sheet .body')), '使用声明以后还能再看'); await tap(doing('close')); await sleep(200); check(!await js('sheetPaint'), '看完关得掉');
@@ -1453,6 +1456,11 @@ const STEPS = {
     check(/1\.6 秒后自动结束/.test(await link('offline')) && /长按时 Carlink 也会弹出/.test(await text('.detail .scroll')) && !/停用/.test(await text('.detail .scroll')), '没接通才说会一起弹出来，不叫人去停用'); await shot('setup-key-off');
     await js(`__mock.d.key='';pullSetup()`);
     await tap(doing('page:horn'));
+    await tap(doing('usbMode:usb')); await sleep(150);
+    check(await js('__mock.d.usb.on && U.usb.on'), '车外喇叭可切换到 USB 外接声卡通道');
+    await shot('setup-horn-usb');
+    await tap(doing('usbMode:qnx')); await sleep(150);
+    check(await js('!__mock.d.usb.on && !U.usb.on'), '车外喇叭可切回原车通道');
     await tap(doing('wake'));
     await shot('sheet-wake');
     await tap(doing('wakeMs:600'));

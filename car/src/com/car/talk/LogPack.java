@@ -37,8 +37,11 @@ final class LogPack {
         /* 车机直接上报和手机导出可能同时进行。给每次发送单独的文件，前一份读完以后由调用方删除。 */
         File f = File.createTempFile("report-", ".zip", c.getCacheDir());
         CarState car = Scenes.get(c).car();
+        final Context app = c.getApplicationContext();
         FutureTask<String> dump = new FutureTask<String>(new Callable<String>() { @Override public String call() { return CarDump.text(); } });
+        FutureTask<String> deep = new FutureTask<String>(new Callable<String>() { @Override public String call() { return CarProbe.deepReport(app, VehicleMonitor.vendorSummary()); } });
         new Thread(dump, "car-dump").start();
+        new Thread(deep, "car-probe").start();
         try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(f))) {
             if (say.length() > 0) put(z, "哪里不对.txt", say + "\n");
             put(z, "车机/车辆状态.txt", car.parts());
@@ -48,6 +51,9 @@ final class LogPack {
             Log.copy(z);
             put(z, "车机/检查结果.txt", Diag.text(c));
             put(z, "车机/车机情况.txt", HeadUnit.text(c));
+            put(z, "车机/车机指纹.json", CarProbe.fingerprintJson(c, Cars.now(c).id, VehicleMonitor.discoveredCount(), VehicleMonitor.toy()));
+            try { put(z, "车机/深度探测.txt", deep.get()); }
+            catch (InterruptedException | ExecutionException e) { Log.w("LogPack", "深度探测没放进去: " + e); }
             for (Map.Entry<String, String> e : HeadUnit.sounds().entrySet()) put(z, "车机/声音配置/" + e.getKey(), e.getValue());
             z.putNextEntry(new ZipEntry("车机/车辆信号记录.txt"));
             CarState.copyFlow(z);

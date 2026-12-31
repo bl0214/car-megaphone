@@ -40,7 +40,7 @@ mock['music/play']({id: 'm1'});
 mock.play({ref: 'lib:s1'});
 const data = {
   S: [mock.state(), ['TalkHost', 'RecShout', 'PhoneLink', 'BallTalk', 'Backdrop']],
-  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'FactorySound', 'Iccoa', 'PhoneLink', 'Update', 'Tune']],
+  U: [mock.setup(), ['TalkHost', 'ChannelConfig', 'ChannelStore', 'UsbSpeaker', 'FactorySound', 'Iccoa', 'PhoneLink', 'Update', 'Tune']],
   M: [mock.music({}).play, ['MusicEngine', 'MusicLib', 'TalkHost']],
   K: [mock.music({}).sing, ['Sing', 'SingIn']],
   ST: [mock.music({}).stage, ['Stage']],

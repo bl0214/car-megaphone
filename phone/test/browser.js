@@ -380,7 +380,7 @@ const STEPS = {
     await tap(doing('page:fx')); await shot('set-fx'); await tap('.back'); await tap('.back');
     await tap(doing('page:link')); await shot('set-link'); await tap(doing('host')); await shot('sheet-host'); await tap(doing('close')); await tap('.back');
     await tap(doing('page:faq')); await sleep(120);
-    check(await js("document.querySelectorAll('.qa').length") === 5 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
+    check(await js("document.querySelectorAll('.qa').length") === 6 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
     await tap(doing('faqToggle:0'));
     check(/积热/.test(await text('.answer')), '高音量的使用风险');
     await tap(doing('faqToggle:2'));
@@ -390,6 +390,9 @@ const STEPS = {
     check(/信号在就一直循环/.test(await text('.answer')) && /响一段/.test(await text('.answer')), '转向灯、双闪会响多久：信号在就循环，20 秒后留散热间隔');
     await tap(doing('faqToggle:4'));
     check(/试几次相关场景/.test(await text('.answer')) && /上报问题/.test(await text('.answer')), '先复现再上报');
+    await tap(doing('faqToggle:5')); await sleep(200);
+    check(/免驱 USB 声卡/.test(await text('.answer')) && await js(`[].every.call(document.querySelectorAll('.faq-pics img'),function(i){return i.naturalWidth>200})&&document.querySelectorAll('.faq-pics img').length`) === 2, '手机端 USB 外接喇叭方案说明与两张配图清晰可见');
+    await shot('faq-usb');
     await tap('.back');
     await tap(doing('page:about')); await sleep(200); await shot('set-about');
     check(await js(`document.querySelector('.gift img').naturalWidth`) > 300 && /自愿打赏/.test(await text('.gift')) && !/不收费|没有打赏|没有捐赠/.test(await text('.scroll')), '致谢：自愿的收款码看得清');
