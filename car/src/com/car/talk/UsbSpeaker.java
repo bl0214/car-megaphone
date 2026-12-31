@@ -62,6 +62,18 @@ final class UsbSpeaker {
         return u != null && u.enabled ? u.device() : null;
     }
 
+    /** 人声只走一路。有伴奏时跟着伴奏，USB 设备已变就先静音，等放歌那边处理完。 */
+    enum VoiceRoute {
+        MIX, ROAD, USB, WAIT;
+        boolean keepUsb(int oldId, int deviceId) { return this == USB && oldId == deviceId; }
+    }
+
+    static VoiceRoute voiceRoute(boolean qnxSong, boolean usbSong, int songId, int deviceId) {
+        if (usbSong && (qnxSong || songId < 0 || songId != deviceId)) return VoiceRoute.WAIT;
+        if (qnxSong) return VoiceRoute.MIX;
+        return deviceId < 0 ? VoiceRoute.ROAD : VoiceRoute.USB;
+    }
+
     static boolean isUsbType(int type) {
         return type == AudioDeviceInfo.TYPE_USB_DEVICE
                 || type == AudioDeviceInfo.TYPE_USB_HEADSET
@@ -217,14 +229,8 @@ final class UsbSpeaker {
         return playOnDevice(dev, pcm, rate, cancel);
     }
 
-    /** 测试指定/当前 USB 声卡出声（即使尚未切到 USB 模式也可试听） */
-    boolean testOnce(byte[] pcm, int rate) {
-        AudioDeviceInfo dev = device();
-        if (dev == null) return false;
-        return playOnDevice(dev, pcm, rate, null);
-    }
-
-    private static boolean playOnDevice(AudioDeviceInfo dev, byte[] pcm, int rate, LocalSpeaker.CancelCheck cancel) {
+    /** 测试音可指定还没启用的声卡，和普通音效一样随时能停。 */
+    static boolean playOnDevice(AudioDeviceInfo dev, byte[] pcm, int rate, LocalSpeaker.CancelCheck cancel) {
         if (dev == null || pcm == null || pcm.length < 2 || (cancel != null && cancel.isCancelled())) return false;
         Stream s = null;
         try {
@@ -280,6 +286,11 @@ final class UsbSpeaker {
             if (mono == null || mono.length == 0 || stopped) return;
             send(convert == null ? mono : convert.feed(mono, mono.length));
         }
+
+        /** 现在写进去的，过多少毫秒才响；读不到返回 -1 */
+        int late() { return LocalSpeaker.late(track, new android.media.AudioTimestamp(), wrote); }
+
+        int deviceId() { return target.getId(); }
 
         private void send(byte[] mono) {
             if (mono == null || mono.length < 2) return;
