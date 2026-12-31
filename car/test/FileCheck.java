@@ -434,6 +434,24 @@ public class FileCheck {
         check(t5.size() == 1 && "fdbus_mcu_ipc".equals(t5.get(0).serviceName) && "tcp://193.18.1.200:60102".equals(t5.get(0).urls.get(0)),
                 "FDBus v5 服务表解析完整");
 
+        FdbusProto.ServiceInfo remoteMcu = new FdbusProto.ServiceInfo();
+        remoteMcu.serviceName = "fdbus_mcu_ipc";
+        remoteMcu.local = false;
+        remoteMcu.urls.add("ipc:///tmp/fdb-ipc0");
+        remoteMcu.urls.add("tcp://193.18.2.100:60012");
+        remoteMcu.urls.add("tcp://8.8.8.8:60012");
+        List<String> remotePicked = FdbusClient.pickServiceUrls(remoteMcu);
+        check(remotePicked.size() == 1 && "tcp://193.18.2.100:60012".equals(remotePicked.get(0)),
+                "远程 QNX 服务跳过对方本机 ipc:///tmp，只选车内网 TCP：" + remotePicked);
+        FdbusProto.ServiceInfo localSvc = new FdbusProto.ServiceInfo();
+        localSvc.serviceName = "local_svc";
+        localSvc.local = true;
+        localSvc.urls.add("tcp://193.18.2.101:55566");
+        localSvc.urls.add("ipc://@/data/misc/fdbus/fdb-ipc2");
+        List<String> localPicked = FdbusClient.pickServiceUrls(localSvc);
+        check(localPicked.size() == 2 && "ipc://@/data/misc/fdbus/fdb-ipc2".equals(localPicked.get(0)),
+                "本机 Android 服务优先抽象域套接字再回退内网 TCP：" + localPicked);
+
         // 3. MCU CAN 0x0100（ABS3 车速 & ECM1 转速）
         // ABS3: raw=1600 -> 1600 * 0.05625 = 90.0 km/h, valid flag 0x20 set -> byte1 = 0x20 | (1600 >> 8) = 0x26, byte2 = 0x40
         byte[] absOk = new byte[]{0x0a, 15, 0x00, 0x00, 0x08, 0x00, 0x00, 0x02, 0x65, 0x00, 0x26, 0x40, 0, 0, 0, 0, 0};
@@ -483,9 +501,13 @@ public class FileCheck {
         check(Math.abs(AdapterSignals.parseSpeedKmh("68.5") - 68.5f) < 0.01f && AdapterSignals.parseSpeedKmh("999") < 0
                 && AdapterSignals.parseBattery("0.72") == 72 && AdapterSignals.parseBattery("85") == 85 && AdapterSignals.parseBattery("0") == -1
                 && AdapterSignals.parseRpm("1850.2") == 1850 && AdapterSignals.parseRpm("99999") == -1
-                && Boolean.TRUE.equals(AdapterSignals.parseDoorLocked("locked")) && Boolean.FALSE.equals(AdapterSignals.parseDoorLocked("unlocked")) && AdapterSignals.parseDoorLocked("{\"fl\":1}") == null
-                && Boolean.TRUE.equals(AdapterSignals.parseDoorOpen("open")) && Boolean.FALSE.equals(AdapterSignals.parseDoorOpen("closed")),
-                "平台适配车速、电量、转速与保守门锁解析准确");
+                && Boolean.TRUE.equals(AdapterSignals.parseDoorLocked("locked")) && Boolean.FALSE.equals(AdapterSignals.parseDoorLocked("unlocked"))
+                && Boolean.TRUE.equals(AdapterSignals.parseDoorLocked("1")) && Boolean.FALSE.equals(AdapterSignals.parseDoorLocked("3"))
+                && AdapterSignals.parseDoorLocked("{\"fl\":1}") == null
+                && Boolean.TRUE.equals(AdapterSignals.parseDoorOpen("open")) && Boolean.FALSE.equals(AdapterSignals.parseDoorOpen("closed"))
+                && Boolean.TRUE.equals(AdapterSignals.parseDoorOpen("{1,0,0,0,0,0}")) && Boolean.FALSE.equals(AdapterSignals.parseDoorOpen("{0,0,0,0,-1,-1}"))
+                && AdapterSignals.parseDoorOpen("{-1,-1,-1,-1,-1,-1}") == null,
+                "平台适配车速、电量、转速与实车门锁 1/3、门数组 {1,0,...} 解析准确");
 
         // 5. CarProbe 清洗、横幅解析、服务名过滤与内网白名单
         String cleanBanner = CarProbe.sanitizeBanner("QNX Neutrino (localhost) (ttyp0)\r\nVIN LTEST7A58PH123456\u0007");

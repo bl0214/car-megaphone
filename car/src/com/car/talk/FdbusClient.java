@@ -141,15 +141,29 @@ final class FdbusClient {
         while (running) {
             try {
                 if (services.isEmpty()) probeNameServer();
-                String target = findMcuUrl();
-                if (target.isEmpty()) {
+                List<String> targets = findMcuUrls();
+                if (targets.isEmpty()) {
                     // 未发现 fdbus_mcu_ipc：保留已采到的服务列表，稍后再试一次即可，不空转
                     sleepQuiet(60000);
                     continue;
                 }
-                mcuEndpoint = target;
-                subscribeMcu(target);
-                backoff = 3000;
+                Exception last = null;
+                for (String target : targets) {
+                    if (!running) break;
+                    mcuEndpoint = target;
+                    try {
+                        subscribeMcu(target);
+                        last = null;
+                        backoff = 3000;
+                        break;
+                    } catch (Exception e) {
+                        last = e;
+                        online = false;
+                        closeQuiet(activeConn);
+                        activeConn = null;
+                    }
+                }
+                if (last != null) throw last;
             } catch (Exception e) {
                 lastError = safeMsg(e);
                 Log.w(TAG, "FDBus 监听中断: " + lastError);
@@ -230,7 +244,7 @@ final class FdbusClient {
         Log.i(TAG, "FDBus name_server 未连通: " + lastError);
     }
 
-    private String findMcuUrl() {
+    private List<String> findMcuUrls() {
         List<FdbusProto.ServiceInfo> snap = services;
         FdbusProto.ServiceInfo mcu = null;
         for (FdbusProto.ServiceInfo s : snap) {
@@ -242,13 +256,25 @@ final class FdbusClient {
                 if (n.contains("mcu_ipc") || n.contains("fdbus_mcu")) { mcu = s; break; }
             }
         }
-        if (mcu == null) return "";
-        // 优先本地 IPC 套接字，再选车内局域网 TCP
-        for (String u : mcu.urls) if (u.startsWith("ipc://")) return u;
-        for (String u : mcu.urls) {
-            if (u.startsWith("tcp://") && isSafeTcpUrl(u)) return u;
+        return pickServiceUrls(mcu);
+    }
+
+    /**
+     * 按本机/远程节点挑出可连地址顺序：
+     *  - 本机服务（local=true）：优先抽象域套接字 ipc://@/，其次文件系统 ipc:///，最后内网 tcp://；
+     *  - 远程节点（local=false，例如 QNX 侧 193.18.2.100）：忽略对方本机 ipc:///tmp/...，只走内网 tcp://。
+     */
+    static List<String> pickServiceUrls(FdbusProto.ServiceInfo svc) {
+        List<String> out = new ArrayList<String>();
+        if (svc == null || svc.urls.isEmpty()) return out;
+        if (svc.local) {
+            for (String u : svc.urls) if (u.startsWith("ipc://@")) out.add(u);
+            for (String u : svc.urls) if (u.startsWith("ipc://") && !u.startsWith("ipc://@")) out.add(u);
         }
-        return "";
+        for (String u : svc.urls) {
+            if (u.startsWith("tcp://") && isSafeTcpUrl(u)) out.add(u);
+        }
+        return out;
     }
 
     private void subscribeMcu(String url) throws IOException {
@@ -337,7 +363,11 @@ final class FdbusClient {
             if (!svc.urls.isEmpty()) s.append(" -> ").append(svc.urls);
             s.append('\n');
         }
-        s.append("MCU CAN 订阅：").append(mcuEndpoint.isEmpty() ? "未发现 fdbus_mcu_ipc" : mcuEndpoint)
+        List<String> mcuUrls = findMcuUrls();
+        String mcuShow = !mcuEndpoint.isEmpty() ? mcuEndpoint
+                : !mcuUrls.isEmpty() ? "未开启后台订阅（候选 " + mcuUrls.get(0) + "）"
+                : "未发现 fdbus_mcu_ipc";
+        s.append("MCU CAN 订阅：").append(mcuShow)
                 .append(online ? "（在线）" : "（离线）")
                 .append("，累计帧 ").append(totalFrames)
                 .append("，解析失败 ").append(decodeFails);
@@ -418,8 +448,9 @@ final class FdbusClient {
 
     private static boolean isConnectFailure(Throwable e) {
         String m = String.valueOf(e.getMessage()).toLowerCase(Locale.US);
+        // 仅在底层连接本身失败时跳过 v5 重试；读超时（Read timed out）说明已连上但对方可能只认 v5 帧头，应继续试 v5
         return m.contains("refused") || m.contains("no such file") || m.contains("permission")
-                || m.contains("denied") || m.contains("unreachable") || m.contains("timed out");
+                || m.contains("denied") || m.contains("unreachable") || m.contains("failed to connect");
     }
 
     private static String safeMsg(Throwable e) {

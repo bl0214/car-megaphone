@@ -85,6 +85,7 @@ final class AdapterSignals {
     private static volatile float speedKmh = -1f;
     private static volatile long speedAt;
     private static volatile int battery = -1;
+    private static volatile int hvBattery = -1;
     private static volatile int rpm = -1;
     private static volatile long rpmAt;
     private static volatile Boolean doorLocked;
@@ -299,10 +300,18 @@ final class AdapterSignals {
                 break;
             }
             case "car.ev_info.battery_charge_percentage":
-            case "car.ev_info.cur_battery_power_percentage":
-            case "car.basic.battery_power_level": {
+            case "car.ev_info.cur_battery_power_percentage": {
                 int pct = parseBattery(raw);
-                if (pct >= 0) battery = pct;
+                if (pct >= 0) {
+                    hvBattery = pct;
+                    battery = pct;
+                }
+                break;
+            }
+            case "car.basic.battery_power_level": {
+                // 实车上该项常为 12V 小电瓶电量，绝不覆盖动力电池 SOC（cur_battery_power_percentage）
+                int pct = parseBattery(raw);
+                if (pct >= 0 && hvBattery < 0) battery = pct;
                 break;
             }
             case "car.basic.engine_speed": {
@@ -501,21 +510,32 @@ final class AdapterSignals {
         }
     }
 
-    /** 保守解析单值中控锁状态（多字段 JSON 暂仅记入诊断不盲判，避免误触发锁车音） */
+    /** 保守解析中控锁状态（实车 1=锁、3=未锁，同步兼容 locked/unlocked；多字段 JSON 仍不盲判） */
     static Boolean parseDoorLocked(String raw) {
         if (raw == null) return null;
         String s = raw.trim().toLowerCase(Locale.US);
-        if ("locked".equals(s) || "true".equals(s)) return Boolean.TRUE;
-        if ("unlocked".equals(s) || "false".equals(s)) return Boolean.FALSE;
+        if ("1".equals(s) || "locked".equals(s) || "true".equals(s)) return Boolean.TRUE;
+        if ("3".equals(s) || "unlocked".equals(s) || "false".equals(s)) return Boolean.FALSE;
         return null;
     }
 
-    /** 保守解析单值车门开关状态 */
+    /** 解析车门开关状态（实车常见 {1,0,0,0,0,0} / {0,0,0,0,-1,-1} 六位数组，或 open/closed） */
     static Boolean parseDoorOpen(String raw) {
         if (raw == null) return null;
         String s = raw.trim().toLowerCase(Locale.US);
         if ("open".equals(s) || "true".equals(s)) return Boolean.TRUE;
         if ("closed".equals(s) || "close".equals(s) || "false".equals(s)) return Boolean.FALSE;
+        if (s.startsWith("{") && s.endsWith("}")) {
+            String inner = s.substring(1, s.length() - 1).trim();
+            if (inner.isEmpty()) return null;
+            boolean sawClosed = false;
+            for (String part : inner.split(",")) {
+                String v = part.trim();
+                if ("1".equals(v)) return Boolean.TRUE;
+                if ("0".equals(v)) sawClosed = true;
+            }
+            return sawClosed ? Boolean.FALSE : null;
+        }
         return null;
     }
 }

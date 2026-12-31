@@ -200,7 +200,9 @@ final class SceneLogic {
             exitUntil = 0;
         }
         if (Boolean.TRUE.equals(p.door) && !Boolean.TRUE.equals(s.door)) shutAt = s.now;
-        if (s.turn > 0 && s.turn != p.turn && p.turn >= 0 && s.kmh <= TURN_KMH) hits.add(once(s.turn == 2 ? "left" : "right", s.now, 1000));
+        if (s.turn > 0 && s.turn != p.turn && p.turn >= 0 && s.kmh <= TURN_KMH
+                && !off(s) && !Boolean.TRUE.equals(s.guard))
+            hits.add(once(s.turn == 2 ? "left" : "right", s.now, 1000));
         if (rose(s.hazard, p.hazard)) hits.add(once("hazard", s.now, 3000));
         if (moved) neutralAt = "N".equals(s.gear) ? s.now : 0;
         if (neutralAt > 0 && s.now - neutralAt >= NEUTRAL_MS) {
@@ -337,7 +339,7 @@ final class SceneLogic {
     synchronized boolean holds(String key, long now) {
         if (prev == null || Math.abs(now - prev.now) > STALE) return false;
         if ("reverse".equals(key)) return "R".equals(prev.gear) && !off(prev);
-        if ("left".equals(key) || "right".equals(key)) return prev.turn == ("left".equals(key) ? 2 : 1) && prev.kmh <= TURN_KMH;
+        if ("left".equals(key) || "right".equals(key)) return prev.turn == ("left".equals(key) ? 2 : 1) && prev.kmh <= TURN_KMH && !off(prev) && !Boolean.TRUE.equals(prev.guard);
         if ("hazard".equals(key)) return Boolean.TRUE.equals(prev.hazard);
         if ("belt".equals(key)) return goAt > 0 && Boolean.FALSE.equals(prev.belted);
         return true;

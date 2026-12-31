@@ -1,0 +1,22 @@
+name: 上报凭证到期巡检
+
+# 每月 1 号检查 shared/tell.txt 里的上传凭证剩余有效期（由 tools/pack_test.py 校验，少于 60 天报错）。
+# 定时任务失败时，GitHub 只会自动向仓库所有者发邮件提醒；文件里不写任何个人邮箱或密钥。
+
+on:
+  schedule:
+    - cron: '0 2 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 检查上报凭证有效期
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: 校验凭证与有效期
+        run: python3 -I tools/pack_test.py

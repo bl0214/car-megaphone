@@ -279,6 +279,16 @@ public class PureCheck {
         a.turn = 0; b.turn = 2;
         play(l, a, b);
         check(l.holds("left", b.now + 1500) && !l.holds("left", b.now + 6000), "转向灯开着就接着响；软件里看车的那一头卡住了，几秒后就停，不会照着旧样子一直响");
+        SceneLogic l2 = new SceneLogic();
+        SceneLogic.Snap la = snap(0, "", 0, -1, true), lb = snap(1, "", 0, -1, true), lc = snap(2, "", 0, 1, true), ld = snap(3, "", 0, 1, true);
+        la.locked = lb.locked = Boolean.TRUE; la.guard = lb.guard = Boolean.TRUE; la.turn = 0; lb.turn = 1;
+        lc.turn = 0; ld.turn = 2;
+        SceneLogic l3 = new SceneLogic(); l3.powerSure = true;
+        SceneLogic l4 = new SceneLogic(); l4.powerSure = true;
+        SceneLogic.Snap le = snap(4, "D", 20, 4, true), lf = snap(5, "D", 20, 4, true);
+        le.locked = lf.locked = Boolean.TRUE; le.guard = lf.guard = Boolean.FALSE; le.turn = 0; lf.turn = 2;
+        String r1 = play(l2, la, lb), r2 = play(l3, lc, ld), r3 = play(l4, le, lf);
+        check(!r1.contains("right") && !r1.contains("left") && !r2.contains("left") && !r2.contains("right") && r3.contains("left@5"), "防盗设防或明确已断电时，解/锁车闪灯残影不误响转向（R1231-ZGC6），行车自动落锁后低速打转向灯仍正常响：" + r1 + " / " + r2 + " / " + r3);
 
         /* 打着左转灯就熄火，灭的那一行再也没来 */
         CarLog c = new CarLog(CAR);
