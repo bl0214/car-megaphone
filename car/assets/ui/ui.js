@@ -1688,15 +1688,19 @@ function go(t) {
 setInterval(function () { if (!document.hidden && V[tab].timer) V[tab].timer(); }, 1000);
 setInterval(function () { if (!document.hidden) refresh(); }, 4000);
 
-var sig = '';
+var sig = '', liveAt = 0;
 function frame() {
-  var moving = false;
+  var moving = false, now = Date.now();
   try {
-    var r = H.live(seq).split('|'), n = +r[0];
-    if (r[1]) wave.push.apply(wave, r[1].split(',').map(Number));
-    if (wave.length > 600) wave.splice(0, wave.length - 500);
-    seq = n;
-    if (r[2] !== sig) { sig = r[2]; refresh(); }
+    /* 声浪页每帧已有 H.rev，把 H.live 降到约 7Hz，减少手机/车机 WebView 同步 JNI 争抢 */
+    if (tab !== 'rev' || now - liveAt >= 150) {
+      liveAt = now;
+      var r = H.live(seq).split('|'), n = +r[0];
+      if (r[1]) wave.push.apply(wave, r[1].split(',').map(Number));
+      if (wave.length > 600) wave.splice(0, wave.length - 500);
+      seq = n;
+      if (r[2] !== sig) { sig = r[2]; refresh(); }
+    }
     if (S && V[tab].draw) V[tab].draw();
     moving = drag || (parseInt(sig, 10) & (1 | 4 | 16 | 32 | 256)) || (tab === 'song' && S && S.song) || revBusy();
   } catch (e) { console.log('frame: ' + e.stack); }

@@ -235,7 +235,9 @@ const S = {
   },
   /** 仪表的小样，「选仪表」那张单子用的，存到 car/assets/ui/dash/。不是说明里的图，要点名才拍 */
   async see() {
-    const with_ = {yellow: ['f458', .8], track: ['gt3', .9], retro: ['supra', .72], grid: ['m5', .7], neon: ['r35', .76], tactic: ['hellcat', .74], flow: ['volt', .6], rally: ['rally', .84], jade: ['v12bull', .7], gothic: ['viper', .72], cat: ['vtec', .6], pixel: ['evo', .8], dream: ['lfa', .66]};
+    const with_ = {yellow: ['f458', .8], track: ['gt3', .9], retro: ['supra', .72], grid: ['m5', .7], pixel: ['evo', .8],
+      eva: ['mecha', .76], initial: ['ae86', .82], persona: ['f458', .78], cyber: ['r35', .78], gundam: ['volt', .74],
+      forza: ['cgt', .82], fighter: ['jet', .78], manga: ['s15', .84], arcade: ['f40', .78], astral: ['zonda', .76]};
     await open(CAR, 'dash.html?id=yellow', 1960, 980, .27);
     for (const [id, name] of await js('LOOKS')) {
       const [eng, k] = with_[id];

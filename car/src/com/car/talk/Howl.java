@@ -424,9 +424,9 @@ final class Howl {
         AudioTrack t = LocalSpeaker.open(RATE, AudioFormat.CHANNEL_OUT_STEREO, 200);
         /* 从小的试起，断了就加，够用的数记着 */
         if (room == 0) room = Math.max(LocalSpeaker.least(RATE), sp.getInt("rev_room", 0));
-        // 有的车机能写入、路由也对，缩小媒体缓冲后却听不到。兼容时保留整段缓冲。
+        // 有的车机能写入、路由也对，缩小媒体缓冲后却听不到。兼容时保留整段缓冲；默认保底 125ms 减轻手机端杂音断续。
         try {
-            if (!CabinAudio.compatible()) t.setBufferSizeInFrames(Math.max(RATE / 10, room));
+            if (!CabinAudio.compatible()) t.setBufferSizeInFrames(Math.max(RATE / 8, room));
             CabinAudio.attach(t);
             t.play();
             return t;

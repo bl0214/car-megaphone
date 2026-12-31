@@ -789,7 +789,7 @@ body.show{background:none}
 .see .pad b{font-size:.34rem;bottom:.26rem}
 .see.one .brake,.pads.no{display:none}
 .see.one .gas{margin:0}
-.pad.down{transform:perspective(9rem) rotateX(9deg) scaleX(.985);background:linear-gradient(100deg,#6a7177 0,#a9aeb3 18%,#878e95 46%,#b9bdc1 72%,#747b81 100%)}
+.pad.down{transform:translateY(.05rem);background:linear-gradient(100deg,#6a7177 0,#a9aeb3 18%,#878e95 46%,#b9bdc1 72%,#747b81 100%)}
 .pace p{margin:.14rem 0 .2rem;font-size:.32rem;line-height:1.55;color:var(--t2)}
 .pace .b{margin-top:.4rem;font-size:.5rem}
 .pace .btn{width:100%}
@@ -816,6 +816,11 @@ body.show{background:none}
 .looks .b{padding:.12rem .24rem;font-size:.38rem}
 .looks .cur{background:var(--on);color:var(--onT)}
 .looks button:active{opacity:.6}
+@media (max-width:1100px){
+  .rl{width:4.1rem;padding:.2rem}
+  .rr{width:4.5rem;padding:.2rem}
+  .looks{grid-template-columns:repeat(3,1fr)}
+}
 #sheet .say.cur{background:var(--on);color:var(--onT)}
 #sheet .say.cur .d{color:inherit}
 

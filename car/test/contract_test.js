@@ -195,7 +195,7 @@ const asks = all(/hornSheet\('(\w+)'/g, ui + rev), flags = java.TalkHost.slice(j
 check(asks.length === 2 && Object.keys(mock.state().said).sort().join() === asks.sort().join() && asks.every(k => flags.includes('"said_' + k + '"') && java.TalkHost.includes('.put("' + k + '", sp.getBoolean("said_' + k + '"')), '「下次不再提示」都记得住', asks.join(' '));
 const revSets = vm.runInNewContext('(' + rev.match(/var REV_SET = (\[[^;]+\]);/)[1] + ')'), most = k => +java.Howl.match(new RegExp('\\b' + k + ' = in\\(b\\.optInt\\("' + k + '", ' + k + '\\), (\\d+)\\)'))[1];
 check(revSets.length === 5 && revSets.every(s => s[2].length === most(s[0]) + 1), '音效的每一档，原生都认', revSets.map(s => s[1] + ' ' + s[2].length).join('，'));
-check(all(/op: '(\w+)'/g, rev).every(o => java.Howl.includes('op.equals("' + o + '")')) && motors.length === 34 && new Set(motors).size === 34, '发动机 ' + motors.length + ' 台，编号不重复；启动、熄火、换挡都有人接');
+check(all(/op: '(\w+)'/g, rev).every(o => java.Howl.includes('op.equals("' + o + '")')) && motors.length === 48 && new Set(motors).size === 48, '发动机 ' + motors.length + ' 台，编号不重复；启动、熄火、换挡都有人接');
 /* 每套仪表：脚本、小样、图都在，没有多余的图，也不太大 */
 const looks = vm.runInNewContext('(' + dash.match(/var LOOKS = (\[[\s\S]*?\n?\]);/)[1] + ')'), dir = path.join(ROOT, 'assets/ui/dash'), lying = fs.readdirSync(dir), seen = new Set(['OFL.txt']);
 const heavy = looks.map(([id]) => {

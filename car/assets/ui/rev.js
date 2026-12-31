@@ -6,7 +6,7 @@
 
 /* R 设置和现状，RL 全部发动机，RV 这一页自己记的 */
 var R = null, RL = null;
-var RV = {gas: 0, brake: 0, hold: {}, wide: false, dash: null, key: '', busy: 0, v: null, state: 0, mute: 0, asked: 0, got: 0, bars: []};
+var RV = {gas: 0, brake: 0, hold: {}, wide: false, dash: null, key: '', busy: 0, v: null, state: 0, mute: 0, asked: 0, got: 0, bars: [], drawAt: 0, cost: 0};
 var REV_MODE = [[1, '自动'], [2, '手动'], [0, '空挡']];
 var REV_SET = [['pipe', '排气', ['原厂', '运动', '直通']], ['pops', '回火', ['关', '少', '多']], ['turbo', '涡轮声', ['关', '泄气', '喘振']], ['echo', '回声', ['无', '车库', '隧道']], ['eager', '自动挡换挡', ['早', '中', '拉到红线']]];
 /* 机械增压的车没有泄气声，同一项改成调啸叫 */
@@ -102,7 +102,14 @@ function revFrame() {
     b.up.go(0, 0, 0, 1, 1 - v[b.key]);
     b.num.say(follow && b.key === 'brake' && !(a[6] & 64) ? a[9] < 0 ? '—' : a[9] ? '踩下' : '松开' : Math.round(v[b.key] * 100) + '%');
   });
-  RV.dash.draw(v);
+  /* 高分屏/手机单帧重绘偏慢时平滑锁在约 30 帧，避免忽快忽慢掉帧和闪烁 */
+  var pace = RV.cost > 9 ? 32 : 0;
+  if (!pace || now - RV.drawAt >= pace) {
+    RV.drawAt = now;
+    var t0 = performance.now();
+    RV.dash.draw(v);
+    RV.cost = RV.cost * 0.85 + (performance.now() - t0) * 0.15;
+  }
 }
 
 /** x 往 to 靠过去，t 秒走完大半 */
@@ -140,8 +147,8 @@ function revStep(v, a, dt) {
   v.puff = Math.max(0, v.puff - dt / 0.5);
   if (a[7] !== v.shots) { v.hot = v.t + 0.22; v.pop = 1; v.puff = v.puff || 1; } else v.pop *= Math.exp(-dt / 0.12);
   v.shots = a[7];
-  v.flash = v.t < v.hot ? revTo(v.flash, 1, dt, 0.07) : v.flash < 0.004 ? 0 : revTo(v.flash, 0, dt, 0.4);
-  v.beat = 0.8 + 0.2 * Math.sin(v.t * 10);
+  v.flash = v.t < v.hot ? revTo(v.flash, 1, dt, 0.09) : v.flash < 0.004 ? 0 : revTo(v.flash, 0, dt, 0.45);
+  v.beat = 0.88 + 0.12 * Math.sin(v.t * 4.5);
   v.gas = revTo(v.gas, follow ? a[8] / 100 : RV.gas, dt, 0.03);
   v.brake = revTo(v.brake, follow ? Math.max(0, a[9]) / 100 : RV.brake, dt, 0.03);
   if (v.gas < 0.002) v.gas = 0;

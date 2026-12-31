@@ -6,8 +6,11 @@
  * 每套主题一个文件 dash/<编号>.js，用到了才读：
  *   LOOK.编号 = {pics: [用到的图], fonts: [用到的字体], tone: 底色, make: function (D) { 摆好东西; return function (v) { 每一帧怎么动 }; }}
  */
-var LOOKS = [['yellow', '黄盘跑车'], ['track', '赛道'], ['rally', '越野拉力'], ['neon', '霓虹城'], ['retro', '八零'], ['tactic', '战术'], ['grid', '工业'],
-  ['flow', '流光'], ['jade', '国风'], ['gothic', '哥特'], ['cat', '喵喵'], ['pixel', '像素'], ['dream', '星夜']];
+var LOOKS = [
+  ['yellow', '黄盘跑车'], ['track', '赛道'], ['retro', '八零'], ['grid', '工业'], ['pixel', '像素'],
+  ['eva', '初号机'], ['initial', '秋名山'], ['persona', '怪盗团'], ['cyber', '夜之城'], ['gundam', '轨道机舱'],
+  ['forza', '地平线'], ['fighter', '战机平显'], ['manga', '热血漫画'], ['arcade', '落日街机'], ['astral', '星轨法阵']
+];
 var LOOK = {};
 var D_NS = 'http://www.w3.org/2000/svg', D_IMG = {};
 
@@ -157,12 +160,11 @@ function dashOpen(box, id, E, ready) {
       el.style.willChange = 'transform';
       return new Node1(el);
     },
-    /** 一块矢量画，坐标还是舞台的。live = 每一帧都在变的，单独一层 */
+    /** 一块矢量画，坐标还是舞台的。不给动态改 path 的整屏 SVG 加 will-change，避免高分屏/手机每帧重传巨型贴图卡顿闪烁 */
     svg: function (x, y, w, h, live) {
       var el = document.createElementNS(D_NS, 'svg');
       el.setAttribute('viewBox', x + ' ' + y + ' ' + w + ' ' + h);
       put(el, x, y, w, h);
-      if (live) el.style.willChange = 'transform';
       return {
         box: new Node1(el),
         add: function (html) { var t = document.createElementNS(D_NS, 'g'); t.innerHTML = html; el.appendChild(t); return new Node1(t); },

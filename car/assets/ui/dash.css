@@ -1,12 +1,9 @@
 /* 声浪的仪表（dash.js）用的字体和舞台。字体用到了才会读 */
 @font-face{font-family:Oxanium;src:url(dash/Oxanium.woff2) format("woff2")}
 @font-face{font-family:Chakra;src:url(dash/Chakra.woff2) format("woff2")}
-@font-face{font-family:Fredoka;src:url(dash/Fredoka.woff2) format("woff2")}
-@font-face{font-family:Gotisch;src:url(dash/Gotisch.woff2) format("woff2")}
 @font-face{font-family:Cinzel;src:url(dash/Cinzel.woff2) format("woff2")}
 @font-face{font-family:Mono;src:url(dash/Mono.woff2) format("woff2")}
 @font-face{font-family:Saira;src:url(dash/Saira.woff2) format("woff2")}
-@font-face{font-family:Brush;src:url(dash/Brush.woff2) format("woff2")}
 .ds{position:absolute;left:0;top:0;right:0;bottom:0;overflow:hidden;opacity:0;transition:opacity .25s;pointer-events:none;contain:strict}
 .ds.on{opacity:1}
 /* 原点在舞台正中间的上沿，里面的东西都按 1000 高的坐标摆，整块缩放 */
