@@ -380,7 +380,7 @@ const STEPS = {
     await tap(doing('page:fx')); await shot('set-fx'); await tap('.back'); await tap('.back');
     await tap(doing('page:link')); await shot('set-link'); await tap(doing('host')); await shot('sheet-host'); await tap(doing('close')); await tap('.back');
     await tap(doing('page:faq')); await sleep(120);
-    check(await js("document.querySelectorAll('.qa').length") === 6 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
+    check(await js("document.querySelectorAll('.qa').length") === 8 && /已经关机/.test(await text('.answer')), '常见问题默认展开锁车偶发无声的原因');
     await tap(doing('faqToggle:0'));
     check(/积热/.test(await text('.answer')), '高音量的使用风险');
     await tap(doing('faqToggle:2'));
@@ -393,6 +393,10 @@ const STEPS = {
     await tap(doing('faqToggle:5')); await sleep(200);
     check(/免驱 USB 声卡/.test(await text('.answer')) && await js(`[].every.call(document.querySelectorAll('.faq-pics img'),function(i){return i.naturalWidth>200})&&document.querySelectorAll('.faq-pics img').length`) === 2, '手机端 USB 外接喇叭方案说明与两张配图清晰可见');
     await shot('faq-usb');
+    await tap(doing('faqToggle:6')); await sleep(100);
+    check(/登录密码/.test(await text('.answer')) && /关闭 23 端口/.test(await text('.answer')) && /USB 外接声卡/.test(await text('.answer')), '手机端常见问题说明坦克 500 与 25 款坦克 300 适配原厂喇叭的结论与条件');
+    await tap(doing('faqToggle:7')); await sleep(100);
+    check(/2 针无源/.test(await text('.answer')) && /特斯拉/.test(await text('.answer')) && /岚图/.test(await text('.answer')) && /直接并联/.test(await text('.answer')), '手机端常见问题说明更换特斯拉/岚图等车外喇叭的可行方式与避坑');
     await tap('.back');
     await tap(doing('page:about')); await sleep(200); await shot('set-about');
     check(await js(`document.querySelector('.gift img').naturalWidth`) > 300 && /自愿打赏/.test(await text('.gift')) && !/不收费|没有打赏|没有捐赠/.test(await text('.scroll')), '致谢：自愿的收款码看得清');
